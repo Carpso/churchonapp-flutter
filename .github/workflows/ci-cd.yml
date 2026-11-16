@@ -524,6 +524,7 @@ jobs:
           track: internal
           status: completed
           inAppUpdatePriority: 2
+          whatsNewDirectory: fastlane/metadata/android/en-US/whatsnew
 
       - name: Comment on PR/Commit
         if: success() && env.HAS_PLAY == 'true'
