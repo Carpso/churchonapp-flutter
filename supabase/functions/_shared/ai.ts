@@ -11,9 +11,17 @@
 // Provider selection is automatic: until a Cloudflare token is added the
 // HuggingFace path behaves exactly as before. Supabase Edge Functions are Deno
 // and CANNOT use a Cloudflare Workers `env.AI` binding, so Workers AI is called
-// over its REST API. Set `CF_AI_GATEWAY_URL` (e.g.
-// `https://gateway.ai.cloudflare.com/v1/<account>/<gateway>/workers-ai`) to
-// route through an AI Gateway instead of the raw Cloudflare endpoint.
+// over its REST API. Set `CF_AI_GATEWAY_URL` to route through a gateway instead
+// of the raw Cloudflare endpoint.
+//
+// LIVE SETUP (2026-12-03): `CF_AI_GATEWAY_URL` points at our OWN Worker,
+// `cloudflare/coa-workers-ai` (https://coa-workers-ai.godfreymoseskalambo.workers.dev),
+// which holds the native `[ai]` binding. `CLOUDFLARE_AI_TOKEN` is then that
+// Worker's shared secret, NOT a Cloudflare API token - minting one needs
+// dashboard access, and an `[ai]` binding needs no token at all. Creating a
+// Cloudflare API token with `Workers AI: Read` remains a drop-in replacement:
+// simply clear `CF_AI_GATEWAY_URL` and set `CLOUDFLARE_AI_TOKEN` to the real
+// token (the raw endpoint is then used).
 //
 // Client contract is untouched:
 //   - chat        → SSE `data: {"chunk": "..."}` … `data: {"done": true}`

@@ -24,7 +24,14 @@
 - The account's **Images Stream Basic** subscription is active, so the `403 Streaming service error` that blocked every broadcast is gone.
 - Added a secret-free health probe to the `cloudflare-stream` Edge Function: `GET /functions/v1/cloudflare-stream?health=stream`. It reports whether the credentials exist and whether `/user/tokens/verify`, `/stream/live_inputs` and `/stream` accept them, returning **booleans and HTTP codes only** - never a token value, and never raw API results (live-input results contain stream keys). Live result: `status: ok` on all three probes.
 - Use it first when a church reports a streaming error: a `403` there means either the token lacks `Stream:Edit` or the account has no Stream subscription (Cloudflare does not distinguish the two).
-- **Still blocked**: Kael AI. `CLOUDFLARE_AI_TOKEN` has never been set, so inference runs on HuggingFace, whose credits are exhausted (402). Workers AI is now included in the paid plan - only a token is missing.
+- **Kael AI - now running on Workers AI (no API token needed)**
+- **Root cause found and fixed.** Kael was silently degrading to HuggingFace, whose inference credits were exhausted (402), so every call failed while a config-only probe said "ok". The real blockers for Workers AI were: (a) an API token has to be created in the Cloudflare dashboard - OAuth/wrangler tokens are explicitly forbidden from minting API tokens (`9109` on `/user/tokens`, `/user/tokens/permission_groups`, `/accounts/{id}/tokens`), and (b) Supabase Edge Functions run on Deno and cannot hold a Cloudflare Workers `[ai]` binding.
+- **New `cloudflare/coa-workers-ai/` Worker** (~3 KB, native `[ai]` binding, no token of its own) proxies `POST /<model>` to `env.AI.run()`, preserving both Workers AI response shapes (`{response}` and `{choices[0].message.content}`) and the raw SSE stream. It requires `Authorization: Bearer <AI_SHARED_SECRET>`; unauthenticated POSTs return `{"error":"unauthorized"}`. `GET /health` is a secret-free probe.
+- Wired as `CF_AI_GATEWAY_URL=https://coa-workers-ai.godfreymoseskalambo.workers.dev` + `CLOUDFLARE_AI_TOKEN=<AI_SHARED_SECRET>`; redeployed `kael-ai`, `generate-quiz-batch`, `quiz-import`, `data-import`, `hf-keep-warm`.
+- **Verified live:** `GET .../kael-ai?health=ai&probe=1` -> `{"status":"ok","active_provider":"workers-ai","inference":{"ok":true,"provider":"workers-ai","ms":873}}`. `&probe=1` runs a real 1-token inference, so it cannot report success on an exhausted account. Streaming verified too.
+- **Model gotcha:** `@cf/meta/llama-3.1-8b-instruct` is **deprecated** (`5028` since 2026-05-30); the repo default `@cf/meta/llama-3.3-70b-instruct-fp8-fast` works.
+- **Still dead:** the HuggingFace fallback (credits exhausted). The chain now works because Workers AI serves first.
+- Full documentation: **`docs/WORKERS_AI.md`**. Nothing in `supabase/functions/_shared/ai.ts` changed functionally - only its explanatory header.
 
 ## Unreleased - 2026-11-01 (Kael 402 root-caused, avatars fixed, web map/auth/geolocation)
 
