@@ -51,10 +51,13 @@ class R2Service {
   static Future<String> resolveReadUrl(String url) async {
     var u = url;
     // `r2://bucket/key` references (private buckets) are resolved elsewhere.
-    if (!u.startsWith('r2://') && u.contains('media.churchonapp.com')) {
+    if (!u.startsWith('r2://') &&
+        (u.contains('media.churchonapp.com') ||
+            u.contains('media.church-on-app.com'))) {
       final publicDomain = Env.r2PublicDomain;
       if (publicDomain.isNotEmpty) {
         u = u.replaceAll('media.churchonapp.com', publicDomain);
+        u = u.replaceAll('media.church-on-app.com', publicDomain);
       }
     }
     return u;

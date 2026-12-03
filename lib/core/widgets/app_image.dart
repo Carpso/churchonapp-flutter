@@ -138,7 +138,9 @@ class _AppImageState extends State<AppImage> {
     R2Service.invalidateReadCache(widget.url.trim());
     // On second try, skip resolve and use raw URL
     if (_retryCount >= _maxRetries && mounted) {
-      setState(() => _displayUrl = widget.url.trim());
+      // Keep the resolved (legacy-host-rewritten) URL instead of resurrecting
+      // a dead domain on the final retry.
+      _maybeResolve();
     } else {
       _maybeResolve();
     }

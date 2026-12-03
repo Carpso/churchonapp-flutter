@@ -547,7 +547,7 @@ class _ActiveRideTrackingScreenState
                               color: Colors.amber),
                           onPressed: () async {
                             final String tripUrl =
-                                "https://carpso.churchonapp.com/track/${widget.requestId ?? widget.deliveryId}";
+                                "https://churchonapp.pages.dev/track/${widget.requestId ?? widget.deliveryId}";
                             await Clipboard.setData(
                                 ClipboardData(text: tripUrl));
                             if (context.mounted) {

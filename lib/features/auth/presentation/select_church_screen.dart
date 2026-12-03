@@ -13,7 +13,6 @@ import 'package:church_on_app/core/widgets/church_map.dart';
 import 'package:church_on_app/core/widgets/app_image.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:go_router/go_router.dart';
-import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:church_on_app/core/providers/profile_provider.dart';
@@ -437,7 +436,7 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
         children: [
           ChurchMap(
             center: center,
-            pmtilesUrl: dotenv.get('MAPS_ZAMBIA_URL'),
+            pmtilesUrl: null,
             zoom: pos != null ? 13 : 6,
             showPin: true,
             mapController: _mapController,
@@ -1474,7 +1473,7 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
               });
             }, icon: const Icon(Icons.app_registration, size: 18), label: const Text("Register This Church"))),
             const SizedBox(height: 8),
-            SizedBox(width: double.infinity, child: OutlinedButton.icon(onPressed: () { Navigator.pop(ctx); _toast("Share: $name — invite at churchonapp.com/register-church"); }, icon: const Icon(Icons.share, size: 16), label: const Text("Share Invite"))),
+            SizedBox(width: double.infinity, child: OutlinedButton.icon(onPressed: () { Navigator.pop(ctx); _toast("Share: $name — invite at churchonapp.pages.dev/register-church"); }, icon: const Icon(Icons.share, size: 16), label: const Text("Share Invite"))),
           ],
         ),
       ),

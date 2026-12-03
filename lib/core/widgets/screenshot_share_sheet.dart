@@ -12,7 +12,7 @@ Future<void> showScreenshotShareSheet(
   String? title,
 }) {
   final url = (shareUrl == null || shareUrl.isEmpty)
-      ? 'https://churchonapp.com'
+      ? 'https://churchonapp.pages.dev'
       : shareUrl;
   final theme = Theme.of(context);
 

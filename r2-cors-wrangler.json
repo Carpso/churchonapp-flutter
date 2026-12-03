@@ -3,6 +3,8 @@
     {
       "allowed": {
         "origins": [
+          "https://churchonapp.pages.dev",
+          "https://*.churchonapp.pages.dev",
           "https://churchonapp.com",
           "https://www.churchonapp.com",
           "http://localhost:3000",

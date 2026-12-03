@@ -19,7 +19,7 @@ import 'package:church_on_app/features/transport/data/transport_service.dart';
 import 'package:church_on_app/features/transport/presentation/saved_places_sheet.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:url_launcher/url_launcher.dart';
-import 'package:http/http.dart' as http;
+import 'package:church_on_app/core/services/geocoding_service.dart';
 
 enum _PaymentPhase { idle, initiating, awaitingPin, succeeded, failed }
 
@@ -152,16 +152,8 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       });
     }
     try {
-      final uri = Uri.https('nominatim.openstreetmap.org', '/search', {
-        'q': '$address, Zambia',
-        'format': 'json',
-        'limit': '1',
-      });
-      final res = await http.get(uri, headers: {
-        'User-Agent': 'ChurchOnApp/1.0 (church management app)',
-      });
-      final data = jsonDecode(res.body) as List;
-      if (data.isEmpty) {
+      final hit = await GeocodingService.forward('$address, Zambia');
+      if (hit == null) {
         if (mounted) {
           setState(() {
             _geocoding = false;
@@ -171,22 +163,10 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
         }
         return;
       }
-      final lat = double.tryParse(data[0]['lat']?.toString() ?? '');
-      final lng = double.tryParse(data[0]['lon']?.toString() ?? '');
-      if (lat == null || lng == null) {
-        if (mounted) {
-          setState(() {
-            _geocoding = false;
-            _geocodedDest = null;
-            _geocodeError = 'Could not locate that address.';
-          });
-        }
-        return;
-      }
       if (mounted) {
         setState(() {
           _geocoding = false;
-          _geocodedDest = LatLng(lat, lng);
+          _geocodedDest = LatLng(hit.lat, hit.lng);
           _geocodeError = null;
         });
       }

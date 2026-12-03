@@ -225,7 +225,7 @@ class _ChurchMapState extends ConsumerState<ChurchMap> {
   // so a device-side map failure is diagnosable from a screenshot.
   String? _basemapError;
   // One automatic retry per open cycle (see the onError handler).
-  bool _autoRetried = false;
+  bool _retryAttempted = false;
 
   LatLng? _pinPosition;
   bool _savingPin = false;
@@ -284,7 +284,7 @@ class _ChurchMapState extends ConsumerState<ChurchMap> {
       child: GestureDetector(
         onTap: () {
           final next = (_zoom + 2).clamp(3.0, 18.0);
-          _mapController.move(point, next);
+          _controller.move(point, next);
         },
         child: Container(
           decoration: BoxDecoration(
@@ -320,29 +320,33 @@ class _ChurchMapState extends ConsumerState<ChurchMap> {
   /// area — those tiles then render with no signal (90-day cache).
   Future<void> _downloadArea() async {
     if (_downloading) return;
-    final cam = _mapController.camera;
+    final cam = _controller.camera;
     final center = cam.center;
     final originalZoom = cam.zoom;
     setState(() => _downloading = true);
+    var ok = true;
     try {
       // Cache the whole zoom range the active archive is built for, not just
       // the regional z0–15 — a city file is only useful offline if its z16–19
       // detail is cached too.
       final top = (_activeSource?.maxZoom ?? 15).clamp(13, 22);
       for (var z = 13; z <= top; z++) {
-        _mapController.move(center, z.toDouble());
+        _controller.move(center, z.toDouble());
         await Future.delayed(const Duration(milliseconds: 1200));
       }
     } catch (e) {
-      debugPrint('download area failed (non-fatal): $e');
+      ok = false;
+      debugPrint('download area failed: $e');
     } finally {
-      _mapController.move(center, originalZoom);
+      _controller.move(center, originalZoom);
       if (mounted) setState(() => _downloading = false);
     }
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('This area is cached — it now works offline.'),
-        backgroundColor: Colors.green,
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(ok
+            ? 'This area is cached — it now works offline.'
+            : 'Could not cache this area. Check your connection and retry.'),
+        backgroundColor: ok ? Colors.green : Colors.red,
       ));
     }
   }
@@ -543,14 +547,12 @@ class _ChurchMapState extends ConsumerState<ChurchMap> {
   /// after a base open failed so the RETRY chip can't be preempted.
   void _openResolved({required bool forceBaseOnFailure}) {
     if (!_supportsVectorBasemap || _sourceTable.isEmpty) return;
-    _autoRetried = false;
-
     final resolved = resolveMapSource(
       _sourceTable,
       _lastResolvedCenter,
       _lastResolvedZoom,
       // Mobile: prefer the small city archive at any zoom (see map_sources).
-      preferSmallOnMobile: !kIsWeb,
+      preferSmallOnMobile: false,
     );
     if (resolved == null) return;
     final url = forceBaseOnFailure && _activeUrl.isEmpty
@@ -578,8 +580,8 @@ class _ChurchMapState extends ConsumerState<ChurchMap> {
           // One automatic retry: transient r2.dev throttling and mobile-data
           // hiccups recover within seconds; only a second failure surfaces the
           // chip (with the OSM fallback behind it).
-          if (!_autoRetried) {
-            _autoRetried = true;
+          if (!_retryAttempted) {
+            _retryAttempted = true;
             Future.delayed(const Duration(milliseconds: 2500), () {
               if (mounted) _openResolved(forceBaseOnFailure: true);
             });
@@ -595,11 +597,22 @@ class _ChurchMapState extends ConsumerState<ChurchMap> {
             (r) => r.isBase,
             orElse: () => resolved,
           );
+          final baseFuture = _openProvider(base.url);
           setState(() {
             _activeSource = base;
             _activeUrl = base.url;
-            _tileProvider = _openProvider(base.url);
+            _tileProvider = baseFuture;
           });
+          baseFuture.then(
+            (_) { if (mounted) setState(() {}); },
+            onError: (Object err, StackTrace st) {
+              if (!mounted) return;
+              setState(() {
+                _basemapFailed = true;
+                _basemapError = err.toString();
+              });
+            },
+          );
         }
       },
     );
@@ -659,7 +672,7 @@ class _ChurchMapState extends ConsumerState<ChurchMap> {
       }
 
       final point = LatLng(hit.lat, hit.lng);
-      _mapController.move(point, 16);
+      _controller.move(point, 16);
 
       if (widget.showPin) {
         setState(() => _pinPosition = point);
@@ -679,7 +692,7 @@ class _ChurchMapState extends ConsumerState<ChurchMap> {
     try {
       final pos = await Geolocator.getCurrentPosition();
       final point = LatLng(pos.latitude, pos.longitude);
-      _mapController.move(point, 16);
+      _controller.move(point, 16);
 
       if (widget.showPin) {
         setState(() => _pinPosition = point);
@@ -1025,10 +1038,7 @@ class _ChurchMapState extends ConsumerState<ChurchMap> {
                         )
                       : (waiting
                           ? const _BasemapLoading()
-                          : _VectorBasemapUnavailable(
-                              onRetry: () => _openResolved(
-                                  forceBaseOnFailure: true),
-                            )),
+                          : const SizedBox.shrink()),
                 ),
                 ...widget.extraLayers,
                 // Live traffic — crowd-sourced speed segments (drawn semi-
@@ -1167,6 +1177,40 @@ class _ChurchMapState extends ConsumerState<ChurchMap> {
             bottom: 80,
             child: _buildBasemapErrorChip(theme),
           ),
+
+        // OSM attribution — required by the raster tile providers.
+        Positioned(
+          left: 12,
+          bottom: 12,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.88),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: const Text(
+              '© OpenStreetMap contributors',
+              style: TextStyle(fontSize: 10, color: Colors.black87),
+            ),
+          ),
+        ),
+
+        // OSM attribution — required by the raster tile providers.
+        Positioned(
+          left: 12,
+          bottom: 12,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.88),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: const Text(
+              '© OpenStreetMap contributors',
+              style: TextStyle(fontSize: 10, color: Colors.black87),
+            ),
+          ),
+        ),
 
         // Map controls — each gets its own slot so they never overlap.
         // Slot 1: places layer toggle.
@@ -1448,8 +1492,8 @@ class _ChurchMapState extends ConsumerState<ChurchMap> {
       child: GestureDetector(
         onTap: () {
           setState(() => _nearbySelected = place);
-          _mapController.move(LatLng(place.lat, place.lng),
-              _mapController.camera.zoom);
+          _controller.move(LatLng(place.lat, place.lng),
+              _controller.camera.zoom);
         },
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1494,7 +1538,7 @@ class _ChurchMapState extends ConsumerState<ChurchMap> {
             setState(() => _pinPosition = point);
             widget.onPinChanged?.call(point);
           }
-          _mapController.move(point, _mapController.camera.zoom);
+          _controller.move(point, _controller.camera.zoom);
           widget.onPlaceTap?.call(place);
         },
         child: Column(
@@ -1646,53 +1690,6 @@ class _BasemapLoading extends StatelessWidget {
             Text('Loading map…',
                 style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-class _VectorBasemapUnavailable extends StatelessWidget {
-  final VoidCallback onRetry;
-
-  const _VectorBasemapUnavailable({required this.onRetry});
-
-  @override
-  Widget build(BuildContext context) {
-    return ColoredBox(
-      color: Theme.of(context).scaffoldBackgroundColor,
-      child: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                LucideIcons.alertTriangle,
-                size: 34,
-                color: Theme.of(context).colorScheme.primary,
-              ),
-              const SizedBox(height: 10),
-              Text(
-                'Map unavailable',
-                style: Theme.of(context).textTheme.titleSmall,
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 6),
-              Text(
-                'The offline map could not be loaded. Check your connection '
-                'and try again.',
-                style: Theme.of(context).textTheme.bodySmall,
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 14),
-              FilledButton.tonalIcon(
-                onPressed: onRetry,
-                icon: const Icon(LucideIcons.download, size: 18),
-                label: const Text('Retry'),
-              ),
-            ],
-          ),
         ),
       ),
     );

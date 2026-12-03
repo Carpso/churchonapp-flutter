@@ -73,6 +73,11 @@ class Env {
   static String get osrmBaseUrl =>
       dotenv.env['OSRM_BASE_URL'] ?? 'https://router.project-osrm.org/route/v1/driving';
 
+  /// Optional self-hosted / paid forward-geocoding endpoint. When set it is
+  /// tried FIRST by GeocodingService. Expected response: Nominatim-compatible
+  /// JSON array.
+  static String get geocodingBaseUrl => dotenv.env['GEOCODING_BASE_URL'] ?? '';
+
   /// Optional live-traffic RASTER tile template (e.g.
   /// `https://.../{z}/{x}/{y}.png`). Compile-time only — pass it with
   /// `--dart-define=TRAFFIC_TILES_URL=...`. When empty (the default) the map

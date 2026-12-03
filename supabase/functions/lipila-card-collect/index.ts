@@ -204,7 +204,7 @@ serve(async (req: Request) => {
 
     // Cardholder is returned to our SPA with the reference so the poller can
     // resume (the old bare /payment-complete 404'd — it has no route).
-    const backUrl = `https://churchonapp.com/payment-complete?ref=${encodeURIComponent(referenceId)}`;
+    const backUrl = `${Deno.env.get("WEB_BASE_URL") ?? "https://churchonapp.pages.dev"}/payment-complete?ref=${encodeURIComponent(referenceId)}`;
 
     // chisomo contract: for card collections accountNumber is the customer's
     // email, and every free-text field is narration-sanitized (Lipila rejects

@@ -1,3 +1,4 @@
+import 'package:church_on_app/core/config/env.dart';
 /// Chapter-range to R2 audio file mapping for the LibriVox KJV (Complete 2001) recording.
 /// Each entry lists [startChapter, endChapter, fileNumber] triples; audio lives at
 /// https://media.churchonapp.com/bible-audio/kjv-dramatized/bible_NNN.mp3
@@ -81,7 +82,8 @@ const Map<String, List<List<int>>> kjvChapterFileRanges = {
   'Revelation': [[1,17,126], [18,22,127]],
 };
 
-const String kjvR2BaseUrl = 'https://media.churchonapp.com/bible-audio/kjv-dramatized/bible_';
+
+String get kjvR2BaseUrl => 'https://${Env.r2PublicDomain}/bible-audio/kjv-dramatized/bible_';
 
 /// Returns the R2 audio URL for [book] [chapter], or null if not mapped.
 String? kjvR2AudioUrlFor(String book, int chapter) {

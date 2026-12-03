@@ -27,7 +27,7 @@ class _GoLiveScreenState extends ConsumerState<GoLiveScreen> {
     await ref.read(liveStreamingServiceProvider).setLiveStatus(
       tenant.id, 
       _isBroadcasting,
-      streamUrl: "https://live.churchonapp.com/hls/stream.m3u8", // playback endpoint for players
+      streamUrl: null, // playback endpoint for players
       title: _titleController.text,
     );
 

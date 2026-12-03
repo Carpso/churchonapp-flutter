@@ -374,7 +374,7 @@ class AdminHubScreen extends ConsumerWidget {
                 context,
                 LucideIcons.globe,
                 "Church Website",
-                "Build & publish your public website (churchonapp.com/c/...)",
+                "Build & publish your public website (churchonapp.pages.dev/c/...)",
                 Colors.teal,
                 () => context.push('/church-website/${tenant?.id ?? ''}'),
               ),

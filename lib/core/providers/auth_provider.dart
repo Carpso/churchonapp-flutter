@@ -27,19 +27,24 @@ class AuthState {
 class AuthNotifier extends Notifier<AuthState> {
   SupabaseClient get _client => Supabase.instance.client;
 
-  /// Redirect target for OAuth flows. On web this is the app's own origin
-  /// (e.g. https://churchonapp.com) — never null, otherwise GoTrue falls back
-  /// to the project Site URL which defaults to http://localhost:3000.
+  /// Redirect target for OAuth flows. On web this is pinned to the live Pages
+  /// host so OAuth never depends on an expired vanity domain or a preview alias.
   /// On mobile it's the app deep link scheme.
+  static const String _webAuthOrigin = 'https://churchonapp.pages.dev';
   String get _oauthRedirectTo =>
-      kIsWeb ? Uri.base.origin : 'io.supabase.churchonapp://login-callback';
+      kIsWeb ? _webAuthOrigin : 'io.supabase.churchonapp://login-callback';
 
   @override
   AuthState build() {
     try {
       final client = _client;
       client.auth.onAuthStateChange.listen((data) {
-        state = AuthState(user: data.session?.user);
+        // Preserve 2FA state across token refreshes instead of clobbering it.
+        state = state.copyWith(
+          user: data.session?.user,
+          isLoading: false,
+          requires2FA: data.session == null ? false : state.requires2FA,
+        );
       });
       // Guard against the startup window where the persisted session is still
       // being restored (web reload / PKCE redirect). Reading `currentUser`
@@ -207,6 +212,7 @@ class AuthNotifier extends Notifier<AuthState> {
         email: email,
         password: password,
         data: {'full_name': name},
+        emailRedirectTo: kIsWeb ? 'https://churchonapp.pages.dev' : null,
       );
     } catch (e) {
       state = AuthState(user: state.user, isLoading: false, errorMessage: e.toString());

@@ -898,6 +898,36 @@ Enterprise service reporting with per-church and organization-wide aggregation.
 3. Update the aggregating RPCs (`get_church_service_summary`, `get_organization_service_summary`) to include the new metric in their `SELECT` and `jsonb_build_object` returns
 4. Update the dashboard widget that displays the summary
 
+## How To: Use the Map System (churchonapp_flutter)
+
+The app-wide map is `lib/core/widgets/church_map.dart` (`ChurchMap`) on a self-hosted
+Protomaps PMTiles basemap. It is used on church selection, branch location, logistics,
+ride tracking, navigation, streaming heatmaps and weather maps. DropOff supplied the
+patterns below; the **churchonapp sunflower/brand theme is retained everywhere** (never
+the DropOff forest/mint palette).
+
+- Basemap: `Env.mapsZambiaUrl` / `Env.mapsZimbabweUrl` / `Env.mapsExtraSources` (JSON city
+  archives). `map_sources.dart` resolves the smallest matching archive for the camera;
+  city archives are preferred on mobile only when their `minZoom` is reached.
+- Web cannot run the vector executor in release, so it uses a raster basemap (self-hosted
+  `MAPS_RASTER_BASE_URL` or CARTO Voyager). Mobile keeps a last-resort OSM raster fallback
+  when the vector archive fails.
+- Retry is real: a failed base archive is retried once after 2.5 s before showing the
+  `RETRY` chip. City-archive failures fall back to the base archive; if the base also
+  fails, the error chip is shown.
+- External `MapController`s are now honoured by search, recenter, place tap and cluster tap.
+- Offline: the download button caches z13..top zoom and reports success/failure honestly.
+- Attribution (`© OpenStreetMap contributors`) is always shown.
+- Geocoding uses `GeocodingService` (cache → self-hosted → Nominatim → Photon) with a
+  1.1 s global throttle. `GEOCODING_BASE_URL` is read from `.env` (not compile-time).
+- Marketplace delivery checkout uses `GeocodingService` instead of raw Nominatim.
+- Navigation hand-off is in-app (`/navigate`) rather than an external maps app.
+- Saved places and tenant landmarks are server-backed (`saved_places` table).
+- Map growth samples are written best-effort; the heatmap RPC is available but the UI is
+  still pending.
+- Do NOT change the bottom-nav tab icons (locked). Map pins use the church logo in a
+  sunflower teardrop; bookshops use `primaryDark`.
+
 ## Architecture
 
 ### Multi-Tenant Architecture (Churches + Bookshops)

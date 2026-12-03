@@ -334,7 +334,7 @@ class _ChurchInviteScreenState extends ConsumerState<ChurchInviteScreen> {
       text: "Join $churchName on Church On App!\n\n"
           "Use invite code: $code\n"
           "Or tap this link: $deepLink\n\n"
-          "Download the app: https://churchonapp.com",
+          "Download the app: https://churchonapp.pages.dev",
     ));
   }
 
@@ -343,7 +343,7 @@ class _ChurchInviteScreenState extends ConsumerState<ChurchInviteScreen> {
       "Join $churchName on Church On App!\n\n"
       "Use invite code: $code\n"
       "Or tap this link: $deepLink\n\n"
-      "Download the app: https://churchonapp.com",
+      "Download the app: https://churchonapp.pages.dev",
     );
     final url = Uri.parse("https://wa.me/?text=$message");
     if (await canLaunchUrl(url)) {

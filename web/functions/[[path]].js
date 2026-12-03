@@ -45,6 +45,13 @@ function escapeHtml(value) {
     .replace(/>/g, '&gt;');
 }
 
+function normalizeImageUrl(value) {
+  return String(value ?? '')
+    .trim()
+    .replace(/media\.church-on-app\.com/g, 'pub-21d3ac216bf140caa31c8dbd2241eb61.r2.dev')
+    .replace(/media\.churchonapp\.com/g, 'pub-21d3ac216bf140caa31c8dbd2241eb61.r2.dev');
+}
+
 async function supa(env, path) {
   if (!env.SUPABASE_URL || !env.SUPABASE_ANON_KEY) return null;
   try {
@@ -125,7 +132,7 @@ async function resolveMeta(env, pathname, isWebsitePath, spec) {
     if (website) {
       title = website.title || title;
       description = (website.about_text || website.subtitle || '').slice(0, 160) || description;
-      image = website.banner_url || website.logo_url || '';
+      image = normalizeImageUrl(website.banner_url || website.logo_url || '');
     }
     return { title, description, image, ogType };
   }
@@ -143,7 +150,7 @@ async function resolveMeta(env, pathname, isWebsitePath, spec) {
         ]) || (Array.isArray(row.images) && typeof row.images[0] === 'string' ? row.images[0] : '');
       if (t) title = `${t} · ${spec.typeLabel}`;
       if (d) description = d.slice(0, 160);
-      if (img) image = img;
+      if (img) image = normalizeImageUrl(img);
       ogType = spec.type;
     }
   }
@@ -192,8 +199,8 @@ export async function onRequest(context) {
     ['twitter:description', description],
   ];
   if (image) {
-    tags.push(['og:image', escapeHtml(image)]);
-    tags.push(['twitter:image', escapeHtml(image)]);
+    tags.push(['og:image', image]);
+    tags.push(['twitter:image', image]);
   }
 
   const transformed = injectMeta(html, tags).replace(

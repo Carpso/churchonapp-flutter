@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import '../config/env.dart';
 
 class GeoPoint {
   final double lat;
@@ -30,7 +31,7 @@ class GeocodingService {
 
   /// Optional self-hosted / paid forward-geocoding endpoint. When set it is
   /// tried FIRST. Expected response: Nominatim-compatible JSON array.
-  static const String _overrideBase = String.fromEnvironment('GEOCODING_BASE_URL');
+  static String get _overrideBase => Env.geocodingBaseUrl;
 
   static Future<GeoPoint?> forward(String query) async {
     final q = query.trim();

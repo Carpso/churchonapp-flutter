@@ -27,7 +27,7 @@ serve(async (req) => {
   const endpoint = Deno.env.get("R2_ENDPOINT");
   const bucket = Deno.env.get("R2_BUCKET") ?? "choa-sermons-vault";
   const publicDomain =
-    Deno.env.get("R2_PUBLIC_DOMAIN") ?? "media.churchonapp.com";
+    Deno.env.get("R2_PUBLIC_DOMAIN") ?? "pub-21d3ac216bf140caa31c8dbd2241eb61.r2.dev";
 
   if (!accessKey || !secretKey || !endpoint) {
     return new Response(
