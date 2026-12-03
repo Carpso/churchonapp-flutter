@@ -378,7 +378,7 @@ class AdminService {
     }).select().single();
 
     try {
-      final result = await _client.functions.invoke('lipila-payout', body: {
+      final result = await _client.functions.invoke('lenco-payout', body: {
         'accountNumber': phone,
         'amount': amount,
         'narration': 'Admin manual payout',

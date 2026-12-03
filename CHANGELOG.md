@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased - 2026-12-03 (Lenco-first payments; Lipila kept reversible)
+
+**Church On App money movement now uses the shared Lenco wallet (same as DropOff)**
+- Added `supabase/functions/_shared/lenco.ts` (Deno Lenco v2 client: collections, transfers, status, HMAC-SHA512 webhook verification, ZM phone/provider normalization).
+- Added `lenco-collect`, `lenco-webhook`, `lenco-payout` Edge Functions. All `PAYMENTS.md` invariants preserved: pending `coa_payments` anchor pre-created before the provider call; client never chooses payer/payee/amount; webhook re-verifies with Lenco before settling; no `coa_payments` from payout webhooks; `audit_logs.details` jsonb; webhook never 502s.
+- `_shared/settlement.ts` is gateway-aware: Lenco transfer is used when configured, with Lipila retained as a reversible fallback. In-flight reconciliation and the platform-fee sweep also use Lenco when configured. Tiny-gift `net_zero_fees_exceed_gross` remains a terminal, non-retrying failure so money returns to the church's aggregate balance instead of retry-looping.
+- `_shared/collection-reconcile.ts` is gateway-aware (Lenco status first; Lipila legacy/fallback) with the 90-second failure grace period intact.
+- Client calls now target `lenco-collect` / `lenco-payout` (6 Dart files). `PAYMENTS.md` and `deploy.ps1` updated.
+- **Verification status:** `flutter analyze` clean, Deno parses all new modules (remaining `deno check` diagnostics are the repo's pre-existing untyped Supabase generics), webhook/auth endpoints probed read-only. **Real-money K-test was explicitly skipped by the owner, so live collection/payout behavior is unverified.** Lenco keys were pasted in chat and must be rotated after rollout.
+
 ## Unreleased - 2026-12-03 (Per-church live streaming: branding, chat, share links, hub)
 
 **A viewer now sees the BROADCASTING church, not their own church**

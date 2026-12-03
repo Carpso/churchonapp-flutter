@@ -431,7 +431,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
         _paymentStatusMessage = "Connecting to Lipila Gateway...";
       });
 
-      final response = await supabase.functions.invoke('lipila-collect', body: {
+      final response = await supabase.functions.invoke('lenco-collect', body: {
         "action": "initiate",
         "accountNumber": phone,
         "amount": total,
@@ -518,7 +518,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
 
       // Check Lipila API status
       try {
-        final statusResponse = await supabase.functions.invoke('lipila-collect', body: {
+        final statusResponse = await supabase.functions.invoke('lenco-collect', body: {
           "action": "status",
           "reference": referenceId,
         });

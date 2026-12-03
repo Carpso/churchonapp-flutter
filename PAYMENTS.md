@@ -1,6 +1,8 @@
-# Church On App — Payment System (Lipila Mobile Money)
+# Church On App — Payment System (Lenco Mobile Money; Lipila legacy/reversible)
 
-**Status: FIXED — 2026-09-06. Read this before touching anything payment-related.**
+**Status: LENCO-FIRST — 2026-12-03. Read this before touching anything payment-related.**
+
+> **Current gateway: Lenco.** `lenco-collect` / `lenco-webhook` / `lenco-payout` are the live money path. Lipila functions are kept intact for legacy reconciliation and reversibility only. Client calls now target Lenco functions; `_shared/settlement.ts` routes payouts through Lenco when `LENCO_API_KEY` + `LENCO_ACCOUNT_ID` are configured, with Lipila retained only as a reversible fallback. The DO-NOT-REGRESS invariants below still apply to BOTH gateways.
 
 This is the authoritative reference for how money moves through Church On App:
 collection (giver → platform), confirmation, settlement (platform → church
@@ -12,7 +14,7 @@ treasury / tithe recipient), and payouts.
 
 ```
  Giver's phone                    Church On App platform              Church / leader
- (MTN/Airtel/Zamtel)              (Lipila merchant wallet)            (final recipient)
+ (MTN/Airtel/Zamtel)              (Lenco merchant wallet — shared Carpso till 1140680)            (final recipient)
         │                                    │                                │
         │ 1. lipila-collect "initiate"       │                                │
         │    (pre-creates pending row)       │                                │
@@ -44,7 +46,10 @@ directly and never decides who gets paid.
 
 | Function | Role |
 |---|---|
-| `lipila-collect` | `initiate` (creates collection + pre-creates a pending `coa_payments` row) and `status` (polls Lipila, and on a Lipila-verified success writes `settled` + runs settlement) |
+| `lenco-collect` | Live: `initiate` (creates collection + pre-creates pending `coa_payments`) and `status` (Lenco-verified reconciliation) |
+| `lenco-webhook` | Live: HMAC-SHA512 signed Lenco delivery → `settled` → settlement → church auto-payouts. Never 502s. |
+| `lenco-payout` | Live: admin-only direct payout via Lenco transfer. |
+| `lipila-collect` | Legacy/reversible: kept unchanged for historic references and rollback. |
 | `lipila-webhook` | Receives Lipila delivery → marks `coa_payments` settled → runs settlement → enqueues church auto-payouts |
 | `lipila-settle` | Cron retry: settles any `payout_tasks` still `pending` whose anchor is ready |
 | `lipila-payout` | Manual/anchored payout path (requires a confirmed `coa_payments` anchor) |
@@ -52,7 +57,7 @@ directly and never decides who gets paid.
 
 ---
 
-## 3. Collection (`lipila-collect`)
+## 3. Collection (`lenco-collect` — live; `lipila-collect` legacy)
 
 `POST /v1/collections/mobile-money` with:
 `{ referenceId, amount (Kwacha), accountNumber (giver's 260…), currency: "ZMW", narration }`
@@ -188,9 +193,9 @@ which implements the same chain as §6 in SQL.
 
 ## 8. Client flow (`lib/features/give/data/lipila_service.dart`)
 
-1. `initiatePayment` → `lipila-collect` → returns `reference`.
+1. `initiatePayment` → `lenco-collect` → returns `reference`.
 2. Poll every 2s (max 20): **DB first** (`coa_payments.status`), then
-   `lipila-collect status`, then DB again.
+   `lenco-collect status`, then DB again.
 3. On success → `logTransaction(...)` records the `transactions` row and enqueues
    `enqueue_payout_task(p_source='giving', p_payment_ref=<ref>, p_recipient_role=…)`.
 4. If the insert fails offline, `offline_giving_queue` stores the intent and
@@ -204,9 +209,12 @@ which implements the same chain as §6 in SQL.
 These were all real bugs that broke real money. Breaking any of them again
 silently stops churches from being paid.
 
-1. **`lipila-webhook` must never return 502.** It used to crash before its
-   handler ran, so *nothing* was ever confirmed. If you edit it, re-probe:
+1. **`lenco-webhook` / `lipila-webhook` must never return 502.** They used to crash before
+   their handlers ran, so *nothing* was ever confirmed. If you edit either, re-probe:
    ```bash
+   curl -X POST https://<ref>.supabase.co/functions/v1/lenco-webhook \
+        -H "Content-Type: application/json" -d '{}'
+   # expect 401 {"error":"Unauthorized"} (auth runs before parse; never 502)
    curl -X POST https://<ref>.supabase.co/functions/v1/lipila-webhook \
         -H "Content-Type: application/json" -d '{}'
    # expect 200 {"status":"ignored","reason":"missing_signature"}
@@ -222,9 +230,8 @@ silently stops churches from being paid.
 5. **Never mark a giving task `failed` because no phone number is configured.**
    Retry (`{ retry: true }`), don't fail.
 6. **Never create a `coa_payments` row from a disbursement/payout webhook.**
-7. **Always pre-create the pending `coa_payments` row before calling Lipila.**
-8. **Always append `?secret=` to `callbackUrl`** (both collection and payout)
-   and keep the HMAC path working.
+7. **Always pre-create the pending `coa_payments` row before calling Lenco/Lipila.**
+8. **Keep webhook auth intact**: Lenco HMAC-SHA512 `x-lenco-signature` (plus `?secret=` fallback); Lipila dual auth (`?secret=` + Standard Webhooks HMAC). Never a bare Bearer bypass.
 9. **After saving `platform_settings`, invalidate `remoteConfigProvider` and
    `platformSettingsProvider`** or changes only appear after an app restart.
 
@@ -240,7 +247,7 @@ silently stops churches from being paid.
 2. Did the webhook arrive?
    ```sql
    SELECT action, details, created_at FROM audit_logs
-   WHERE details->>'user_agent' = 'lipila-webhook'
+   WHERE details->>'user_agent' IN ('lenco-webhook','lipila-webhook')
    ORDER BY created_at DESC LIMIT 20;
    ```
 3. Is there a payout task, and what state is it in?

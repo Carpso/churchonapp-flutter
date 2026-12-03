@@ -96,7 +96,7 @@ class PaymentReliabilityService {
 
       // Check Lipila API status
       final statusResponse = await _client.functions.invoke(
-        'lipila-collect',
+        'lenco-collect',
         body: {
           'action': 'status',
           'reference': referenceId,
@@ -287,7 +287,7 @@ class _PaymentStatusTrackerState extends State<PaymentStatusTracker> {
 
       // Check Lipila API
       final statusResponse = await Supabase.instance.client.functions.invoke(
-        'lipila-collect',
+        'lenco-collect',
         body: {
           'action': 'status',
           'reference': widget.referenceId,

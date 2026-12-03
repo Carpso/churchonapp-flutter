@@ -154,7 +154,7 @@ class LipilaPaymentNotifier extends AsyncNotifier<LipilaPaymentState> {
       final String referenceId = reference ?? const Uuid().v4();
 
       final response = await client.functions
-          .invoke('lipila-collect', body: {
+          .invoke('lenco-collect', body: {
             "action": "initiate",
             "accountNumber": formattedPhone,
             "amount": amount,
@@ -423,7 +423,7 @@ class LipilaPaymentNotifier extends AsyncNotifier<LipilaPaymentState> {
         }
 
         final statusResponse = await client.functions
-            .invoke('lipila-collect', body: {
+            .invoke('lenco-collect', body: {
               "action": "status",
               "reference": referenceId,
             })
@@ -637,7 +637,7 @@ if (attempts >= maxAttempts) {
   Future<void> _askServerForStatus(String referenceId) async {
     try {
       await Supabase.instance.client.functions.invoke(
-        'lipila-collect',
+        'lenco-collect',
         body: {'action': 'status', 'reference': referenceId},
       );
       debugPrint(

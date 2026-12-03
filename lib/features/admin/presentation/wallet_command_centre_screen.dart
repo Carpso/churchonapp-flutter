@@ -261,7 +261,7 @@ class _WalletCommandCentreScreenState extends ConsumerState<WalletCommandCentreS
     final amount = (r['amount'] as num?)?.toDouble() ?? 0;
     await ref.read(adminServiceProvider).processPayout(id, 'processed');
     try {
-      final result = await client.functions.invoke('lipila-payout', body: {
+      final result = await client.functions.invoke('lenco-payout', body: {
         'accountNumber': r['mobile_number'] ?? '',
         'amount': amount,
         'narration': 'Wallet command centre disbursement',

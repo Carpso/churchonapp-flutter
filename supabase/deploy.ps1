@@ -438,11 +438,12 @@ Write-Host "[2/5] Deploying Edge Functions..." -ForegroundColor Yellow
 #                                     migrate-coa-payments, kael-ai, r2-sign, send-sms,
 #                                     buy-sms-credits, create-bookshop, lipila-collect,
 #                                     lipila-card-collect, lipila-payout, lipila-settle,
+#                                     lenco-collect, lenco-payout,
 #                                     push-notifications, bible-study-notify, send-birthday-email,
 #                                     send-email, send-security-alert, new-member-notify,
 #                                     generate-quiz-batch (advisory), whatsapp-send,
 #                                     turn-credentials, migrate-to-r2
-#   HMAC/webhook-signature auth    : lipila-webhook (HMAC-SHA256), whatsapp-webhook (HMAC-SHA256)
+#   HMAC/webhook-signature auth    : lipila-webhook (HMAC-SHA256), lenco-webhook (HMAC-SHA512), whatsapp-webhook (HMAC-SHA256)
 #   No auth (well-known)           : well-known
 
 $functions = @(
@@ -454,6 +455,9 @@ $functions = @(
     "lipila-webhook"
     "lipila-settle"
     "lipila-payout"
+    "lenco-collect"
+    "lenco-webhook"
+    "lenco-payout"
     "r2-sign"
     "cloudflare-stream"
     # Opt-in weather alerts. Called by pg_cron (every 30 min) with the shared

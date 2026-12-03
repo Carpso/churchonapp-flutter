@@ -1,7 +1,7 @@
 // ═══════════════════════════════════════════════════════════════
 // SHARED SERVER-SIDE SETTLEMENT ENGINE
-// Used by lipila-webhook (on confirmed collection) and lipila-settle
-// (cron retry). Moves money OUT only when the settlement can be
+// Used by lenco-webhook (on confirmed collection) and lipila-settle
+// (cron retry), with Lipila kept as a reversible fallback. Moves money OUT only when the settlement can be
 // anchored to server-side facts:
 //   giving    -> payer's church treasurer_phone, gross capped by confirmed
 //                collection amount
@@ -26,6 +26,11 @@ declare const Deno: {
 };
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import {
+  lencoConfigured,
+  lencoTransfer,
+  lencoTransferStatus,
+} from "./lenco.ts";
 import { sanitizeNarration } from "./sanitize.ts";
 
 export interface SettlementConfig {
@@ -562,6 +567,51 @@ async function disburse(
     await syncWithdrawal(supabase, task, { status: "processing", updated_at: nowIso });
   }
 
+  // Hard Lenco-only when configured (Option 1); Lipila kept as reversible fallback.
+  if (lencoConfigured()) {
+    try {
+      const res = await lencoTransfer(
+        undefined,
+        recipient,
+        net,
+        payoutRef,
+        sanitizeNarration(`COA settlement ${task.source}`) || "COA payout",
+      );
+      if (!res.ok) {
+        const msg = (res.raw || `lenco_http_${res.status}`).slice(0, 400);
+        await markTaskFailed(supabase, task, msg, net, cfg.retryBackoffMinutes);
+        return { taskId: task.id, ok: false, retry: true, error: msg };
+      }
+
+      await supabase
+        .from("payout_tasks")
+        .update({
+          // HTTP acceptance is not final settlement. lenco-webhook moves
+          // this task to paid/failed using the stable payout_ref.
+          status: "processing",
+          updated_at: nowIso,
+        })
+        .eq("id", task.id);
+
+      if (task.source === "church_payout") {
+        await syncWithdrawal(supabase, task, {
+          status: "processing",
+          lipila_fee: lipilaFee,
+          coa_fee: coaFee,
+          net_amount: net,
+          lipila_reference: payoutRef,
+          updated_at: nowIso,
+        });
+      }
+
+      return { taskId: task.id, ok: true, retry: true };
+    } catch (err) {
+      const msg = (err instanceof Error ? err.message : "network_error").slice(0, 400);
+      await markTaskFailed(supabase, task, msg, net);
+      return { taskId: task.id, ok: false, retry: true, error: msg };
+    }
+  }
+
   const apiKey = Deno.env.get("LIPILA_API_KEY");
   if (!apiKey) {
     await markTaskFailed(supabase, task, "no_api_key", net, cfg.retryBackoffMinutes);
@@ -583,7 +633,7 @@ async function disburse(
 
   try {
     // chisomo contract (src/lipila.ts createDisbursement): the disbursement
-    // endpoint is /v1/disbursements/mobile-money — NOT /v1/payouts/... which
+    // endpoint is /v1/disbursements/mobile-money - NOT /v1/payouts/... which
     // 404s with an empty body ("Unexpected end of JSON input" seen live).
     const payoutRes = await fetch(`${baseUrl}/v1/disbursements/mobile-money`, {
       method: "POST",
@@ -591,8 +641,6 @@ async function disburse(
         "x-api-key": apiKey,
         "Content-Type": "application/json",
         "accept": "application/json",
-        // chisomo passes the callback on the header; we keep it in the body
-        // too (proven by live collections) so either shape is honoured.
         callbackUrl,
       },
       body: JSON.stringify({
@@ -606,7 +654,7 @@ async function disburse(
       }),
     });
 
-    // Lipila may return an empty or non-JSON body (e.g. 404 HTML) — never let
+    // Lipila may return an empty or non-JSON body (e.g. 404 HTML) - never let
     // .json() throw and masquerade as an unknown settlement error.
     let payoutData: Record<string, unknown> | null = null;
     try {
@@ -997,8 +1045,9 @@ async function checkPayoutStatus(
 export async function reconcileInFlightPayouts(
   supabase: ReturnType<typeof createClient>,
 ): Promise<{ checked: number; paid: number; failed: number }> {
+  const useLencoGateway = lencoConfigured();
   const apiKey = Deno.env.get("LIPILA_API_KEY");
-  if (!apiKey) return { checked: 0, paid: 0, failed: 0 };
+  if (!useLencoGateway && !apiKey) return { checked: 0, paid: 0, failed: 0 };
 
   const { data: tasks } = await supabase
     .from("payout_tasks")
@@ -1016,8 +1065,16 @@ export async function reconcileInFlightPayouts(
     const ref = task.payout_ref as string | null;
     if (!ref) continue;
     try {
-      const status = await checkPayoutStatus(apiKey, ref);
-      const s = (status ?? "").toLowerCase();
+      let s = "";
+      let source = "lipila";
+      if (useLencoGateway) {
+        const st = await lencoTransferStatus(undefined, ref);
+        s = (st.status ?? "").toLowerCase();
+        source = "lenco";
+      } else if (apiKey) {
+        s = (await checkPayoutStatus(apiKey, ref) ?? "").toLowerCase();
+      }
+      if (!s || s === "pending") continue;
       if (["success", "successful", "complete", "completed", "settled", "paid"].includes(s)) {
         const { data: claimed } = await supabase
           .from("payout_tasks")
@@ -1039,7 +1096,7 @@ export async function reconcileInFlightPayouts(
           .from("payout_tasks")
           .update({
             status: (task.attempt_count ?? 0) < 5 ? "pending" : "failed",
-            last_error: `lipila_${status}`,
+            last_error: `${source}_${s}`.slice(0, 400),
             next_attempt_at: (task.attempt_count ?? 0) < 5
               ? new Date(Date.now() + 30 * 60_000).toISOString()
               : null,
@@ -1053,12 +1110,11 @@ export async function reconcileInFlightPayouts(
           failed++;
           if (task.source === "church_payout" && task.source_ref) {
             await supabase.from("church_withdrawals").update({
-              status: "failed", last_error: `lipila_${status}`, updated_at: now,
+              status: "failed", last_error: `${source}_${s}`.slice(0, 400), updated_at: now,
             }).eq("id", task.source_ref);
           }
         }
       }
-      // Unknown/pending: leave it in-flight for the next pass.
     } catch (err) {
       console.error(`[Reconcile] payout ${ref} status check failed: ${err}`);
     }
@@ -1073,8 +1129,9 @@ export async function reconcileInFlightPayouts(
 export async function sweepPlatformFees(
   supabase: ReturnType<typeof createClient>,
 ): Promise<{ swept: number; amount: number }> {
+  const useLencoGateway = lencoConfigured();
   const apiKey = Deno.env.get("LIPILA_API_KEY");
-  if (!apiKey) return { swept: 0, amount: 0 };
+  if (!useLencoGateway && !apiKey) return { swept: 0, amount: 0 };
 
   // Config: settlement phone + minimum sweep threshold.
   let phone = "";
@@ -1122,35 +1179,46 @@ export async function sweepPlatformFees(
     return { swept: 0, amount: 0 };
   }
 
-  const callbackBase = Deno.env.get("LIPILA_PAYOUT_WEBHOOK_URL")
-    ?? `${Deno.env.get("SUPABASE_URL")}/functions/v1/lipila-webhook`;
-  const secret = Deno.env.get("LIPILA_WEBHOOK_SECRET") || "";
-  const callbackUrl = secret
-    ? `${callbackBase}?secret=${encodeURIComponent(secret)}`
-    : callbackBase;
-
   try {
-    const res = await fetch(`${lipilaApiBase(apiKey)}/v1/payouts/mobile-money`, {
-      method: "POST",
-      headers: {
-        "x-api-key": apiKey,
-        "Content-Type": "application/json",
-        accept: "application/json",
-      },
-      body: JSON.stringify({
-        callbackUrl,
-        referenceId: ref,
-        amount: due,
-        narration: "COA platform fee settlement",
-        accountNumber: phone,
-        currency: "ZMW",
-        email: "payouts@churchonapp.com",
-      }),
-    });
-    if (!res.ok) {
-      const body = await res.text().catch(() => "");
+    let ok = false;
+    let errBody = "";
+    if (useLencoGateway) {
+      const res = await lencoTransfer(undefined, phone, due, ref, "COA platform fee settlement");
+      ok = res.ok;
+      errBody = ok ? "" : (res.raw || `lenco_http_${res.status}`);
+    } else {
+      const callbackBase = Deno.env.get("LIPILA_PAYOUT_WEBHOOK_URL")
+        ?? `${Deno.env.get("SUPABASE_URL")}/functions/v1/lipila-webhook`;
+      const secret = Deno.env.get("LIPILA_WEBHOOK_SECRET") || "";
+      const callbackUrl = secret
+        ? `${callbackBase}?secret=${encodeURIComponent(secret)}`
+        : callbackBase;
+      const res = await fetch(`${lipilaApiBase(apiKey)}/v1/payouts/mobile-money`, {
+        method: "POST",
+        headers: {
+          "x-api-key": apiKey,
+          "Content-Type": "application/json",
+          accept: "application/json",
+        },
+        body: JSON.stringify({
+          callbackUrl,
+          referenceId: ref,
+          amount: due,
+          narration: "COA platform fee settlement",
+          accountNumber: phone,
+          currency: "ZMW",
+          email: "payouts@churchonapp.com",
+        }),
+      });
+      if (!res.ok) {
+        errBody = (await res.text().catch(() => "")).slice(0, 400);
+      } else {
+        ok = true;
+      }
+    }
+    if (!ok) {
       await supabase.from("fee_sweeps").update({
-        status: "failed", last_error: body.slice(0, 400), updated_at: new Date().toISOString(),
+        status: "failed", last_error: errBody.slice(0, 400), updated_at: new Date().toISOString(),
       }).eq("lipila_reference", ref);
       return { swept: 0, amount: 0 };
     }

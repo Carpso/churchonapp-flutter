@@ -1,5 +1,5 @@
 /**
- * Shared collection (money-in) reconciliation for Lipila.
+ * Shared collection (money-in) reconciliation (Lenco-first; Lipila legacy/fallback).
  *
  * WHY THIS FILE EXISTS
  *   Until 2026-10 the ONLY way a `coa_payments` row could reach a confirmed
@@ -31,6 +31,7 @@
 
 import type { SupabaseClient } from "jsr:@supabase/supabase-js@2";
 import { settleReference, enqueueChurchAutoPayouts } from "./settlement.ts";
+import { lencoConfigured, lencoCollectionStatus } from "./lenco.ts";
 
 /** Statuses that mean "the money definitively arrived". */
 export const CONFIRMED_STATUSES = [
@@ -216,6 +217,39 @@ export async function reconcileCollection(
     };
   }
 
+  // Lenco-first when configured (Option 1). Lipila kept for legacy refs/fallback.
+  if (lencoConfigured() && opts.kind !== "card") {
+    const st = await lencoCollectionStatus(undefined, reference);
+    const status = st.status; // pending | success | failed
+    if (status === "success") {
+      const now = new Date().toISOString();
+      const { error } = await supabase
+        .from("coa_payments")
+        .update({ status: "settled", settled_at: now, updated_at: now })
+        .eq("payment_ref", reference)
+        .in("status", ["pending", "initiated", "processing", ""]);
+      if (error) { console.error(`[reconcile] failed to settle ${reference}: ${error.message}`); return { outcome: "unknown", status }; }
+      if (opts.runSettlement !== false) {
+        try { await settleReference(supabase, reference); } catch (err) { console.error(`[reconcile] settlement failed for ${reference}: ${err}`); }
+        try { await enqueueChurchAutoPayouts(supabase); } catch (err) { console.error(`[reconcile] church auto-payout enqueue failed for ${reference}: ${err}`); }
+      }
+      return { outcome: "confirmed", status };
+    }
+    if (status === "failed") {
+      const createdMs = payment.created_at ? Date.parse(payment.created_at) : NaN;
+      const ageSeconds = Number.isFinite(createdMs) ? Math.max(0, Math.floor((Date.now() - createdMs) / 1000)) : Number.POSITIVE_INFINITY;
+      if (ageSeconds < grace) {
+        console.log(`[reconcile] ${reference}: lenco failed but ${ageSeconds}s old (< ${grace}s grace) - leaving pending`);
+        return { outcome: "pending", status };
+      }
+      const now = new Date().toISOString();
+      const { error } = await supabase.from("coa_payments").update({ status: "failed", updated_at: now }).eq("payment_ref", reference).in("status", ["pending", "initiated", "processing", ""]);
+      if (error) { console.error(`[reconcile] failed to mark ${reference} failed: ${error.message}`); return { outcome: "unknown", status }; }
+      return { outcome: "declined", status };
+    }
+    return { outcome: "pending", status };
+  }
+
   const apiKey = opts.apiKey ?? Deno.env.get("LIPILA_API_KEY");
   if (!apiKey) return { outcome: "unknown", status: "" };
 
@@ -225,17 +259,11 @@ export async function reconcileCollection(
     opts.kind ?? "momo",
   );
 
-  // A 404 from every candidate shape means "no such collection at the
-  // provider" - which for a genuinely-pending prompt is expected, not a decline.
   if (httpStatus === 404) return { outcome: "pending", status: "" };
 
   if (CONFIRMED_STATUSES.includes(status)) {
     const { phone, network } = providerIdentity(payload);
     const now = new Date().toISOString();
-    // NOTE: we deliberately do NOT write `webhook_idempotency` here. That column
-    // is the webhook's dedup key (`lipila-<ref>`); overwriting it with
-    // `lipila-status-<ref>` destroys the key the column exists for. Dedup is
-    // preserved by the payment_ref lookup plus the terminal-status guard above.
     const { error } = await supabase
       .from("coa_payments")
       .update({
@@ -247,70 +275,38 @@ export async function reconcileCollection(
       })
       .eq("payment_ref", reference)
       .in("status", ["pending", "initiated", "processing", ""]);
-    if (error) {
-      console.error(`[reconcile] failed to settle ${reference}: ${error.message}`);
-      return { outcome: "unknown", status };
-    }
-
+    if (error) { console.error(`[reconcile] failed to settle ${reference}: ${error.message}`); return { outcome: "unknown", status }; }
     if (opts.runSettlement !== false) {
-      try {
-        await settleReference(supabase, reference);
-        await enqueueChurchAutoPayouts(supabase);
-      } catch (settleErr) {
-        // Settlement failures must never lose the confirmation we just wrote -
-        // the cron retries on the next tick.
-        console.error(`[reconcile] settlement failed for ${reference}: ${settleErr}`);
-      }
+      try { await settleReference(supabase, reference); } catch (err) { console.error(`[reconcile] settlement failed for ${reference}: ${err}`); }
+      try { await enqueueChurchAutoPayouts(supabase); } catch (err) { console.error(`[reconcile] church auto-payout enqueue failed for ${reference}: ${err}`); }
     }
     return { outcome: "confirmed", status };
   }
 
   if (DECLINED_STATUSES.includes(status)) {
-    const ageSeconds = payment.created_at
-      ? (Date.now() - new Date(payment.created_at).getTime()) / 1000
-      : Number.POSITIVE_INFINITY;
+    const createdMs = payment.created_at ? Date.parse(payment.created_at) : NaN;
+    const ageSeconds = Number.isFinite(createdMs) ? Math.max(0, Math.floor((Date.now() - createdMs) / 1000)) : Number.POSITIVE_INFINITY;
     if (ageSeconds < grace) {
-      // Too early to call it. See the grace-period note in the file header.
-      return { outcome: "too_early", status };
+      console.log(`[reconcile] ${reference}: provider reported ${status} but only ${ageSeconds}s old (< ${grace}s grace) - leaving pending`);
+      return { outcome: "pending", status };
     }
-    const { error } = await supabase
-      .from("coa_payments")
-      .update({
-        status: "failed",
-        updated_at: new Date().toISOString(),
-      })
-      .eq("payment_ref", reference)
-      .eq("status", "pending");
-    if (error) {
-      console.error(`[reconcile] failed to mark ${reference} declined: ${error.message}`);
-      return { outcome: "unknown", status };
-    }
+    const now = new Date().toISOString();
+    const { error } = await supabase.from("coa_payments").update({ status: "failed", updated_at: now }).eq("payment_ref", reference).in("status", ["pending", "initiated", "processing", ""]);
+    if (error) { console.error(`[reconcile] failed to mark ${reference} failed: ${error.message}`); return { outcome: "unknown", status }; }
     return { outcome: "declined", status };
   }
 
-  return { outcome: "pending", status };
+  return { outcome: "unknown", status };
 }
 
-/**
- * Cron-side sweep: reconcile every collection that has been pending long enough
- * to be decidable.
- *
- * This is the piece that makes reconciliation independent of the client app. The
- * Flutter `status` poll only helps while the app is alive; if the phone is killed
- * mid-PIN nothing was asking Lipila, and the row was stranded. This runs from
- * the `lps-settle` pg_cron job instead.
- *
- * Deliberately bounded (default 50) so one tick cannot fan out into an unbounded
- * number of metered partner API calls.
- */
 export async function reconcilePendingCollections(
   supabase: SupabaseClient,
   opts: { limit?: number; kind?: "momo" | "card"; apiKey?: string } = {},
 ): Promise<{ checked: number; confirmed: number; declined: number; skipped: number }> {
   const limit = opts.limit ?? 50;
   const apiKey = opts.apiKey ?? Deno.env.get("LIPILA_API_KEY");
-  if (!apiKey) {
-    console.warn("[reconcile] LIPILA_API_KEY not set; collection sweep skipped");
+  if (!apiKey && !lencoConfigured()) {
+    console.warn("[reconcile] No payment gateway configured; collection sweep skipped");
     return { checked: 0, confirmed: 0, declined: 0, skipped: 0 };
   }
 

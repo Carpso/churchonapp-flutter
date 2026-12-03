@@ -318,6 +318,13 @@ auto-promoted to `live` when their `scheduled_at` passes (pg_cron
 anything payment-related.** It contains the architecture, the settlement engine
 rules, the ops runbook, and the "DO NOT REGRESS" invariants.
 
+**Gateway (2026-12-03):** churchonapp now uses **Lenco** for live money movement
+(`lenco-collect` / `lenco-webhook` / `lenco-payout`), using the same shared
+Carpso wallet as DropOff. Lipila functions are kept intact for legacy
+reconciliation/reversibility. Client calls target Lenco functions;
+`_shared/settlement.ts` routes Lenco when its secrets are configured. Real-money
+behavior was not K-tested (owner skipped it) — rotate any keys shared in chat.
+
 The Lipila payment gateway lives at `lib/features/finance/presentation/lipila_payment_gateway.dart`.
 - Uses `supabase.functions.invoke()` (NOT raw HTTP) to call Lipila API server-side
 - PIN polling: 30 attempts, 4s interval

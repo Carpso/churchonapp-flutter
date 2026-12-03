@@ -20,7 +20,7 @@ class PayoutService {
     final session = _client.auth.currentSession;
     if (session == null) throw Exception("Not authenticated");
 
-    const functionUrl = 'lipila-payout';
+    const functionUrl = 'lenco-payout';
 
     final response = await _client.functions.invoke(
       functionUrl,
