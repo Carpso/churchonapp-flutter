@@ -15,6 +15,58 @@ serve(async (req) => {
     return new Response("ok", { headers: corsHeaders });
   }
 
+  // ── Secret-free health probe ────────────────────────────────────────────
+  // GET ?health=stream → reports whether the Cloudflare credentials exist and
+  // whether the Stream API accepts them. Never returns a token value and never
+  // returns raw API results (live-input results contain stream keys), only
+  // booleans + HTTP status codes. Mirrors `?health=` on push-notifications.
+  //
+  // A 403 here means the token lacks `Stream:Edit` OR the account has no
+  // Stream subscription — Cloudflare does not distinguish the two.
+  if (req.method === "GET" && new URL(req.url).searchParams.get("health") === "stream") {
+    const jsonHeaders = { ...corsHeaders, "Content-Type": "application/json" };
+    if (!CLOUDFLARE_ACCOUNT_ID || !CLOUDFLARE_API_TOKEN) {
+      return new Response(JSON.stringify({
+        status: "unconfigured",
+        account_id_set: !!CLOUDFLARE_ACCOUNT_ID,
+        api_token_set: !!CLOUDFLARE_API_TOKEN,
+      }), { headers: jsonHeaders });
+    }
+
+    const probe = async (path: string) => {
+      try {
+        const res = await fetch(`https://api.cloudflare.com/client/v4${path}`, {
+          headers: { Authorization: `Bearer ${CLOUDFLARE_API_TOKEN}` },
+        });
+        const payload = await res.json().catch(() => null);
+        const errors = Array.isArray(payload?.errors)
+          ? payload.errors.slice(0, 3).map((e: any) =>
+            `${e?.code ?? ""}: ${e?.message ?? ""}`.trim())
+          : [];
+        return { http: res.status, ok: res.ok && payload?.success !== false, errors };
+      } catch (e) {
+        return { http: 0, ok: false, errors: [`network_error: ${String(e)}`] };
+      }
+    };
+
+    const verify = await probe("/user/tokens/verify");
+    const liveInputs = await probe(`/accounts/${CLOUDFLARE_ACCOUNT_ID}/stream/live_inputs`);
+    const videos = await probe(`/accounts/${CLOUDFLARE_ACCOUNT_ID}/stream?limit=1`);
+    const ready = verify.ok && liveInputs.ok && videos.ok;
+
+    return new Response(JSON.stringify({
+      status: ready ? "ok" : "degraded",
+      account_id_set: true,
+      api_token_set: true,
+      token_verify: verify,
+      stream_live_inputs: liveInputs,
+      stream_videos: videos,
+      hint: ready
+        ? "Cloudflare Stream is authorized."
+        : "Check the per-probe errors. A token that verifies but 403s on /stream means it lacks Stream:Edit, or the account has no Stream subscription.",
+    }), { headers: jsonHeaders });
+  }
+
   const authHeader = req.headers.get("Authorization");
 
   // ── Service mode (pg_cron) ──────────────────────────────────────────────

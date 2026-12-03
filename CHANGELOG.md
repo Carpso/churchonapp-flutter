@@ -20,6 +20,12 @@
 - `UnifiedStreamService` treats a missing `church_stream_config` row as no entitlement, so the studio refused to start. Migration `20261269` provisions the missing rows for every verified church that lacked one (LIFE IN HIM, Chamba Valley Centre 2) with `is_paid=false` and the 60-minute trial grant from `platform_settings.streaming_trial_minutes`, plus the standard tier limits. Idempotent; 0 verified churches remain without a config.
 - The expected `profiles.tenant_id` backfill turned out to be unnecessary: all 15 profiles already have a tenant and none dangle.
 
+**Cloudflare Stream authorization - verified live**
+- The account's **Images Stream Basic** subscription is active, so the `403 Streaming service error` that blocked every broadcast is gone.
+- Added a secret-free health probe to the `cloudflare-stream` Edge Function: `GET /functions/v1/cloudflare-stream?health=stream`. It reports whether the credentials exist and whether `/user/tokens/verify`, `/stream/live_inputs` and `/stream` accept them, returning **booleans and HTTP codes only** - never a token value, and never raw API results (live-input results contain stream keys). Live result: `status: ok` on all three probes.
+- Use it first when a church reports a streaming error: a `403` there means either the token lacks `Stream:Edit` or the account has no Stream subscription (Cloudflare does not distinguish the two).
+- **Still blocked**: Kael AI. `CLOUDFLARE_AI_TOKEN` has never been set, so inference runs on HuggingFace, whose credits are exhausted (402). Workers AI is now included in the paid plan - only a token is missing.
+
 ## Unreleased - 2026-11-01 (Kael 402 root-caused, avatars fixed, web map/auth/geolocation)
 
 **Kael AI - "resting right now" root-caused (verified live)**

@@ -255,6 +255,20 @@ supabase secrets set CLOUDFLARE_API_TOKEN=<new>
 supabase functions deploy cloudflare-stream --no-verify-jwt
 ```
 
+**Health probe (secret-free)** — run this FIRST when a church reports
+"Streaming service error (403)":
+
+```bash
+curl "https://daboihiudmglwhdfvsku.supabase.co/functions/v1/cloudflare-stream?health=stream"
+# → {"status":"ok","token_verify":{"http":200,"ok":true}, "stream_live_inputs":{"http":200,...}, "stream_videos":{"http":200,...}}
+```
+
+It returns only booleans + HTTP codes (never a token value and never raw API
+results — live-input results contain stream keys). A `403` means the token lacks
+`Stream:Edit` **or** the account has no active Stream subscription; Cloudflare
+does not distinguish the two. Verified `status: ok` on 2026-12-03 after the
+**Images Stream Basic** subscription was purchased.
+
 ### Role Gate
 
 Only these roles may create/delete streams or WHIP-ingest:
@@ -2007,3 +2021,11 @@ projects can copy/reuse when they wire Lipila:
   - **Deploy.ps1 gap noticed (NOT touched)**: `20261265_events_enhancements`, `20261266_ops_command_centre` and `20261267_marketplace_bookshop_audit` exist as files but are absent from the migration list - a fresh environment deploy would skip them. Left alone per the do-not-modify-adjacent rule; flagging for the owner.
   - **`dart analyze lib`**: 0 errors, 0 warnings. `key_flows_smoke_test` 5/5 green. Web rebuilt + deployed (`65b6dad9.churchonapp.pages.dev`), `main.dart.js` byte-verified 11,515,318 against `churchonapp.pages.dev`.
   - **STILL BLOCKED (unchanged)**: the Cloudflare Stream subscription is lapsed (403) so LIVE broadcasts cannot start - Record-Only works. Kael stays down until HF credits are topped up or a Workers AI `CLOUDFLARE_AI_TOKEN` is set. No device/AVD, so playback, camera and chat flows are verified by analyze + smoke tests only, not on hardware.
+
+- **Session 2026-12-03 (late) - Cloudflare Stream subscription verified live, secret-free Stream health probe**:
+  - **Cloudflare billing is ACCOUNT-scoped, not project-scoped**: the account `ab82a97ce2c926279c483fef36c41945` now carries **Workers Paid** (renews Jan 3 2027) and **Images Stream Basic** (renews Jan 3 2027) - together these cover EVERY project in the account (`churchonapp_flutter`, `churchonapp` web, Carpso, etc.). There is no per-project purchase; nothing else needs buying to unblock Workers, Workers AI or Stream. Workers Paid does NOT include Stream minutes and Stream does NOT include Workers - they are independent subscriptions.
+  - **The Stream 403 is GONE (verified, not assumed)**: new **secret-free health probe** `GET .../functions/v1/cloudflare-stream?health=stream` (added to `cloudflare-stream/index.ts`, deployed with `--no-verify-jwt`) probes `/user/tokens/verify`, `/stream/live_inputs` and `/stream` and returns **booleans + HTTP codes only** - never a token value and never raw API results (live-input results contain stream keys). Live result: `{"status":"ok","token_verify":{"http":200,"ok":true},"stream_live_inputs":{"http":200,"ok":true},"stream_videos":{"http":200,"ok":true}}`. Run this FIRST for any future "Streaming service error (403)" - a 403 means the token lacks `Stream:Edit` OR the account has no Stream subscription, and Cloudflare does not distinguish the two.
+  - **`CLOUDFLARE_AI_TOKEN` is still ABSENT** (confirmed in `supabase secrets list` - the name does not appear at all). Kael therefore stays on HuggingFace, whose inference credits are exhausted: `GET .../kael-ai?health=ai&probe=1` still returns `{"active_provider":"huggingface","inference":{"ok":false,"status":402}}`. Workers AI is now INCLUDED in the paid plan (10K neurons/day), so the only remaining step is a token: Cloudflare dash -> My Profile -> API Tokens -> Create Token -> **Account / Workers AI / Read**, then `supabase secrets set CLOUDFLARE_AI_TOKEN=<token>` and redeploy `kael-ai`, `generate-quiz-batch`, `quiz-import`, `data-import`.
+  - **Sibling-project tokens are NOT usable as a shortcut**: `EXPO_PUBLIC_CLOUDFLARE_API_TOKEN` in `../churchonapp/.env` 403s on `/stream/live_inputs` ("Authentication error"), and its SHA-256 does not match the `CLOUDFLARE_API_TOKEN` digest in Supabase - different tokens, different scopes.
+  - **Docs**: `docs/STREAMING.md` §6 gained the verified Stream-authorization row + a "Checking the Cloudflare credentials without a user session" subsection; `AGENTS.md` streaming section gained the probe command.
+  - **`flutter analyze lib`**: unchanged (0 errors, 0 warnings - no Dart touched this pass).

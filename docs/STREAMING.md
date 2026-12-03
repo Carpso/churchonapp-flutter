@@ -208,6 +208,7 @@ cannot be recorded.
 | Cron wiring | 5 stream crons active, incl. `stream-notify-dispatch` (30s), `stream-viewer-rollup` (1m) |
 | `dart analyze lib` | 0 errors, 0 warnings |
 | Test suite | 524 pass / 1 pre-existing harness failure |
+| Cloudflare Stream API authorization | `GET .../cloudflare-stream?health=stream` → `status: ok`, `token_verify` 200, `stream/live_inputs` 200, `stream` 200 (2026-12-03) |
 
 **Not yet proven — needs a real encoder, which this environment cannot drive:**
 
@@ -224,6 +225,19 @@ encoder was publishing** — the input was armed but nothing was connected. No
 amount of app code can make media appear; an encoder (OBS, or a phone actually
 running the studio's WHIP publish) must connect to the input first. That is the
 single thing to verify with a real OBS session.
+
+### Checking the Cloudflare credentials without a user session
+
+```bash
+curl "https://<ref>.supabase.co/functions/v1/cloudflare-stream?health=stream"
+```
+
+Returns `account_id_set`, `api_token_set`, and one probe each for
+`/user/tokens/verify`, `/stream/live_inputs` and `/stream` — **booleans and HTTP
+codes only**, never a token value and never raw API results (live-input results
+contain stream keys). Use it before blaming the app for a "Streaming service
+error (403)": a `403` here means the token lacks `Stream:Edit` **or** the account
+has no active Stream subscription. Cloudflare does not distinguish the two.
 
 ---
 
