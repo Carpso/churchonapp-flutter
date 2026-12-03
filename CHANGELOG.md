@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased - 2026-12-03 (Per-church live streaming: branding, chat, share links, hub)
+
+**A viewer now sees the BROADCASTING church, not their own church**
+- The viewer branded every broadcast with `currentTenantProvider` - i.e. the *viewer's* church. A member of Church B watching Church A's service saw Church B's logo, name and announcements on top of Church A's video. The viewer now resolves `live_streams.church_id` (via the new `streamChurchTenantProvider`) and brands with that church. When it is the viewer's own church there is zero extra query.
+- Announcements are read from the broadcasting church's id directly, so they show even while its logo/name is still resolving. (RLS is fail-closed here: a member of another church gets zero announcements rather than a leak.)
+
+**Chat is private per church - and says so**
+- Chat was never cross-church-readable (`live_chat_select_stream` / `live_chat_insert_stream` both require the viewer's `profiles.tenant_id` to equal the stream's `church_id`), so a visiting member saw a permanently empty room and a composer whose sends silently failed.
+- A cross-church viewer now gets an explicit "Chat is open to <Church> members" state and a **locked** composer, instead of a dead input. No realtime subscription is opened at all for them. Send is also guarded client-side so typed text is never wiped by a rejected write.
+
+**Share links point at the actual service**
+- The share sheet used one hardcoded constant, so every QR code, printed link and copied link dropped the recipient on the platform-wide list. It now resolves through `DeepLinks`: the specific broadcast (`/live-player?id=…`) when known, else that church's live page (`/live-streaming?tenant=…`). Resolved once per sheet so QR, text and copy always agree.
+
+**Hub pins the member's own church**
+- `LIVE NOW`, `UPCOMING` and `RECENT SERVICES` are platform-wide by RLS with no ordering preference, so a member's own service could sit anywhere in the list. Each section now pins `MY CHURCH · …` above `OTHER CHURCHES · …`, own-church tiles carry a red border, every tile names its church, and own-church replays sort first.
+
+**Data - two verified churches could never broadcast**
+- `UnifiedStreamService` treats a missing `church_stream_config` row as no entitlement, so the studio refused to start. Migration `20261269` provisions the missing rows for every verified church that lacked one (LIFE IN HIM, Chamba Valley Centre 2) with `is_paid=false` and the 60-minute trial grant from `platform_settings.streaming_trial_minutes`, plus the standard tier limits. Idempotent; 0 verified churches remain without a config.
+- The expected `profiles.tenant_id` backfill turned out to be unnecessary: all 15 profiles already have a tenant and none dangle.
+
 ## Unreleased - 2026-11-01 (Kael 402 root-caused, avatars fixed, web map/auth/geolocation)
 
 **Kael AI - "resting right now" root-caused (verified live)**

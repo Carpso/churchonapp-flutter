@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'package:church_on_app/core/services/tenant_service.dart';
+
 /// Church On App Live Streaming — viewer/metadata service.
 ///
 /// Architecture (single backend: Cloudflare Stream):
@@ -473,5 +475,24 @@ final churchActiveStreamProvider =
   });
   ref.onDispose(timer.cancel);
   return service.getActiveStreamForChurch(churchId);
+});
+
+/// The identity (name/logo/branding) of the church that is BROADCASTING a
+/// stream — not the viewer's own church.
+///
+/// The viewer used to read `currentTenantProvider` for the logo, name and
+/// announcements, so a member of Church B watching Church A's service saw
+/// Church B's branding on top of Church A's video. Keyed by `church_id` (a
+/// plain `String`, so the family key has value equality).
+final streamChurchTenantProvider =
+    FutureProvider.family<Tenant?, String>((ref, churchId) async {
+  final id = churchId.trim();
+  if (id.isEmpty) return null;
+  try {
+    return await ref.watch(tenantServiceProvider).getTenantById(id);
+  } catch (e) {
+    debugPrint('[LiveStreamService] could not resolve church $id: $e');
+    return null;
+  }
 });
 

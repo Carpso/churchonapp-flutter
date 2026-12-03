@@ -29,6 +29,9 @@ class LiveStreamingScreen extends ConsumerWidget {
     final recentAsync = ref.watch(recentRecordingsProvider);
     final profile = ref.watch(profileProvider).value;
     final isLeader = profile?.isLeadershipTeam == true || profile?.isSuperadmin == true;
+    // The member's own church — its service is pinned above every other
+    // church's in each section (the list itself is platform-wide by RLS).
+    final myTenantId = profile?.tenantId;
 
     return Scaffold(
       appBar: AppBar(
@@ -87,22 +90,7 @@ class LiveStreamingScreen extends ConsumerWidget {
               ),
             if (isLeader) const SizedBox(height: 16),
             activeStreamsAsync.when(
-              data: (streams) {
-                if (streams.isEmpty) {
-                  return const Padding(
-                    padding: EdgeInsets.all(20),
-                    child: Center(child: Text("No live streams right now")),
-                  );
-                }
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text('LIVE NOW', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Colors.red)),
-                    const SizedBox(height: 12),
-                    ...streams.map((stream) => _streamTile(context, stream)),
-                  ],
-                );
-              },
+              data: (streams) => _activeSection(context, streams, myTenantId),
               loading: () => Shimmer.fromColors(
                 baseColor: Colors.grey.shade300,
                 highlightColor: Colors.grey.shade100,
@@ -118,22 +106,8 @@ class LiveStreamingScreen extends ConsumerWidget {
             ),
             const SizedBox(height: 24),
             upcomingStreamsAsync.when(
-              data: (streams) {
-                if (streams.isEmpty) {
-                  return const Padding(
-                    padding: EdgeInsets.all(20),
-                    child: Center(child: Text("No upcoming streams")),
-                  );
-                }
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text('UPCOMING', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
-                    const SizedBox(height: 12),
-                    ...streams.map((stream) => _upcomingTile(context, ref, stream, isLeader)),
-                  ],
-                );
-              },
+              data: (streams) =>
+                  _upcomingSection(context, ref, streams, isLeader, myTenantId),
               loading: () => Shimmer.fromColors(
                 baseColor: Colors.grey.shade300,
                 highlightColor: Colors.grey.shade100,
@@ -149,7 +123,8 @@ class LiveStreamingScreen extends ConsumerWidget {
             ),
             const SizedBox(height: 24),
             recentAsync.when(
-              data: (streams) => _replaySection(context, ref, streams, isLeader),
+              data: (streams) =>
+                  _replaySection(context, ref, streams, isLeader, myTenantId),
               loading: () => const SizedBox.shrink(),
               error: (_, __) => const SizedBox.shrink(),
             ),
@@ -159,14 +134,213 @@ class LiveStreamingScreen extends ConsumerWidget {
     );
   }
 
+  // ---------------------------------------------------------------------------
+  // Sections — the member's own church is always pinned first
+  // ---------------------------------------------------------------------------
+
+  /// The church BROADCASTING a row (the join returns `{id,name,logo_url}`).
+  String? _churchName(Map<String, dynamic> stream) {
+    final c = stream['churches'];
+    if (c is Map) {
+      final name = c['name']?.toString();
+      if (name != null && name.trim().isNotEmpty) return name.trim();
+    } else if (c is List && c.isNotEmpty) {
+      final first = c.first;
+      if (first is Map) {
+        final name = first['name']?.toString();
+        if (name != null && name.trim().isNotEmpty) return name.trim();
+      }
+    }
+    return null;
+  }
+
+  bool _isMyChurch(Map<String, dynamic> stream, String? myTenantId) {
+    if (myTenantId == null || myTenantId.isEmpty) return false;
+    return stream['church_id']?.toString() == myTenantId;
+  }
+
+  Widget _sectionHeader(
+    BuildContext context,
+    String label, {
+    IconData? icon,
+    Color? color,
+    String? subtitle,
+  }) {
+    final c = color ?? const Color(0xFF64748B);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            if (icon != null) ...[
+              Icon(icon, size: 15, color: c),
+              const SizedBox(width: 6),
+            ],
+            Expanded(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.6,
+                    color: c),
+              ),
+            ),
+          ],
+        ),
+        if (subtitle != null) ...[
+          const SizedBox(height: 3),
+          Text(
+            subtitle,
+            style: TextStyle(
+                fontSize: 11,
+                color: Theme.of(context)
+                    .colorScheme
+                    .onSurface
+                    .withValues(alpha: 0.55)),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _activeSection(
+    BuildContext context,
+    List<Map<String, dynamic>> streams,
+    String? myTenantId,
+  ) {
+    if (streams.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 18),
+        child: Column(
+          children: [
+            Icon(LucideIcons.radio,
+                size: 26,
+                color: Theme.of(context)
+                    .colorScheme
+                    .onSurface
+                    .withValues(alpha: 0.3)),
+            const SizedBox(height: 8),
+            Text(
+              myTenantId == null
+                  ? "No live streams right now"
+                  : "No live streams right now\nYour church will appear here the moment it goes live",
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                  color: Theme.of(context)
+                      .colorScheme
+                      .onSurface
+                      .withValues(alpha: 0.55),
+                  fontSize: 12),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final mine = streams.where((s) => _isMyChurch(s, myTenantId)).toList();
+    final others = streams.where((s) => !_isMyChurch(s, myTenantId)).toList();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (mine.isNotEmpty) ...[
+          _sectionHeader(
+            context,
+            'MY CHURCH · LIVE NOW',
+            icon: LucideIcons.church,
+            color: const Color(0xFFD32F2F),
+            subtitle: 'Your church is streaming right now',
+          ),
+          const SizedBox(height: 10),
+          ...mine.map((stream) => _streamTile(context, stream, mine: true)),
+          if (others.isNotEmpty) const SizedBox(height: 20),
+        ],
+        if (others.isNotEmpty) ...[
+          _sectionHeader(
+            context,
+            mine.isEmpty ? 'LIVE NOW' : 'OTHER CHURCHES · LIVE NOW',
+            icon: LucideIcons.radio,
+            color: mine.isEmpty ? const Color(0xFFD32F2F) : null,
+          ),
+          const SizedBox(height: 10),
+          ...others.map((stream) => _streamTile(context, stream)),
+        ],
+      ],
+    );
+  }
+
+  Widget _upcomingSection(
+    BuildContext context,
+    WidgetRef ref,
+    List<Map<String, dynamic>> streams,
+    bool isLeader,
+    String? myTenantId,
+  ) {
+    if (streams.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 18),
+        child: Center(
+          child: Text(
+            "No upcoming streams",
+            style: TextStyle(
+                color: Theme.of(context)
+                    .colorScheme
+                    .onSurface
+                    .withValues(alpha: 0.55),
+                fontSize: 12),
+          ),
+        ),
+      );
+    }
+
+    final mine = streams.where((s) => _isMyChurch(s, myTenantId)).toList();
+    final others = streams.where((s) => !_isMyChurch(s, myTenantId)).toList();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (mine.isNotEmpty) ...[
+          _sectionHeader(
+            context,
+            'MY CHURCH · UPCOMING',
+            icon: LucideIcons.calendarClock,
+            color: const Color(0xFFD32F2F),
+          ),
+          const SizedBox(height: 10),
+          ...mine.map(
+              (stream) => _upcomingTile(context, ref, stream, isLeader, mine: true)),
+          if (others.isNotEmpty) const SizedBox(height: 20),
+        ],
+        if (others.isNotEmpty) ...[
+          _sectionHeader(
+            context,
+            mine.isEmpty ? 'UPCOMING' : 'OTHER CHURCHES · UPCOMING',
+            icon: LucideIcons.calendarClock,
+          ),
+          const SizedBox(height: 10),
+          ...others.map((stream) => _upcomingTile(context, ref, stream, isLeader)),
+        ],
+      ],
+    );
+  }
+
   Widget _replaySection(
     BuildContext context,
     WidgetRef ref,
     List<Map<String, dynamic>> streams,
     bool isLeader,
+    String? myTenantId,
   ) {
     if (streams.isEmpty) return const SizedBox.shrink();
     final theme = Theme.of(context);
+    // Own-church replays first; the rest keep their recency order.
+    final ordered = [
+      ...streams.where((s) => _isMyChurch(s, myTenantId)),
+      ...streams.where((s) => !_isMyChurch(s, myTenantId)),
+    ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -183,7 +357,7 @@ class LiveStreamingScreen extends ConsumerWidget {
           style: TextStyle(fontSize: 11, color: theme.colorScheme.onSurface.withValues(alpha: 0.55)),
         ),
         const SizedBox(height: 12),
-        ...streams.map((stream) => _replayTile(context, ref, stream, isLeader)),
+        ...ordered.map((stream) => _replayTile(context, ref, stream, isLeader)),
       ],
     );
   }
@@ -240,9 +414,27 @@ class LiveStreamingScreen extends ConsumerWidget {
     );
   }
 
-  Widget _streamTile(BuildContext context, Map<String, dynamic> stream) {
+  Widget _streamTile(
+    BuildContext context,
+    Map<String, dynamic> stream, {
+    bool mine = false,
+  }) {
     final theme = Theme.of(context);
+    final churchName = _churchName(stream);
+    final watching = stream['viewer_count'] ?? 0;
+    final details = [
+      churchName ?? (mine ? 'Your church' : 'Church'),
+      '$watching watching',
+      if (stream['is_audio_only'] == true) 'Audio only',
+    ].join(' · ');
+
     return Card(
+      shape: mine
+          ? RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+              side: const BorderSide(color: Color(0xFFD32F2F), width: 1.4),
+            )
+          : null,
       child: ListTile(
         leading: _thumb(stream),
         title: Text(
@@ -252,7 +444,9 @@ class LiveStreamingScreen extends ConsumerWidget {
           style: TextStyle(color: theme.colorScheme.onSurface, fontWeight: FontWeight.bold),
         ),
         subtitle: Text(
-          "${stream['viewer_count'] ?? 0} watching${stream['is_audio_only'] == true ? ' · Audio only' : ''}",
+          details,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
           style: TextStyle(color: theme.colorScheme.onSurface.withValues(alpha: 0.6)),
         ),
         trailing: const Icon(Icons.play_circle_fill, color: Colors.red),
@@ -265,10 +459,18 @@ class LiveStreamingScreen extends ConsumerWidget {
     BuildContext context,
     WidgetRef ref,
     Map<String, dynamic> stream,
-    bool isLeader,
-  ) {
+    bool isLeader, {
+    bool mine = false,
+  }) {
     final theme = Theme.of(context);
+    final churchName = _churchName(stream);
     return Card(
+      shape: mine
+          ? RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+              side: const BorderSide(color: Color(0xFFD32F2F), width: 1.4),
+            )
+          : null,
       child: ListTile(
         leading: _thumb(stream),
         title: Text(
@@ -279,10 +481,18 @@ class LiveStreamingScreen extends ConsumerWidget {
         ),
         subtitle: stream['scheduled_at'] != null
             ? Text(
-                'Starts ${_formatScheduled(stream['scheduled_at'])}',
+                '${churchName ?? (mine ? 'Your church' : 'Church')} · Starts ${_formatScheduled(stream['scheduled_at'])}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: TextStyle(color: theme.colorScheme.onSurface.withValues(alpha: 0.6)),
               )
-            : null,
+            : (churchName == null
+                ? null
+                : Text(churchName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        color: theme.colorScheme.onSurface.withValues(alpha: 0.6)))),
         trailing: isLeader
             ? TextButton(
                 onPressed: () => _startScheduledNow(context, ref, stream),
@@ -314,6 +524,9 @@ class LiveStreamingScreen extends ConsumerWidget {
         : failed
             ? (error.isNotEmpty ? 'Archive failed · $error' : 'Archive failed')
             : 'Recorded ${_formatScheduled(stream['ended_at'] ?? stream['archived_at'])}';
+    // Which church this service belongs to — the list spans every church.
+    final churchName = _churchName(stream);
+    final labelled = churchName == null ? subtitle : '$churchName · $subtitle';
 
     return Card(
       child: ListTile(
@@ -329,7 +542,7 @@ class LiveStreamingScreen extends ConsumerWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(
-              subtitle,
+              labelled,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(color: theme.colorScheme.onSurface.withValues(alpha: 0.6)),
@@ -408,6 +621,9 @@ class LiveStreamingScreen extends ConsumerWidget {
     context.push('/live-player', extra: {
       'streamUrl': url,
       'streamId': streamId,
+      // The broadcasting church — the viewer brands (logo/name/announcements)
+      // and chat-gates on THIS id, never on the viewer's own church.
+      'churchId': stream['church_id']?.toString(),
       'title': stream['title']?.toString() ?? 'Live Service',
       'isAudioOnly': stream['is_audio_only'] == true,
       'thumbnailUrl': stream['thumbnail_url']?.toString(),

@@ -10,6 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:intl/intl.dart';
 
+import 'package:church_on_app/core/services/deep_links.dart';
 import 'package:church_on_app/core/services/media_player_config.dart';
 import 'package:church_on_app/core/services/tenant_service.dart';
 import 'package:church_on_app/core/widgets/app_image.dart';
@@ -67,7 +68,6 @@ class LiveStreamScreen extends ConsumerStatefulWidget {
 
 class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
   static const _initTimeout = Duration(seconds: 20);
-  static const _shareUrl = 'https://churchonapp.pages.dev/live-streaming';
 
   /// How many times the player silently re-attempts before RETRY is offered.
   static const _maxAutoRetries = 2;
@@ -95,6 +95,12 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
 
   /// Mutable ids — resolved from `churchId` when the caller had no streamId.
   String? _effectiveStreamId;
+
+  /// The church that is BROADCASTING this stream (`live_streams.church_id`).
+  ///
+  /// Learned from the row as soon as it loads, so the viewer can brand the
+  /// broadcast with *that* church instead of the viewer's own church.
+  String? _rowChurchId;
 
   /// Real server-side state, used to distinguish "starting" from "offline".
   String? _rowStatus;
@@ -227,6 +233,8 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
 
   void _applyRow(Map<String, dynamic>? row) {
     if (row == null) return;
+    final rowChurch = row['church_id']?.toString() ?? '';
+    if (rowChurch.isNotEmpty) _rowChurchId = rowChurch;
     _rowStatus = row['status']?.toString();
     final hls = row['hls_url']?.toString() ?? '';
     final recording = row['recording_hls_url']?.toString() ?? '';
@@ -266,6 +274,43 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
   String? get _chatStreamId {
     final id = _effectiveStreamId ?? widget.streamId;
     return (id == null || id.isEmpty) ? null : id;
+  }
+
+  /// The church BROADCASTING this stream — never the viewer's own church.
+  String? get _streamChurchId {
+    final fromRow = _rowChurchId;
+    if (fromRow != null && fromRow.isNotEmpty) return fromRow;
+    final fromCaller = widget.churchId;
+    if (fromCaller != null && fromCaller.isNotEmpty) return fromCaller;
+    return null;
+  }
+
+  /// Chat and announcements are per-church by policy (`live_chat_select_stream`
+  /// / `live_chat_insert_stream` only admit members of the broadcasting church,
+  /// and `service_reports_tenant_read` only admits the owning tenant), so a
+  /// cross-church viewer must be told that rather than shown a dead input.
+  bool _isOwnChurch(String? viewerTenantId) {
+    final broadcasting = _streamChurchId;
+    if (broadcasting == null) return true; // unknown → let RLS decide
+    if (viewerTenantId == null || viewerTenantId.isEmpty) return false;
+    return broadcasting == viewerTenantId;
+  }
+
+  /// Share link — a specific broadcast when we know it, else that church's
+  /// live page. A generic list link (the old hardcoded constant) dropped the
+  /// recipient on every church's stream instead of this service.
+  String get _shareLink {
+    final id = _effectiveStreamId ?? widget.streamId;
+    if (id != null && id.isNotEmpty) return DeepLinks.streamById(id);
+    final church = _streamChurchId;
+    if (church != null && church.isNotEmpty) {
+      return DeepLinks.tenantLiveStream(church);
+    }
+    final fallback = ref.read(currentTenantProvider)?.id;
+    if (fallback != null && fallback.isNotEmpty) {
+      return DeepLinks.tenantLiveStream(fallback);
+    }
+    return '${DeepLinks.base}/live-streaming';
   }
 
   @override
@@ -688,11 +733,33 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final tenant = ref.watch(currentTenantProvider);
+    // The viewer's own church — used ONLY for comparison (own vs other church),
+    // never for branding the broadcast.
+    final viewerTenant = ref.watch(currentTenantProvider);
+    final isOwnChurch = _isOwnChurch(viewerTenant?.id);
+
+    // Branding + announcements come from the BROADCASTING church. When that is
+    // the viewer's own church we already have it (zero extra queries); when it
+    // is another church we resolve its identity by `church_id`.
+    final broadcastingChurchId = _streamChurchId;
+    final otherChurchAsync =
+        (!isOwnChurch && broadcastingChurchId != null)
+            ? ref.watch(streamChurchTenantProvider(broadcastingChurchId))
+            : null;
+    final Tenant? infoTenant =
+        isOwnChurch ? viewerTenant : otherChurchAsync?.value;
+
+    // Announcements are read from the broadcasting church's id directly, so
+    // they appear even while that church's name/logo is still loading.
+    final announcementTenantId =
+        broadcastingChurchId ?? (isOwnChurch ? viewerTenant?.id : null);
     final overlay = _watchOverlay();
-    final reports = (tenant == null
+    final reports = (announcementTenantId == null
             ? const <ServiceReport>[]
-            : (ref.watch(reportsStreamProvider(tenant.id)).value ?? const <ServiceReport>[]))
+            : (ref
+                    .watch(reportsStreamProvider(announcementTenantId))
+                    .value ??
+                const <ServiceReport>[]))
         .where((r) => r.type == 'announcement')
         .toList();
     final tickerItems = _tickerItems(overlay, reports);
@@ -750,7 +817,7 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
             IconButton(
               tooltip: 'Projector / Big screen',
               icon: const Icon(LucideIcons.monitor, color: Colors.white),
-              onPressed: () => _openProjector(tenant),
+              onPressed: () => _openProjector(infoTenant),
             ),
           ],
         ],
@@ -761,7 +828,15 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
             aspectRatio: 16 / 9,
             child: _buildVideoArea(overlay, tickerItems),
           ),
-          Expanded(child: _buildInfoPanel(theme, tenant, overlay, reports)),
+          Expanded(
+            child: _buildInfoPanel(
+              theme,
+              infoTenant,
+              overlay,
+              reports,
+              isOwnChurch: isOwnChurch,
+            ),
+          ),
         ],
       ),
     );
@@ -1158,8 +1233,9 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
     ThemeData theme,
     Tenant? tenant,
     LiveStreamOverlay? overlay,
-    List<ServiceReport> announcements,
-  ) {
+    List<ServiceReport> announcements, {
+    required bool isOwnChurch,
+  }) {
     final scheme = theme.colorScheme;
     final onSurface = scheme.onSurface;
 
@@ -1235,15 +1311,25 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
             _announcementStrip(theme, announcements.first),
           ],
           const SizedBox(height: 14),
-          Text("LIVE CHAT",
+          Text(
+              isOwnChurch
+                  ? "LIVE CHAT"
+                  : "CHAT · ${(tenant?.name ?? 'this church').toUpperCase()} MEMBERS",
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: TextStyle(
                   color: onSurface,
                   fontWeight: FontWeight.bold,
                   letterSpacing: 1.2,
                   fontSize: 12)),
           const SizedBox(height: 10),
-          Expanded(child: _buildChatMessages(theme, tenant)),
-          _buildChatInput(theme, tenant),
+          Expanded(
+              child: _buildChatMessages(
+            theme,
+            locked: !isOwnChurch,
+            churchName: tenant?.name,
+          )),
+          _buildChatInput(theme, locked: !isOwnChurch, churchName: tenant?.name),
         ],
       ),
     );
@@ -1291,7 +1377,11 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
   // Chat — theme-aware palette (readable in light AND dark themes)
   // ---------------------------------------------------------------------------
 
-  Widget _buildChatMessages(ThemeData theme, Tenant? tenant) {
+  Widget _buildChatMessages(
+    ThemeData theme, {
+    bool locked = false,
+    String? churchName,
+  }) {
     final streamId = _chatStreamId;
     if (streamId == null) {
       return Center(
@@ -1299,6 +1389,35 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
               style: TextStyle(
                   color: theme.colorScheme.onSurface.withValues(alpha: 0.5),
                   fontSize: 12)));
+    }
+
+    // Chat is per-church by policy: only members of the broadcasting church can
+    // read or post (see `live_chat_select_stream` / `live_chat_insert_stream`).
+    // Say so plainly instead of showing a permanently empty room.
+    if (locked) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(LucideIcons.users,
+                  size: 22,
+                  color: theme.colorScheme.onSurface.withValues(alpha: 0.4)),
+              const SizedBox(height: 8),
+              Text(
+                churchName == null || churchName.isEmpty
+                    ? "Chat is open to members of the host church."
+                    : "Chat is open to $churchName members.",
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                    color: theme.colorScheme.onSurface.withValues(alpha: 0.55),
+                    fontSize: 12),
+              ),
+            ],
+          ),
+        ),
+      );
     }
 
     final chatAsync = ref.watch(liveChatStreamProvider(streamId));
@@ -1412,12 +1531,44 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
     );
   }
 
-  Widget _buildChatInput(ThemeData theme, Tenant? tenant) {
+  Widget _buildChatInput(
+    ThemeData theme, {
+    bool locked = false,
+    String? churchName,
+  }) {
     final isDark = theme.brightness == Brightness.dark;
     final fieldBg = isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9);
     final border = isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0);
     final textColor = isDark ? const Color(0xFFF8FAFC) : const Color(0xFF0F172A);
     final hintColor = isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+
+    if (locked) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        decoration: BoxDecoration(
+          color: fieldBg,
+          borderRadius: BorderRadius.circular(25),
+          border: Border.all(color: border),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(LucideIcons.lock, size: 16, color: hintColor),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                churchName == null || churchName.isEmpty
+                    ? "Members of the host church only"
+                    : "Members of $churchName only",
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: hintColor, fontSize: 12),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
 
     if (_chatClosed) {
       return Container(
@@ -1463,20 +1614,27 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
                 border: InputBorder.none,
                 contentPadding: const EdgeInsets.symmetric(horizontal: 20),
               ),
-              onSubmitted: (_) => _handleSendMessage(tenant),
+              onSubmitted: (_) => _handleSendMessage(),
             ),
           ),
           IconButton(
             icon: const Icon(LucideIcons.send, color: Color(0xFFFFD700), size: 20),
-            onPressed: () => _handleSendMessage(tenant),
+            onPressed: _handleSendMessage,
           ),
         ],
       ),
     );
   }
 
-  Future<void> _handleSendMessage(Tenant? tenant) async {
+  Future<void> _handleSendMessage() async {
     final streamId = _chatStreamId;
+    // Chat is the broadcasting church's room — a cross-church viewer is shown
+    // a locked composer instead of a failing one, and RLS would reject this
+    // write anyway. Resolve the viewer's tenant here (not from the info panel,
+    // which now carries the BROADCASTING church).
+    final viewerTenant = ref.read(currentTenantProvider);
+    if (!_isOwnChurch(viewerTenant?.id)) return;
+    final tenant = viewerTenant;
     if (tenant == null ||
         streamId == null ||
         _chatClosed ||
@@ -1598,7 +1756,7 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
             const SizedBox(height: 16),
             _copyRow(ctx, 'Playback (HLS) link', url),
             const SizedBox(height: 12),
-            _copyRow(ctx, 'Share link', _shareUrl),
+            _copyRow(ctx, 'Share link', _shareLink),
           ],
         ),
       ),
@@ -1606,6 +1764,9 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
   }
 
   void _showShareSheet() {
+    // Resolve once so the QR, the printed link and the copy button can never
+    // disagree (and so the link points at THIS service, not a generic list).
+    final shareLink = _shareLink;
     showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
@@ -1624,18 +1785,18 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
                 borderRadius: BorderRadius.circular(12),
               ),
               child: QrImageView(
-                data: _shareUrl,
+                data: shareLink,
                 version: QrVersions.auto,
                 size: 180,
                 backgroundColor: Colors.white,
               ),
             ),
             const SizedBox(height: 16),
-            Text(_shareUrl, style: const TextStyle(fontSize: 12, fontFamily: 'monospace')),
+            Text(shareLink, style: const TextStyle(fontSize: 12, fontFamily: 'monospace')),
             const SizedBox(height: 12),
             FilledButton.icon(
               onPressed: () async {
-                await Clipboard.setData(const ClipboardData(text: _shareUrl));
+                await Clipboard.setData(ClipboardData(text: shareLink));
                 if (ctx.mounted) Navigator.pop(ctx);
                 if (mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(

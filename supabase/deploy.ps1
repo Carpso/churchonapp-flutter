@@ -402,6 +402,7 @@ $migrations = @(
 "20261263_bracket_play.sql"
 "20261264_events_dedupe.sql"
 "20261268_rewrite_lapsed_media_domain.sql"
+"20261269_backfill_church_stream_configs.sql"
       )
 
 
