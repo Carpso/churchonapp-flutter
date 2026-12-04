@@ -1,6 +1,7 @@
 # Static pages (outside Flutter SPA)
 /privacy  /privacy/  301
 /delete-account  /delete-account/  301
+/terms  /terms/  301
 
 # SPA fallback — serve Flutter app for all other routes
 /*  /index.html  200
