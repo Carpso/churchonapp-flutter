@@ -103,10 +103,12 @@ class KycService {
   Future<void> submitDocument({required String filePath, required String documentType}) async {
     final file = File(filePath);
     final bytes = await file.readAsBytes();
-    return submitDocumentBytes(bytes: bytes, documentType: documentType);
+    await submitDocumentBytes(bytes: bytes, documentType: documentType);
   }
 
-  Future<void> submitDocumentBytes({required Uint8List bytes, required String documentType}) async {
+  /// Encrypts + uploads to the private KYC vault and returns the stored
+  /// `r2://` reference (callers like verification requests record it).
+  Future<String?> submitDocumentBytes({required Uint8List bytes, required String documentType}) async {
     final user = _client.auth.currentUser;
     if (user == null) throw Exception("Not authenticated");
 
@@ -132,15 +134,16 @@ class KycService {
     });
 
     await _client.from('profiles').update({'kyc_status': 'pending'}).eq('id', user.id);
+    return url;
   }
 
   Future<void> submitSelfie({required String filePath}) async {
     final file = File(filePath);
     final bytes = await file.readAsBytes();
-    return submitSelfieBytes(bytes: bytes);
+    await submitSelfieBytes(bytes: bytes);
   }
 
-  Future<void> submitSelfieBytes({required Uint8List bytes}) async {
+  Future<String?> submitSelfieBytes({required Uint8List bytes}) async {
     final user = _client.auth.currentUser;
     if (user == null) throw Exception("Not authenticated");
 
@@ -164,6 +167,7 @@ class KycService {
       'encrypted_key': base64.encode(encrypted.salt),
       'encryption_iv': base64.encode(encrypted.iv),
     });
+    return url;
   }
 
   Future<List<KycDocument>> getDocuments() async {

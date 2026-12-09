@@ -6,6 +6,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:church_on_app/core/theme/app_theme.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../core/providers/profile_provider.dart';
+import '../data/kyc_service.dart';
 
 class VerificationRequestScreen extends ConsumerStatefulWidget {
   const VerificationRequestScreen({super.key});
@@ -64,10 +65,16 @@ class _VerificationRequestScreenState extends ConsumerState<VerificationRequestS
 
       String? idDocumentUrl;
       if (_idDocumentPath != null) {
-        final file = File(_idDocumentPath!);
-        final fileName = "verification_${DateTime.now().millisecondsSinceEpoch}.jpg";
-        await Supabase.instance.client.storage.from('avatars').upload('verification/$fileName', file);
-        idDocumentUrl = Supabase.instance.client.storage.from('avatars').getPublicUrl('verification/$fileName');
+        // R2-ONLY (2026-12-09): ID documents go through the encrypted KYC
+        // pipeline into the PRIVATE `choa-kyc-vault` R2 bucket — never
+        // Supabase Storage, never a public URL. The returned `r2://`
+        // reference is what reviewers resolve + decrypt (KYC review path).
+        final bytes = await File(_idDocumentPath!).readAsBytes();
+        idDocumentUrl = await KycService(Supabase.instance.client)
+            .submitDocumentBytes(bytes: bytes, documentType: 'verification_id');
+        if (idDocumentUrl == null) {
+          throw Exception('Document upload failed. Please retry.');
+        }
       }
 
       final profile = ref.read(profileProvider).value;

@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:file_picker/file_picker.dart';
 import '../../../core/services/r2_service.dart';
+import '../../../core/config/remote_config.dart';
 import '../../../core/widgets/media_source_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:church_on_app/core/services/tenant_service.dart';
@@ -181,7 +182,16 @@ class _MediaUploadScreenState extends ConsumerState<MediaUploadScreen> {
       int? cfDurationMinutes;
       final isSermonVideo = _targetFolder == 'sermons' && _mediaType == 'video';
 
-      if (isSermonVideo && !_useUrl) {
+      // R2 IS THE STORAGE (owner directive 2026-12-09): every file lands in
+      // R2 first and plays from there. Cloudflare VOD transcoding is an
+      // OPTIONAL enhancement gated by remote config `cf_vod_enabled`
+      // (default OFF) — the account's prepaid CF storage balance is
+      // exhausted (CF 10011 even at zero videos), so CF must never be on
+      // the critical path. Flip the config on only after storage minutes
+      // are purchased; playback then prefers the adaptive HLS ladder.
+      final useCfVod = widgetRemoteConfig(ref).getBool('cf_vod_enabled', false);
+
+      if (isSermonVideo && !_useUrl && useCfVod) {
         setState(() => _progress = 0.35);
         try {
           final vodService = ref.read(vodUploadServiceProvider);
