@@ -81,6 +81,9 @@
        plugin (video_player_web_hls) attaches this library to the <video>
        element so Cloudflare Stream live + VOD play in the browser too. -->
   <script src="hls.min.js"></script>
+  <!-- Self-hosted ZXing for mobile_scanner (pinned 0.21.3). The plugin skips its
+       own unpkg load when this element with this id exists, keeping script-src strict. -->
+  <script id="mobile-scanner-barcode-reader" src="zxing/library-0.21.3.min.js"></script>
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/11.9.1/firebase-app.js";
     const fb = {

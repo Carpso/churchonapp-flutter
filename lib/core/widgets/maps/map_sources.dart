@@ -25,7 +25,7 @@ class MapSourceRegion {
   /// Diagnostic name (e.g. `'lusaka'`, `'base'`).
   final String name;
 
-  /// Absolute archive URL (typically `https://maps.churchonapp.com/...`).
+  /// Absolute archive URL (typically `https://maps.carpsosolutions.store/...`).
   final String url;
 
   final double minLat;

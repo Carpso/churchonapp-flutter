@@ -38,7 +38,7 @@ class AboutScreen extends StatelessWidget {
             ),
             const SizedBox(height: 40),
             _infoRow(LucideIcons.globe, "Website", "churchonapp.com", () async {
-              final url = Uri.parse("https://churchonapp.pages.dev");
+              final url = Uri.parse("https://churchonapp.carpsosolutions.store");
               if (await canLaunchUrl(url)) await launchUrl(url, mode: LaunchMode.inAppWebView);
             }),
             _infoRow(LucideIcons.mail, "Email", "hello@churchonapp.com", () async {

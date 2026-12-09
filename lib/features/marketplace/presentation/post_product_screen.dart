@@ -6,8 +6,8 @@ import '../data/marketplace_service.dart';
 import '../../../core/providers/auth_provider.dart';
 import '../../../core/providers/profile_provider.dart';
 import '../../../core/services/tenant_service.dart';
-import 'package:image_picker/image_picker.dart';
 import '../../../core/services/r2_service.dart';
+import '../../../core/widgets/media_source_picker.dart';
 import '../../../core/widgets/kael_explain_sheet.dart';
 import '../../../core/config/fee_config.dart';
 import '../../admin/data/writer_approval_service.dart';
@@ -93,11 +93,20 @@ class _PostProductScreenState extends ConsumerState<PostProductScreen> {
   }
 
   Future<void> _pickImage() async {
-    final picker = ImagePicker();
-    final pickedFile = await picker.pickImage(source: ImageSource.gallery, imageQuality: 70, maxWidth: 1080, maxHeight: 1080);
-    if (pickedFile != null) {
-      setState(() => _imageFile = File(pickedFile.path));
-    }
+    // File OR hosted-URL sourcing with live preview (2026-12-09): the sheet
+    // uploads device files to R2 `products/` or accepts a pasted image URL.
+    final url = await showMediaSourceSheet(
+      context,
+      title: 'Product photo',
+      folder: 'products',
+      allowVideo: false,
+      allowAudio: false,
+    );
+    if (url == null || !mounted) return;
+    setState(() {
+      _imageFile = null;
+      _imageCtrl.text = url;
+    });
   }
 
   Future<String?> _uploadImage() async {
@@ -390,13 +399,22 @@ class _PostProductScreenState extends ConsumerState<PostProductScreen> {
                                 .round(),
                           ),
                         )
-                      : Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(LucideIcons.camera, color: Theme.of(context).primaryColor, size: 30),
-                            const SizedBox(height: 10),
-                            const Text("Tap to select photo", style: TextStyle(color: Colors.grey, fontSize: 12)),
-                          ],
+                      : ValueListenableBuilder<TextEditingValue>(
+                          valueListenable: _imageCtrl,
+                          builder: (context, value, _) {
+                            final u = value.text.trim();
+                            if (u.startsWith('http')) {
+                              return MediaPreview(url: u, height: 150);
+                            }
+                            return Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(LucideIcons.camera, color: Theme.of(context).primaryColor, size: 30),
+                                const SizedBox(height: 10),
+                                const Text("Tap to upload or paste a photo URL", style: TextStyle(color: Colors.grey, fontSize: 12)),
+                              ],
+                            );
+                          },
                         ),
                 ),
               ),

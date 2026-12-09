@@ -342,6 +342,20 @@ class NotificationsScreen extends ConsumerWidget {
     }
   }
 
+  Future<void> _markAllRead(WidgetRef ref) async {
+    final notifications = ref.read(notificationsStreamProvider).value ?? const [];
+    final unread = notifications.where((n) => n['is_read'] == false).toList();
+    if (unread.isEmpty) return;
+    try {
+      final ids = unread.map((n) => n['id']).whereType<String>().toList();
+      if (ids.isEmpty) return;
+      await Supabase.instance.client
+          .from('notifications')
+          .update({'is_read': true})
+          .filter('id', 'in', ids);
+    } catch (_) {}
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final notificationsAsync = ref.watch(notificationsStreamProvider);
@@ -349,6 +363,13 @@ class NotificationsScreen extends ConsumerWidget {
     return Scaffold(
       appBar: AppBar(
         title: const Text("Alerts"),
+        actions: [
+          IconButton(
+            tooltip: 'Mark all as read',
+            icon: const Icon(LucideIcons.checkCheck),
+            onPressed: () => _markAllRead(ref),
+          ),
+        ],
       ),
       body: notificationsAsync.when(
         data: (notifications) {

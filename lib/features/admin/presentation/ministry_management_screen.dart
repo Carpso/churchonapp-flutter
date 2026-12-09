@@ -3,6 +3,7 @@ import 'package:lucide_icons/lucide_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:church_on_app/core/services/tenant_service.dart';
+import 'package:church_on_app/core/widgets/kael_explain_sheet.dart';
 
 final ministriesStreamProvider = StreamProvider<List<Map<String, dynamic>>>((ref) {
   final tenant = ref.watch(currentTenantProvider);
@@ -247,6 +248,19 @@ class _MinistryManagementScreenState extends ConsumerState<MinistryManagementScr
                         children: [
                           _buildSheetField('Ministry Name', nameController, LucideIcons.type),
                           const SizedBox(height: 16),
+                          KaelDraftButton(
+                            label: 'Draft the description',
+                            title: 'Kael AI ministry description',
+                            prompt:
+                                'Write a short description for a church ministry team'
+                                '${nameController.text.trim().isEmpty ? '' : ' called "${nameController.text.trim()}"'}. '
+                                'Under 300 characters: who serves in it, what they do, and the heart behind it. '
+                                'Warm and inviting, plain text, no markdown, no preamble.',
+                            onInsert: (text) {
+                              descController.text = text;
+                              setSheetState(() {});
+                            },
+                          ),
                           _buildSheetField('Description', descController, LucideIcons.fileText, maxLines: 3),
                           const SizedBox(height: 16),
                           _buildLeaderPicker(selectedLeaderId, selectedLeaderName, tenantId),

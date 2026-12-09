@@ -6,11 +6,11 @@ import 'package:go_router/go_router.dart';
 import 'package:church_on_app/core/widgets/premium_toast.dart';
 import 'package:church_on_app/features/finance/data/finance_service.dart';
 import 'package:church_on_app/core/services/tenant_service.dart';
-import 'package:church_on_app/features/give/presentation/lipila_payment_gateway.dart';
+import 'package:church_on_app/features/finance/presentation/lipila_payment_gateway.dart';
 
 /// Landing screen for scanned QR deep links:
 ///   `churchonapp://pay?ref=...&amount=...&recipient=...`
-///   `https://churchonapp.pages.dev/pay?ref=...&amount=...&recipient=...`
+///   `https://churchonapp.carpsosolutions.store/pay?ref=...&amount=...&recipient=...`
 ///
 /// Runs the REAL Lipila gateway against the QR's own `ref`, so the
 /// server-side `coa_payments` anchor matches the QR reference instead of the

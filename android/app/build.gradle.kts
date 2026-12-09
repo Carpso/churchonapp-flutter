@@ -82,6 +82,10 @@ android {
 
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
+    // integration_test is a dev_dependency (CI Test Lab). Flutter still lists it
+    // in the shared GeneratedPluginRegistrant, and dev plugins only reach the
+    // debug classpath, so the release compile fails without this.
+    releaseImplementation(project(":integration_test"))
 }
 
 flutter {

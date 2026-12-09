@@ -6,6 +6,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:church_on_app/core/widgets/premium_toast.dart';
 import 'package:church_on_app/features/give/presentation/widgets/momo_phone_input_widget.dart';
 import 'package:church_on_app/core/config/fee_config.dart';
+import 'package:church_on_app/core/widgets/error_retry_widget.dart';
 
 class DriverEarningsScreen extends ConsumerStatefulWidget {
   const DriverEarningsScreen({super.key});
@@ -16,6 +17,7 @@ class DriverEarningsScreen extends ConsumerStatefulWidget {
 
 class _DriverEarningsScreenState extends ConsumerState<DriverEarningsScreen> {
   bool _isLoading = true;
+  String? _error;
   double _totalEarnings = 0.0;
   double _weeklyEarnings = 0.0;
   int _completedRidesCount = 0;
@@ -29,10 +31,22 @@ class _DriverEarningsScreenState extends ConsumerState<DriverEarningsScreen> {
 
   Future<void> _loadEarnings() async {
     final user = Supabase.instance.client.auth.currentUser;
-    if (user == null) return;
+    if (user == null) {
+      if (mounted) {
+        setState(() {
+          _error = 'Please sign in to view your earnings.';
+          _isLoading = false;
+        });
+      }
+      return;
+    }
 
-    setState(() => _isLoading = true);
+    setState(() {
+      _isLoading = true;
+      _error = null;
+    });
     try {
+      final fees = ref.read(feeConfigProvider).value ?? FeeConfig.defaults;
       final rides = await Supabase.instance.client
           .from('ride_requests')
           .select('id, offered_fare, fare, created_at, status')
@@ -41,7 +55,8 @@ class _DriverEarningsScreenState extends ConsumerState<DriverEarningsScreen> {
           .order('created_at', ascending: false);
 
       final now = DateTime.now();
-      final startOfWeek = now.subtract(Duration(days: now.weekday - 1));
+      final startOfWeek = DateTime(now.year, now.month, now.day)
+          .subtract(Duration(days: now.weekday - 1));
 
       double total = 0.0;
       double weekly = 0.0;
@@ -49,13 +64,12 @@ class _DriverEarningsScreenState extends ConsumerState<DriverEarningsScreen> {
 
       for (var r in rides) {
         final fare = (r['offered_fare'] ?? r['fare'] ?? 0.0).toDouble();
-        final fees = ref.read(feeConfigProvider).value ?? FeeConfig.defaults;
         final netFare = fare - fees.businessCut(fare);
         total += netFare;
         completed++;
 
         final date = DateTime.tryParse(r['created_at'] ?? '');
-        if (date != null && date.isAfter(startOfWeek)) {
+        if (date != null && !date.isBefore(startOfWeek)) {
           weekly += netFare;
         }
       }
@@ -71,7 +85,12 @@ class _DriverEarningsScreenState extends ConsumerState<DriverEarningsScreen> {
       }
     } catch (e) {
       debugPrint('Error loading driver earnings: $e');
-      if (mounted) setState(() => _isLoading = false);
+      if (mounted) {
+        setState(() {
+          _error = 'Could not load your earnings. Please try again.';
+          _isLoading = false;
+        });
+      }
     }
   }
 
@@ -129,13 +148,27 @@ class _DriverEarningsScreenState extends ConsumerState<DriverEarningsScreen> {
       backgroundColor: theme.scaffoldBackgroundColor,
       appBar: AppBar(
         title: Text(
-          'Driver Earnings',
+          'Drive & Earn',
           style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.bold),
         ),
+        actions: [
+          IconButton(
+            tooltip: 'Refresh',
+            onPressed: _isLoading ? null : _loadEarnings,
+            icon: const Icon(LucideIcons.refreshCw),
+          ),
+        ],
       ),
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
-          : ListView(
+          : _error != null
+              ? ErrorRetryWidget(
+                  message: _error!,
+                  onRetry: _loadEarnings,
+                )
+              : RefreshIndicator(
+                  onRefresh: _loadEarnings,
+                  child: ListView(
               padding: const EdgeInsets.all(20),
               children: [
                 // Summary Card
@@ -283,6 +316,7 @@ class _DriverEarningsScreenState extends ConsumerState<DriverEarningsScreen> {
                   }),
               ],
             ),
+                ),
     );
   }
 }

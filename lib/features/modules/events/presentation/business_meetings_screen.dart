@@ -13,6 +13,7 @@ import 'package:church_on_app/core/providers/profile_provider.dart';
 import 'package:church_on_app/core/services/tenant_service.dart';
 import 'package:church_on_app/features/modules/events/data/meeting_room_controller.dart';
 import 'package:church_on_app/features/modules/events/data/meeting_service.dart';
+import 'package:church_on_app/features/modules/events/presentation/meeting_subscription_sheet.dart';
 
 /// Real Pro Business Meeting: lobby -> live WebRTC room -> records.
 ///
@@ -165,6 +166,10 @@ class _BusinessMeetingsScreenState
         _room = room;
         _left = false;
       });
+      // Re-subscribe once a seat exists: the realtime stream is authorised per
+      // row, and a guest who arrived by meeting code was not yet a participant
+      // when the channel opened, so host updates (start / end) could be missed.
+      _listenMeeting();
       _timer?.cancel();
       _timer = Timer.periodic(const Duration(seconds: 1), (_) {
         if (mounted) setState(() => _elapsed++);
@@ -195,6 +200,32 @@ class _BusinessMeetingsScreenState
   }
 
   // ── Recording ─────────────────────────────────────────────────────────────
+  /// Recording is a Pro capability; the server rejects it too
+  /// (`set_meeting_recording` → `pro_required`), so hiding the button is about
+  /// not offering an action that is guaranteed to fail. Tapping it on the free
+  /// tier opens the upgrade sheet instead of doing nothing.
+  bool get _canRecord =>
+      ref.watch(meetingEntitlementProvider).value?.canRecord ?? false;
+
+  void _openMeetingUpgrade() {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => MeetingSubscriptionSheet(
+        onSubscribe: (planType, amountZmw, paymentRef) async {
+          await ref.read(meetingServiceProvider).recordSubscription(
+                planType: planType,
+                amountZmw: amountZmw,
+                paymentRef: paymentRef,
+              );
+          ref.invalidate(meetingEntitlementProvider);
+          return true;
+        },
+      ),
+    );
+  }
+
   Future<void> _toggleRecording() async {
     final room = _room;
     if (room == null) return;
@@ -362,7 +393,6 @@ class _BusinessMeetingsScreenState
   Widget _buildLobby(BusinessMeeting m) {
     final uid = _uid;
     final isHost = m.hostId == uid;
-    final entitlement = ref.watch(meetingEntitlementProvider);
     final rsvps = ref.watch(meetingRsvpsProvider(m.id)).value ?? const <MeetingRsvp>[];
     final agenda = ref.watch(meetingAgendaProvider(m.id)).value ?? const <MeetingAgendaItem>[];
     final myRsvp = rsvps.where((r) => r.userId == uid).toList();
@@ -391,7 +421,11 @@ class _BusinessMeetingsScreenState
               'Scheduled', _formatDateTime(m.scheduledAt)),
           _infoRow(LucideIcons.clock, 'Duration', '${m.durationMinutes} min · ${m.timezone}'),
           _infoRow(LucideIcons.users, 'Capacity',
-              '${m.maxParticipants} participants${entitlement.value?.pro == true ? ' (Pro)' : ' (Free)'}'),
+              // Derived from THIS meeting's cap, not the viewer's own plan: a
+              // free member sitting in a Pro host's 100-seat room used to see
+              // "100 participants (Free)".
+              '${m.maxParticipants} participants'
+              '${m.maxParticipants > 5 ? ' (Pro room)' : ' (Free room)'}'),
           if (m.isRecurring)
             _infoRow(LucideIcons.repeat, 'Recurring', m.recurrenceRule ?? 'yes'),
           if ((m.description ?? '').isNotEmpty)
@@ -746,10 +780,19 @@ class _BusinessMeetingsScreenState
               tooltip: 'Minutes & votes'),
           if (_isHost)
             _ctrl(
-              room.isRecording ? LucideIcons.stopCircle : LucideIcons.circle,
-              room.isRecording ? Colors.redAccent : Colors.white,
-              _toggleRecording,
-              tooltip: room.isRecording ? 'Stop recording' : 'Record',
+              room.isRecording
+                  ? LucideIcons.stopCircle
+                  : (_canRecord ? LucideIcons.circle : LucideIcons.lock),
+              room.isRecording
+                  ? Colors.redAccent
+                  : (_canRecord ? Colors.white : Colors.white38),
+              // Always allow STOP; only gate START.
+              (room.isRecording || _canRecord)
+                  ? _toggleRecording
+                  : _openMeetingUpgrade,
+              tooltip: room.isRecording
+                  ? 'Stop recording'
+                  : (_canRecord ? 'Record' : 'Recording is a Pro feature'),
             ),
           Container(
             height: 46,

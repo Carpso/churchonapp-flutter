@@ -268,7 +268,7 @@ foreach ($c in $selCountries) {
   Add-Report -Id $c.id -Label $c.name -Bbox $c.bbox -MinZ 0 -MaxZ 15 -Path $out
   $entry = $report[$report.Count - 1]
   $entry.key = $key
-  $entry.url = "https://maps.churchonapp.com/$key"
+  $entry.url = "https://maps.carpsosolutions.store/$key"
 }
 
 # ------------------------------------------------------------- 2. metro clips
@@ -301,7 +301,7 @@ foreach ($m in $selMetros) {
   Add-Report -Id $m.id -Label $m.name -Bbox $m.bbox -MinZ 0 -MaxZ $CityMaxZoom -Path $out
   $entry = $report[$report.Count - 1]
   $entry.key = $key
-  $entry.url = "https://maps.churchonapp.com/$key"
+  $entry.url = "https://maps.carpsosolutions.store/$key"
 }
 
 # ----------------------------------------------------------------- 3. report

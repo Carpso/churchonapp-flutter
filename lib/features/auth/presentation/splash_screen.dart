@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -35,16 +36,24 @@ class _SplashScreenState extends ConsumerState<SplashScreen> with SingleTickerPr
 
     _controller.forward();
 
-    // Route to main flow after a short brand moment (app startup should be fast).
-    Future.delayed(const Duration(milliseconds: 900), () async {
-      if (mounted) {
-        final prefs = await SharedPreferences.getInstance();
-        final rememberMe = prefs.getBool('remember_me') ?? true;
-        if (!rememberMe) {
-          await Supabase.instance.client.auth.signOut();
-        }
-        ref.read(splashCompletedProvider.notifier).setCompleted(true);
+    // Native gets a short brand moment. Web must NOT wait on a timer: browsers
+    // throttle timers in minimized/background tabs, leaving PC visitors stuck
+    // on the splash screen until they return to the tab. Complete immediately
+    // in a microtask so the public website renders even after a minimized load.
+    Future<void>.microtask(() async {
+      if (!kIsWeb) {
+        await Future<void>.delayed(const Duration(milliseconds: 900));
       }
+      if (!mounted) return;
+      final prefs = await SharedPreferences.getInstance();
+      final rememberMe = prefs.getBool('remember_me') ?? true;
+      // On web, Supabase session persistence is the source of truth; signing
+      // out here causes refresh/logouts. Only enforce remember-me on mobile.
+      if (!rememberMe && !kIsWeb) {
+        await Supabase.instance.client.auth.signOut();
+      }
+      if (!mounted) return;
+      ref.read(splashCompletedProvider.notifier).setCompleted(true);
     });
   }
 

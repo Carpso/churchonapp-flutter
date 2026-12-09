@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../core/widgets/premium_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -376,118 +377,150 @@ class _MinistriesScreenState extends ConsumerState<MinistriesScreen> {
           future: _client.from('ministry_members').select('id').eq('ministry_id', ministryId),
           builder: (context, countSnapshot) {
             final count = (countSnapshot.data as List?)?.length ?? 0;
-            return Container(
+            final theme = Theme.of(context);
+            return PremiumCard(
               margin: const EdgeInsets.only(bottom: 12),
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(20),
-                boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.02), blurRadius: 10)],
-              ),
-              child: Row(
+              padding: const EdgeInsets.all(14),
+              onTap: () => _showMinistryDetails(ministry),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: (isActive ? Colors.amber : Colors.grey).withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(15),
-                    ),
-                    child: Icon(LucideIcons.church, color: isActive ? Colors.amber : Colors.grey, size: 24),
-                  ),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          ministry['name']?.toString() ?? 'Unnamed Ministry',
-                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        const SizedBox(height: 4),
-                        Row(
-                          children: [
-                            if (leaderAvatar != null && leaderAvatar.isNotEmpty)
-                              AppImage(
-                                leaderAvatar,
-                                width: 16,
-                                height: 16,
-                                fit: BoxFit.cover,
-                                borderRadius: BorderRadius.circular(8),
-                              )
-                            else
-                              const Icon(LucideIcons.user, size: 14, color: Colors.grey),
-                            const SizedBox(width: 4),
-                            Expanded(
-                              child: Text(
-                                'Leader: $leaderName',
-                                style: TextStyle(color: Colors.grey[600], fontSize: 12),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 4),
-                        if (ministry['description'] != null && (ministry['description'] as String).isNotEmpty)
-                          Text(
-                            ministry['description'] as String,
-                            style: TextStyle(color: Colors.grey[600], fontSize: 11),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        const SizedBox(height: 4),
-                        Row(
-                          children: [
-                            Icon(LucideIcons.clock, size: 12, color: Colors.grey[500]),
-                            const SizedBox(width: 4),
-                            Text(
-                              ministry['meeting_day'] != null
-                                  ? '${ministry['meeting_day']} • ${ministry['meeting_time']}'
-                                  : 'No meeting info',
-                              style: TextStyle(color: Colors.grey[600], fontSize: 11),
-                            ),
-                            const SizedBox(width: 12),
-                            Icon(LucideIcons.users, size: 12, color: Colors.grey[500]),
-                            const SizedBox(width: 4),
-                            Text('$count members', style: TextStyle(color: Colors.grey[600], fontSize: 11)),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                  Column(
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      // View what's INSIDE the ministry (members, leader, info).
-                      IconButton(
-                        tooltip: 'View ministry',
-                        icon: const Icon(LucideIcons.users, size: 18),
-                        onPressed: () => _showMinistryDetails(ministry),
+                      Container(
+                        width: 46,
+                        height: 46,
+                        decoration: BoxDecoration(
+                          color: (isActive ? theme.colorScheme.primary : theme.colorScheme.onSurfaceVariant)
+                              .withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Icon(
+                          LucideIcons.church,
+                          color: isActive ? theme.colorScheme.primary : theme.colorScheme.onSurfaceVariant,
+                          size: 22,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              ministry['name']?.toString() ?? 'Unnamed Ministry',
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                fontWeight: FontWeight.w800,
+                                color: theme.colorScheme.onSurface,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            const SizedBox(height: 3),
+                            Row(
+                              children: [
+                                if (leaderAvatar != null && leaderAvatar.isNotEmpty)
+                                  AppImage(
+                                    leaderAvatar,
+                                    width: 16,
+                                    height: 16,
+                                    fit: BoxFit.cover,
+                                    borderRadius: BorderRadius.circular(8),
+                                  )
+                                else
+                                  Icon(LucideIcons.user, size: 13, color: theme.colorScheme.onSurfaceVariant),
+                                const SizedBox(width: 5),
+                                Expanded(
+                                  child: Text(
+                                    leaderName,
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: theme.colorScheme.onSurfaceVariant,
+                                      fontSize: 11.5,
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
                       ),
                       if (isAdmin)
                         IconButton(
-                          icon: const Icon(LucideIcons.edit, size: 16),
+                          tooltip: 'Manage ministries',
+                          visualDensity: VisualDensity.compact,
+                          icon: Icon(LucideIcons.settings2, size: 17, color: theme.colorScheme.onSurfaceVariant),
                           onPressed: () => _navigateToManagement(context),
                         ),
-                      isJoined
-                          ? const Icon(LucideIcons.checkSquare, size: 20, color: Colors.amber)
-                          : const Icon(LucideIcons.square, size: 20, color: Colors.grey),
                     ],
                   ),
-                  const SizedBox(width: 8),
-                  ElevatedButton(
-                    onPressed: () => _toggleJoin(ministry),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: isJoined ? Colors.grey[200] : Colors.amber.withValues(alpha: 0.15),
-                      foregroundColor: Colors.amber,
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  if ((ministry['description'] as String?)?.isNotEmpty ?? false) ...[
+                    const SizedBox(height: 10),
+                    Text(
+                      ministry['description'] as String,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                        height: 1.35,
+                      ),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
                     ),
-                    child: Text(
-                      isJoined ? 'Joined' : 'Join',
-                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
-                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: [
+                            PremiumPill(
+                              label: ministry['meeting_day'] != null
+                                  ? '${ministry['meeting_day']} \u00b7 ${ministry['meeting_time'] ?? ''}'
+                                  : 'No schedule',
+                              icon: LucideIcons.clock,
+                              color: theme.colorScheme.primary,
+                              dense: true,
+                            ),
+                            PremiumPill(
+                              label: '$count members',
+                              icon: LucideIcons.users,
+                              color: const Color(0xFF2563EB),
+                              dense: true,
+                            ),
+                            if (isJoined)
+                              PremiumPill(
+                                label: 'Joined',
+                                icon: LucideIcons.checkCircle,
+                                color: const Color(0xFF059669),
+                                dense: true,
+                              ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      SizedBox(
+                        height: 34,
+                        child: FilledButton(
+                          onPressed: () => _toggleJoin(ministry),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: isJoined
+                                ? theme.colorScheme.surfaceContainerHighest
+                                : theme.colorScheme.primary,
+                            foregroundColor:
+                                isJoined ? theme.colorScheme.onSurface : Colors.black,
+                            padding: const EdgeInsets.symmetric(horizontal: 14),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            textStyle:
+                                const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+                          ),
+                          child: Text(isJoined ? 'Joined' : 'Join'),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -501,25 +534,19 @@ class _MinistriesScreenState extends ConsumerState<MinistriesScreen> {
   Widget _buildEmptyState(BuildContext context) {
     final profile = ref.watch(profileProvider).value;
     final isAdmin = _canManageMinistries(profile?.role);
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(LucideIcons.church, size: 64, color: Colors.grey[300]),
-          const SizedBox(height: 20),
-          Text('No ministries found', style: TextStyle(color: Colors.grey[500], fontSize: 16)),
-          const SizedBox(height: 10),
-          Text('Ministries help organize church activities and service opportunities',
-              style: TextStyle(color: Colors.grey[400], fontSize: 12), textAlign: TextAlign.center),
-          if (isAdmin) ...[
-            const SizedBox(height: 20),
-            ElevatedButton(
-              onPressed: () => _navigateToManagement(context),
-              style: ElevatedButton.styleFrom(backgroundColor: Colors.amber),
-              child: const Text('Create Ministry'),
-            ),
-          ]
-        ],
+    return SingleChildScrollView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      child: PremiumCard(
+        margin: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+        padding: EdgeInsets.zero,
+        child: PremiumEmpty(
+          icon: LucideIcons.church,
+          title: 'No ministries yet',
+          subtitle:
+              'Ministries organise service teams \u2014 choir, ushering, youth, media. Create one to start building a roster.',
+          actionLabel: isAdmin ? 'CREATE MINISTRY' : null,
+          onAction: isAdmin ? () => _navigateToManagement(context) : null,
+        ),
       ),
     );
   }

@@ -39,6 +39,7 @@ enum _PlayerPhase { loading, waiting, ready, error }
 class LiveStreamScreen extends ConsumerStatefulWidget {
   final String streamUrl;
   final String title;
+
   /// `live_streams.id` — used for viewer counting, overlays and analytics.
   final String? streamId;
 
@@ -68,9 +69,6 @@ class LiveStreamScreen extends ConsumerStatefulWidget {
 
 class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
   static const _initTimeout = Duration(seconds: 20);
-
-  /// How many times the player silently re-attempts before RETRY is offered.
-  static const _maxAutoRetries = 2;
 
   VideoPlayerController? _videoPlayerController;
   ChewieController? _chewieController;
@@ -104,6 +102,8 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
 
   /// Real server-side state, used to distinguish "starting" from "offline".
   String? _rowStatus;
+  DateTime? _scheduledAt;
+  Timer? _countdownTimer;
 
   /// `null` = not yet known (refresh not run/failed), `true`/`false` = the
   /// Cloudflare live input's real connection state.
@@ -154,14 +154,54 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
   bool _isWhepUrl(String url) =>
       url.trim().toLowerCase().contains('/webrtc/play');
 
+  /// Derive the WHEP (WebRTC playback) endpoint from a Cloudflare live-input
+  /// HLS manifest URL. WHIP phone-camera broadcasts never emit HLS (the manifest
+  /// returns 204) but ARE playable over WHEP at the same input base:
+  ///   `https://<customer>.cloudflarestream.com/<uid>/manifest/video.m3u8`
+  /// -> `https://<customer>.cloudflarestream.com/<uid>/webRTC/play`
+  String? _deriveWhepUrl(String url) {
+    final u = url.trim();
+    if (u.isEmpty) return null;
+    final lower = u.toLowerCase();
+    if (lower.contains('/webrtc/play')) return u;
+    final m = RegExp(
+      r'^(https://[^/]+\.cloudflarestream\.com/[^/]+)/manifest/video\.m3u8',
+      caseSensitive: false,
+    ).firstMatch(u);
+    if (m != null) return '/webRTC/play';
+    if (lower.contains('cloudflarestream.com') &&
+        lower.contains('/manifest/')) {
+      final m2 = RegExp(
+        r'^(https://[^/]+\.cloudflarestream\.com/[^/]+)/',
+        caseSensitive: false,
+      ).firstMatch(u);
+      if (m2 != null) return '/webRTC/play';
+    }
+    return null;
+  }
+
+  /// Best WHEP candidate: explicit row/refresh value, else derived from the HLS
+  /// manifest URL (covers WHIP broadcasts opened by URL before the row resolves).
+  String? _bestWhepCandidate(String? hlsOrManifestUrl) {
+    final explicit = _whepUrl;
+    if (_isValidUrl(explicit ?? '') && _isWhepUrl(explicit!)) return explicit;
+    final derived = _deriveWhepUrl(hlsOrManifestUrl ?? '');
+    if (derived != null && _isValidUrl(derived)) return derived;
+    final fromResolved = _deriveWhepUrl(_resolvedPlaybackUrl ?? '');
+    if (fromResolved != null && _isValidUrl(fromResolved)) return fromResolved;
+    final fromWidget = _deriveWhepUrl(widget.streamUrl);
+    if (fromWidget != null && _isValidUrl(fromWidget)) return fromWidget;
+    return null;
+  }
+
   /// The viewer may be opened with a stale/empty URL (e.g. a push notification
   /// or a home card carrying only the tenant). Resolve the real playback URL
   /// from the row before handing it to the player.
   Future<void> _resolveAndInitialize() async {
     _effectiveStreamId ??=
         (widget.streamId != null && widget.streamId!.isNotEmpty)
-            ? widget.streamId
-            : null;
+        ? widget.streamId
+        : null;
 
     var url = widget.streamUrl.trim();
     // Always reconcile on open (not only after a failure): this repairs a
@@ -188,9 +228,7 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
           widget.churchId!.isNotEmpty) {
         final row = await service.getActiveStreamForChurch(widget.churchId!);
         final id = row?['id']?.toString();
-        if (id != null &&
-            id.isNotEmpty &&
-            id != _effectiveStreamId) {
+        if (id != null && id.isNotEmpty && id != _effectiveStreamId) {
           // A genuinely NEW broadcast: allow one WHEP escalation again.
           _whepAttempted = false;
         }
@@ -210,16 +248,21 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
           final whep = info.whepUrl;
           final recording = info.recordingHlsUrl;
           final isEnded = _rowStatus == 'ended' || _rowStatus == 'archived';
+          final isWhipIngest = (info.mode ?? '').toLowerCase() == 'webrtc';
           if (whep != null && _isValidUrl(whep)) _whepUrl = whep;
+          _whepUrl ??= _deriveWhepUrl(hls ?? '');
+          final whepBest = _bestWhepCandidate(hls);
           if (isEnded && recording != null && _isValidUrl(recording)) {
-            // Live manifest is gone for a finished service — play the recording.
+            // Live manifest is gone for a finished service: play the recording.
             _resolvedPlaybackUrl = recording;
             _isReplay = true;
+          } else if (isWhipIngest && whepBest != null) {
+            // WHIP broadcast: no HLS/DASH is ever produced - play WHEP.
+            _resolvedPlaybackUrl = whepBest;
           } else if (hls != null && _isValidUrl(hls)) {
             _resolvedPlaybackUrl = hls;
-          } else if (whep != null && _isValidUrl(whep)) {
-            // WHIP broadcast: no HLS/DASH is ever produced — play WHEP.
-            _resolvedPlaybackUrl = whep;
+          } else if (whepBest != null) {
+            _resolvedPlaybackUrl = whepBest;
           } else if (recording != null && _isValidUrl(recording)) {
             _resolvedPlaybackUrl = recording;
             _isReplay = true;
@@ -236,24 +279,36 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
     final rowChurch = row['church_id']?.toString() ?? '';
     if (rowChurch.isNotEmpty) _rowChurchId = rowChurch;
     _rowStatus = row['status']?.toString();
+    final schedRaw = row['scheduled_at']?.toString();
+    if (schedRaw != null && schedRaw.isNotEmpty) {
+      _scheduledAt = DateTime.tryParse(schedRaw)?.toLocal();
+    }
+    _ensureCountdownTimer();
     final hls = row['hls_url']?.toString() ?? '';
     final recording = row['recording_hls_url']?.toString() ?? '';
     final archive = row['archive_url']?.toString() ?? '';
     // The WHEP endpoint is what a WHIP (phone-camera) broadcast plays from.
     final preview = row['preview_url']?.toString() ?? '';
     if (_isValidUrl(preview)) _whepUrl = preview;
-    final isEnded =
-        _rowStatus == 'ended' || _rowStatus == 'archived';
+    // Derive WHEP from the manifest when the row lacks an explicit preview_url
+    // (common for WHIP phone streams opened before refresh resolves).
+    _whepUrl ??= _deriveWhepUrl(hls);
+    final ingestMode = row['ingest_mode']?.toString().toLowerCase() ?? '';
+    final isWhipIngest = ingestMode == 'whip' || ingestMode == 'webrtc';
+    final isEnded = _rowStatus == 'ended' || _rowStatus == 'archived';
+    final whep = _bestWhepCandidate(hls);
     // An ended/archived stream's live-input manifest (`hls_url`) returns 204,
-    // so its OWN recording manifest must win. For a live stream the live
-    // manifest is preferred while it exists.
+    // so its OWN recording manifest must win. For a live WHIP broadcast HLS is
+    // never produced (manifest 204) — WHEP is the only playable transport.
     if (isEnded && _isValidUrl(recording)) {
       _resolvedPlaybackUrl = recording;
       _isReplay = true;
+    } else if (isWhipIngest && whep != null) {
+      _resolvedPlaybackUrl = whep;
     } else if (_isValidUrl(hls)) {
       _resolvedPlaybackUrl = hls;
-    } else if (_isValidUrl(preview)) {
-      _resolvedPlaybackUrl = preview;
+    } else if (whep != null) {
+      _resolvedPlaybackUrl = whep;
     } else if (_isValidUrl(recording)) {
       _resolvedPlaybackUrl = recording;
       _isReplay = true;
@@ -291,8 +346,10 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
   /// cross-church viewer must be told that rather than shown a dead input.
   bool _isOwnChurch(String? viewerTenantId) {
     final broadcasting = _streamChurchId;
-    if (broadcasting == null) return true; // unknown → let RLS decide
-    if (viewerTenantId == null || viewerTenantId.isEmpty) return false;
+    if (broadcasting == null) return true; // unknown -> let RLS decide
+    if (viewerTenantId == null || viewerTenantId.isEmpty) {
+      return true; // profile not loaded / no tenant -> let RLS decide
+    }
     return broadcasting == viewerTenantId;
   }
 
@@ -325,14 +382,15 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
   }
 
   Future<void> _initializePlayer({String? overrideUrl}) async {
-    final url =
-        (overrideUrl ?? _resolvedPlaybackUrl ?? widget.streamUrl).trim();
+    final url = (overrideUrl ?? _resolvedPlaybackUrl ?? widget.streamUrl)
+        .trim();
 
     // A WHIP (phone-camera) broadcast is played over WHEP — Cloudflare never
     // emits HLS/DASH for it. Prefer the row's WHEP endpoint when the candidate
     // URL is a WHEP endpoint or when we have no playable HLS at all.
-    final whepCandidate =
-        _isWhepUrl(url) ? url : (_isValidUrl(_whepUrl ?? '') ? _whepUrl! : null);
+    final whepCandidate = _isWhepUrl(url)
+        ? url
+        : (_isValidUrl(_whepUrl ?? '') ? _whepUrl! : null);
     if (whepCandidate != null && (_isWhepUrl(url) || !_isValidUrl(url))) {
       await _startWhep(whepCandidate);
       return;
@@ -385,7 +443,9 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
       // Some platforms resolve `initialize()` without throwing but never reach
       // `isInitialized` (404/empty HLS/manifest). This was the silent spinner.
       if (!controller.value.isInitialized) {
-        debugPrint('LiveStream: initialize() completed but isInitialized=false');
+        debugPrint(
+          'LiveStream: initialize() completed but isInitialized=false',
+        );
         await _handlePlaybackFailure();
         return;
       }
@@ -432,6 +492,10 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
     final whep = WhepPlayback();
     _whep = whep;
     _resolvedPlaybackUrl = whepUrl;
+    whep.onTrackAttached = () {
+      if (!mounted) return;
+      setState(() {});
+    };
     try {
       await whep.connect(whepUrl);
       _initWatchdog?.cancel();
@@ -473,7 +537,9 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
     //    this method and escalated straight back to WHEP, producing an
     //    unbounded HLS→WHEP→HLS loop that hammered Cloudflare with a 409
     //    every few hundred milliseconds.
-    final whepOnFailure = _isValidUrl(_whepUrl ?? '') ? _whepUrl! : null;
+    final whepOnFailure = _bestWhepCandidate(
+      _resolvedPlaybackUrl ?? widget.streamUrl,
+    );
     if (whepOnFailure != null &&
         !_whepAttempted &&
         !_isWhepUrl(_resolvedPlaybackUrl ?? '')) {
@@ -500,11 +566,11 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
     if (await _tryArchiveFallback()) return;
     if (!mounted) return;
 
-    // 3) Live, but Cloudflare says the live input is NOT connected: the
-    //    broadcast hasn't started publishing. Stop pretending it is
-    //    "connecting" — show the actionable waiting state and poll for the
-    //    input to connect (never an infinite "starting").
-    if (_isLiveRow && _inputConnected == false) {
+    // 3) Live, but Cloudflare says the live input is NOT connected. This signal
+    //    can lag or misreport (especially for WHIP/mobile ingest), so don't hard-
+    //    block playback - try playing anyway. If repeated attempts fail, the
+    //    waiting poll will keep retrying (and it also attempts playback).
+    if (_isLiveRow && _inputConnected == false && _totalFailures > 4) {
       _enterWaiting();
       return;
     }
@@ -518,58 +584,158 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
       return;
     }
 
-    // 4) Hard bound: never spin silently forever. After several failed attempts
-    //    with no repaired URL and no live-input waiting state, surface RETRY.
-    if (_totalFailures > 6) {
-      if (mounted) setState(() => _phase = _PlayerPhase.error);
-      return;
-    }
-
-    // 5) Silent auto-retry with backoff before ever exposing RETRY.
-    if (_autoRetries < _maxAutoRetries) {
+    // 4) Auto-retry with backoff. For live/unknown streams keep trying longer
+    //    and schedule background reconnects so "we reconnect automatically" is true.
+    final canAutoReconnect =
+        _isLiveRow ||
+        (_rowStatus == null &&
+            _isValidUrl(_resolvedPlaybackUrl ?? widget.streamUrl));
+    final maxAttempts = canAutoReconnect ? 12 : 4;
+    if (_autoRetries < maxAttempts) {
       _autoRetries++;
-      final delay = Duration(seconds: 3 * _autoRetries);
+      final secs = (3 * _autoRetries).clamp(3, 15);
       if (mounted) {
         setState(() {
           _phase = _PlayerPhase.loading;
           _statusNote = _isLiveRow
-              ? 'Stream is starting — reconnecting…'
-              : 'Reconnecting…';
+              ? 'Stream is starting - reconnecting...'
+              : 'Reconnecting...';
         });
       }
       _retryTimer?.cancel();
-      _retryTimer = Timer(delay, () {
+      _retryTimer = Timer(Duration(seconds: secs), () {
         if (!mounted) return;
-        _initializePlayer(overrideUrl: _resolvedPlaybackUrl);
+        // Reset WHEP attempt so a late-derived endpoint can be tried again.
+        _whepAttempted = false;
+        _initializePlayer(
+          overrideUrl: _resolvedPlaybackUrl ?? widget.streamUrl,
+        );
       });
       return;
     }
 
-    // 6) Give up → state-specific error copy (never "offline" while live).
+    // 5) Give up -> state-specific error copy, but keep auto-reconnecting for
+    //    live/unknown streams (user can also tap Retry).
     if (mounted) setState(() => _phase = _PlayerPhase.error);
+    if (canAutoReconnect) {
+      _retryTimer?.cancel();
+      _retryTimer = Timer(const Duration(seconds: 15), () {
+        if (!mounted || _phase != _PlayerPhase.error) return;
+        _autoRetries = 0;
+        _whepAttempted = false;
+        setState(() {
+          _phase = _PlayerPhase.loading;
+          _statusNote = 'Reconnecting...';
+        });
+        _initializePlayer(
+          overrideUrl: _resolvedPlaybackUrl ?? widget.streamUrl,
+        );
+      });
+    }
   }
 
   /// The row says `live` but Cloudflare reports the live input is not connected
   /// (the streamer's camera/OBS hasn't published). This is a MEANINGFUL state,
   /// not "starting": show actionable copy and poll `refresh_live_input` until
   /// the input connects, then retry playback immediately.
+  void _ensureCountdownTimer() {
+    final target = _scheduledAt;
+    final shouldTick =
+        target != null &&
+        target.isAfter(DateTime.now()) &&
+        (_rowStatus == 'scheduled' || (_isLiveRow && _inputConnected == false));
+    if (!shouldTick) {
+      _countdownTimer?.cancel();
+      _countdownTimer = null;
+      return;
+    }
+    if (_countdownTimer != null) return;
+    _countdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      if (_scheduledAt == null || !_scheduledAt!.isAfter(DateTime.now())) {
+        _countdownTimer?.cancel();
+        _countdownTimer = null;
+      }
+      setState(() {});
+    });
+  }
+
+  Duration? get _timeUntilStart {
+    final t = _scheduledAt;
+    if (t == null) return null;
+    final d = t.difference(DateTime.now());
+    return d.isNegative ? Duration.zero : d;
+  }
+
+  String _formatCountdown(Duration d) {
+    if (d.inDays > 0) {
+      final h = d.inHours % 24;
+      return '${d.inDays}d ${h}h';
+    }
+    final h = d.inHours;
+    final m = d.inMinutes % 60;
+    final s = d.inSeconds % 60;
+    if (h > 0) return '${h}h ${m.toString().padLeft(2, '0')}m';
+    return '${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
+  }
+
+  Widget _buildCountdownPill({Color color = const Color(0xFFFFD700)}) {
+    final d = _timeUntilStart;
+    if (d == null) return const SizedBox.shrink();
+    final label = d == Duration.zero
+        ? 'Starting soon'
+        : 'Starts in ${_formatCountdown(d)}';
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.45),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: color.withValues(alpha: 0.6)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(LucideIcons.timer, size: 14, color: color),
+          const SizedBox(width: 8),
+          Text(
+            label,
+            style: TextStyle(
+              color: color,
+              fontWeight: FontWeight.w800,
+              fontSize: 12,
+              letterSpacing: 0.3,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   void _enterWaiting() {
     if (!mounted) return;
     setState(() {
       _phase = _PlayerPhase.waiting;
-      _statusNote = "Waiting for the broadcast to start — the streamer's "
-          "camera hasn't connected yet.";
+      _statusNote = "Waiting for the broadcast to start - connecting...";
     });
     _waitingTimer?.cancel();
-    _waitingTimer = Timer.periodic(const Duration(seconds: 10), (_) async {
+    var polls = 0;
+    _waitingTimer = Timer.periodic(const Duration(seconds: 8), (_) async {
       if (!mounted || _phase != _PlayerPhase.waiting) return;
+      polls++;
       await _loadRow(allowHttpRefresh: true);
       if (!mounted || _phase != _PlayerPhase.waiting) return;
-      if (_inputConnected == true) {
+      // Try playback when Cloudflare reports connected, OR periodically anyway
+      // (Cloudflare's connected flag can lag/misreport for WHIP; WHEP/HLS may
+      // already be playable).
+      final shouldTry = _inputConnected == true || polls % 2 == 0;
+      if (shouldTry) {
         _waitingTimer?.cancel();
         _autoRetries = 0;
         _totalFailures = 0;
-        await _initializePlayer(overrideUrl: _resolvedPlaybackUrl);
+        _whepAttempted = false;
+        await _initializePlayer(
+          overrideUrl: _resolvedPlaybackUrl ?? widget.streamUrl,
+        );
       }
     });
   }
@@ -623,7 +789,9 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
         _buildChewie(controller, _resolvedPlaybackUrl ?? '');
         return;
       }
-      debugPrint('LiveStream: init watchdog fired after ${_initTimeout.inSeconds}s');
+      debugPrint(
+        'LiveStream: init watchdog fired after ${_initTimeout.inSeconds}s',
+      );
       await _handlePlaybackFailure();
     });
   }
@@ -646,7 +814,9 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
     if (id == null || id.isEmpty || _archiveTriedFor == id) return false;
     _archiveTriedFor = id;
     try {
-      final archive = await ref.read(liveStreamServiceProvider).getArchiveUrl(id);
+      final archive = await ref
+          .read(liveStreamServiceProvider)
+          .getArchiveUrl(id);
       if (archive == null || archive.isEmpty) return false;
       if (!mounted) return false;
       setState(() {
@@ -714,6 +884,7 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
     _initWatchdog?.cancel();
     _retryTimer?.cancel();
     _waitingTimer?.cancel();
+    _countdownTimer?.cancel();
     unawaited(_flushSession());
     _videoPlayerController?.removeListener(_onPlayerChanged);
     _videoPlayerController?.dispose();
@@ -742,26 +913,27 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
     // the viewer's own church we already have it (zero extra queries); when it
     // is another church we resolve its identity by `church_id`.
     final broadcastingChurchId = _streamChurchId;
-    final otherChurchAsync =
-        (!isOwnChurch && broadcastingChurchId != null)
-            ? ref.watch(streamChurchTenantProvider(broadcastingChurchId))
-            : null;
-    final Tenant? infoTenant =
-        isOwnChurch ? viewerTenant : otherChurchAsync?.value;
+    final otherChurchAsync = (!isOwnChurch && broadcastingChurchId != null)
+        ? ref.watch(streamChurchTenantProvider(broadcastingChurchId))
+        : null;
+    final Tenant? infoTenant = isOwnChurch
+        ? viewerTenant
+        : otherChurchAsync?.value;
 
     // Announcements are read from the broadcasting church's id directly, so
     // they appear even while that church's name/logo is still loading.
     final announcementTenantId =
         broadcastingChurchId ?? (isOwnChurch ? viewerTenant?.id : null);
     final overlay = _watchOverlay();
-    final reports = (announcementTenantId == null
-            ? const <ServiceReport>[]
-            : (ref
-                    .watch(reportsStreamProvider(announcementTenantId))
-                    .value ??
-                const <ServiceReport>[]))
-        .where((r) => r.type == 'announcement')
-        .toList();
+    final reports =
+        (announcementTenantId == null
+                ? const <ServiceReport>[]
+                : (ref
+                          .watch(reportsStreamProvider(announcementTenantId))
+                          .value ??
+                      const <ServiceReport>[]))
+            .where((r) => r.type == 'announcement')
+            .toList();
     final tickerItems = _tickerItems(overlay, reports);
 
     return Scaffold(
@@ -792,9 +964,14 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
                   children: [
                     const Icon(LucideIcons.eye, color: Colors.white, size: 12),
                     const SizedBox(width: 4),
-                    Text('$_viewerCount',
-                        style: const TextStyle(
-                            color: Colors.white, fontWeight: FontWeight.bold, fontSize: 11)),
+                    Text(
+                      '$_viewerCount',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 11,
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -803,7 +980,10 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
               child: Text(
                 _isReplay ? "REPLAY" : "LIVE",
                 style: const TextStyle(
-                    color: Colors.white, fontWeight: FontWeight.bold, fontSize: 11),
+                  color: Colors.white,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 11,
+                ),
               ),
             ),
             IconButton(
@@ -812,7 +992,8 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
                 _overlaysHidden ? LucideIcons.eyeOff : LucideIcons.eye,
                 color: Colors.white,
               ),
-              onPressed: () => setState(() => _overlaysHidden = !_overlaysHidden),
+              onPressed: () =>
+                  setState(() => _overlaysHidden = !_overlaysHidden),
             ),
             IconButton(
               tooltip: 'Projector / Big screen',
@@ -858,7 +1039,8 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
     final ready = _phase == _PlayerPhase.ready;
     final showOverlays = ready && !_overlaysHidden;
     final showTicker = tickerItems.isNotEmpty && ready && !_overlaysHidden;
-    final showSpeaker = showOverlays &&
+    final showSpeaker =
+        showOverlays &&
         overlay != null &&
         (overlay.hasSpeaker || overlay.hasCaption);
     final showVerse = showOverlays && overlay != null && overlay.hasVerse;
@@ -872,8 +1054,7 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
       fit: StackFit.expand,
       children: [
         _buildVideoStage(),
-        if (ready)
-          Positioned(top: 8, left: 8, child: _healthChip()),
+        if (ready) Positioned(top: 8, left: 8, child: _healthChip()),
         // Auto-captions from the Whisper transcript (CC toggle persisted).
         CaptionsOverlay(
           transcript: transcript,
@@ -883,7 +1064,7 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
         ),
         if (showOverlays)
           Positioned(
-            bottom: 6,
+            bottom: showTicker ? 52 : 6,
             right: 6,
             child: Row(
               children: [
@@ -930,8 +1111,7 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
     final title = overlay.speakerTitle?.trim() ?? '';
     final church = overlay.speakerChurch?.trim() ?? '';
     final caption = overlay.caption?.trim() ?? '';
-    final subtitle =
-        [title, church].where((e) => e.isNotEmpty).join(' · ');
+    final subtitle = [title, church].where((e) => e.isNotEmpty).join(' · ');
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
@@ -1006,39 +1186,109 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
         return _buildErrorState();
       case _PlayerPhase.ready:
         final whep = _whep;
-        if (whep != null) {
+        final chewie = _chewieController;
+        final hasWhep = whep != null;
+        final hasChewie =
+            chewie != null && chewie.videoPlayerController.value.isInitialized;
+        if (widget.isAudioOnly) {
+          // Keep the actual player mounted so audio plays; overlay the visual.
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              if (hasWhep)
+                Opacity(
+                  opacity: 0.0,
+                  child: RTCVideoView(
+                    whep.renderer,
+                    objectFit:
+                        RTCVideoViewObjectFit.RTCVideoViewObjectFitContain,
+                  ),
+                )
+              else if (hasChewie)
+                Opacity(opacity: 0.0, child: Chewie(controller: chewie)),
+              _buildAudioOnlyStage(),
+            ],
+          );
+        }
+        if (hasWhep) {
           return RTCVideoView(
             whep.renderer,
             objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitContain,
           );
         }
-        final chewie = _chewieController;
-        if (chewie != null && chewie.videoPlayerController.value.isInitialized) {
+        if (hasChewie) {
           return Chewie(controller: chewie);
         }
         return _buildErrorState();
       case _PlayerPhase.waiting:
+        final d = _timeUntilStart;
+        final scheduled = _rowStatus == 'scheduled';
         return Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const CircularProgressIndicator(color: Color(0xFFFFD700)),
-              const SizedBox(height: 14),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 28),
-                child: Text(
-                  _statusNote ??
-                      "Waiting for the broadcast to start — the streamer's "
-                          "camera hasn't connected yet.",
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.8),
-                    fontSize: 12.5,
-                    height: 1.4,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(18),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFD700).withValues(alpha: 0.08),
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: const Color(0xFFFFD700).withValues(alpha: 0.25),
+                    ),
+                  ),
+                  child: const Icon(
+                    LucideIcons.radio,
+                    color: Color(0xFFFFD700),
+                    size: 34,
                   ),
                 ),
-              ),
-            ],
+                const SizedBox(height: 16),
+                Text(
+                  scheduled ? 'Next live service' : 'Going live shortly',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 20,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  _statusNote ??
+                      (scheduled
+                          ? "This service is scheduled. We'll connect you automatically when it starts."
+                          : "Waiting for the broadcast to start. We'll connect automatically."),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.75),
+                    fontSize: 12.5,
+                    height: 1.45,
+                  ),
+                ),
+                if (d != null) ...[
+                  const SizedBox(height: 18),
+                  _buildCountdownPill(),
+                ],
+                const SizedBox(height: 18),
+                const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Color(0xFFFFD700),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Checking for live signal...',
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.45),
+                    fontSize: 11,
+                  ),
+                ),
+              ],
+            ),
           ),
         );
       case _PlayerPhase.loading:
@@ -1065,20 +1315,21 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
 
   Widget _healthChip() {
     if (_reconnecting) {
-      return _chip('RECONNECTING…', Colors.orangeAccent);
+      return _chip('RECONNECTING', Colors.orangeAccent);
     }
     if (_whep != null) {
-      return _chip('LIVE · WEBRTC', Colors.white70);
+      return _chip('LIVE', Colors.white70);
     }
     final value = _videoPlayerController?.value;
-    if (value == null) return _chip('CONNECTING…', Colors.white70);
+    if (value == null) return _chip('CONNECTING', Colors.white70);
     final w = value.size.width;
     final hRaw = value.size.height;
     final h = (hRaw.isFinite && hRaw > 0) ? hRaw.round() : 0;
-    final res = (h > 0 && w.isFinite)
-        ? '${w.round()}×$h'
-        : 'AUTO';
-    return _chip(value.isBuffering ? 'BUFFERING · $res' : 'LIVE · $res', Colors.white70);
+    final res = (h > 0 && w.isFinite) ? '${w.round()}x$h' : 'AUTO';
+    return _chip(
+      value.isBuffering ? 'BUFFERING $res' : 'LIVE $res',
+      Colors.white70,
+    );
   }
 
   Widget _chip(String text, Color color) {
@@ -1088,8 +1339,14 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
         color: Colors.black.withValues(alpha: 0.55),
         borderRadius: BorderRadius.circular(6),
       ),
-      child: Text(text,
-          style: TextStyle(color: color, fontSize: 10, fontWeight: FontWeight.w700)),
+      child: Text(
+        text,
+        style: TextStyle(
+          color: color,
+          fontSize: 10,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
     );
   }
 
@@ -1099,7 +1356,9 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
       decoration: BoxDecoration(
         color: Colors.black.withValues(alpha: 0.62),
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFFFFD700).withValues(alpha: 0.7)),
+        border: Border.all(
+          color: const Color(0xFFFFD700).withValues(alpha: 0.7),
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1107,7 +1366,11 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
         children: [
           Row(
             children: [
-              const Icon(LucideIcons.bookOpen, color: Color(0xFFFFD700), size: 13),
+              const Icon(
+                LucideIcons.bookOpen,
+                color: Color(0xFFFFD700),
+                size: 13,
+              ),
               const SizedBox(width: 6),
               if ((overlay.verseRef ?? '').trim().isNotEmpty)
                 Expanded(
@@ -1143,6 +1406,48 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
     );
   }
 
+  Widget _buildAudioOnlyStage() {
+    return Container(
+      color: const Color(0xFF0F172A),
+      alignment: Alignment.center,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 96,
+            height: 96,
+            decoration: BoxDecoration(
+              color: const Color(0xFFFFD700).withValues(alpha: 0.15),
+              shape: BoxShape.circle,
+              border: Border.all(color: const Color(0xFFFFD700), width: 2),
+            ),
+            child: const Icon(
+              LucideIcons.radio,
+              color: Color(0xFFFFD700),
+              size: 44,
+            ),
+          ),
+          const SizedBox(height: 16),
+          const Text(
+            'AUDIO LIVE',
+            style: TextStyle(
+              color: Color(0xFFFFD700),
+              fontWeight: FontWeight.w900,
+              letterSpacing: 1.5,
+              fontSize: 14,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            widget.title,
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: Colors.white70, fontSize: 13),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildErrorState() {
     // Copy must reflect the REAL server-side state — never claim "offline"
     // while the stream row is actually live.
@@ -1156,29 +1461,34 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
     if (scheduled) {
       icon = LucideIcons.calendarClock;
       title = "Stream hasn't started";
-      message = 'This service is scheduled and has not gone live yet. '
+      message =
+          'This service is scheduled and has not gone live yet. '
           'Please check back when the broadcast begins.';
     } else if (starting) {
       icon = LucideIcons.radioReceiver;
       title = 'Waiting for the broadcast';
-      message = "Waiting for the broadcast to start — the streamer's camera "
+      message =
+          "Waiting for the broadcast to start — the streamer's camera "
           "hasn't connected yet. We'll connect automatically when it does.";
     } else if (live) {
       icon = LucideIcons.wifiOff;
       title = 'Playback problem';
-      message = 'This service is live, but the video could not load on your '
+      message =
+          'This service is live, but the video could not load on your '
           'connection. Tap retry.';
     } else if (_rowStatus == null && _resolvedPlaybackUrl != null) {
       // We have a playback URL but the row state could not be read — this is a
       // transient playback problem, never an "invalid link".
       icon = LucideIcons.wifiOff;
       title = 'Playback problem';
-      message = 'The video could not load yet. Check your connection and tap '
+      message =
+          'The video could not load yet. Check your connection and tap '
           'retry — we reconnect automatically.';
     } else {
       icon = LucideIcons.videoOff;
       title = 'Stream has ended';
-      message = 'This broadcast is over. Check the recordings or join the next '
+      message =
+          'This broadcast is over. Check the recordings or join the next '
           'live service.';
     }
 
@@ -1191,14 +1501,21 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
           const SizedBox(height: 12),
           Text(
             title,
-            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15),
+            style: const TextStyle(
+              color: Colors.white,
+              fontWeight: FontWeight.bold,
+              fontSize: 15,
+            ),
           ),
           const SizedBox(height: 6),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 24),
             child: Text(
               message,
-              style: TextStyle(color: Colors.white.withValues(alpha: 0.6), fontSize: 12),
+              style: TextStyle(
+                color: Colors.white.withValues(alpha: 0.6),
+                fontSize: 12,
+              ),
               textAlign: TextAlign.center,
             ),
           ),
@@ -1216,6 +1533,7 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
                 _totalFailures = 0;
                 _statusNote = null;
               });
+              _whepAttempted = false;
               _resolveAndInitialize();
             },
             style: OutlinedButton.styleFrom(
@@ -1251,58 +1569,82 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
           Row(
             children: [
               ClipOval(
-                child: AppImage(tenant?.logoUrl ?? '',
-                    width: 40, height: 40, fit: BoxFit.cover),
+                child: AppImage(
+                  tenant?.logoUrl ?? '',
+                  width: 40,
+                  height: 40,
+                  fit: BoxFit.cover,
+                ),
               ),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(tenant?.name ?? "Church",
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                            color: onSurface, fontWeight: FontWeight.bold)),
+                    Text(
+                      tenant?.name ?? "Church",
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: onSurface,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
                     Text(
                       _isReplay
                           ? "Recorded service"
                           : (_viewerCount > 0
-                              ? '$_viewerCount watching · Join the community'
-                              : "Join the community"),
+                                ? '$_viewerCount watching · Join the community'
+                                : "Join the community"),
                       style: TextStyle(
-                          color: onSurface.withValues(alpha: 0.6), fontSize: 12),
+                        color: onSurface.withValues(alpha: 0.6),
+                        fontSize: 12,
+                      ),
                     ),
                   ],
                 ),
               ),
               IconButton(
                 tooltip: 'Cast to a TV',
-                icon: Icon(LucideIcons.cast, color: onSurface.withValues(alpha: 0.8)),
+                icon: Icon(
+                  LucideIcons.cast,
+                  color: onSurface.withValues(alpha: 0.8),
+                ),
                 onPressed: () => _showCastPanel(context),
               ),
               IconButton(
                 tooltip: 'Share',
-                icon: Icon(LucideIcons.share2, color: onSurface.withValues(alpha: 0.8)),
+                icon: Icon(
+                  LucideIcons.share2,
+                  color: onSurface.withValues(alpha: 0.8),
+                ),
                 onPressed: _showShareSheet,
               ),
               const SizedBox(width: 4),
               ElevatedButton(
                 onPressed: () {
-                  Navigator.push(context,
-                      MaterialPageRoute(builder: (context) => const GivingScreen()));
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (context) => const GivingScreen(),
+                    ),
+                  );
                 },
                 style: ElevatedButton.styleFrom(
                   backgroundColor: const Color(0xFFFFD700),
                   padding: const EdgeInsets.symmetric(horizontal: 18),
                   shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(20)),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
                 ),
-                child: const Text("GIVE",
-                    style: TextStyle(
-                        color: Colors.black,
-                        fontWeight: FontWeight.bold,
-                        fontSize: 11)),
+                child: const Text(
+                  "GIVE",
+                  style: TextStyle(
+                    color: Colors.black,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 11,
+                  ),
+                ),
               ),
             ],
           ),
@@ -1312,24 +1654,31 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
           ],
           const SizedBox(height: 14),
           Text(
-              isOwnChurch
-                  ? "LIVE CHAT"
-                  : "CHAT · ${(tenant?.name ?? 'this church').toUpperCase()} MEMBERS",
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                  color: onSurface,
-                  fontWeight: FontWeight.bold,
-                  letterSpacing: 1.2,
-                  fontSize: 12)),
+            isOwnChurch
+                ? "LIVE CHAT"
+                : "CHAT · ${(tenant?.name ?? 'this church').toUpperCase()} MEMBERS",
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: onSurface,
+              fontWeight: FontWeight.bold,
+              letterSpacing: 1.2,
+              fontSize: 12,
+            ),
+          ),
           const SizedBox(height: 10),
           Expanded(
-              child: _buildChatMessages(
+            child: _buildChatMessages(
+              theme,
+              locked: !isOwnChurch,
+              churchName: tenant?.name,
+            ),
+          ),
+          _buildChatInput(
             theme,
             locked: !isOwnChurch,
             churchName: tenant?.name,
-          )),
-          _buildChatInput(theme, locked: !isOwnChurch, churchName: tenant?.name),
+          ),
         ],
       ),
     );
@@ -1341,7 +1690,9 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
       decoration: BoxDecoration(
         color: const Color(0xFFFFD700).withValues(alpha: 0.12),
         borderRadius: BorderRadius.circular(15),
-        border: Border.all(color: const Color(0xFFFFD700).withValues(alpha: 0.35)),
+        border: Border.all(
+          color: const Color(0xFFFFD700).withValues(alpha: 0.35),
+        ),
       ),
       child: Row(
         children: [
@@ -1351,20 +1702,26 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text("LATEST ANNOUNCEMENT",
-                    style: TextStyle(
-                        color: theme.brightness == Brightness.dark
-                            ? const Color(0xFFFFD700)
-                            : const Color(0xFF7A5C00),
-                        fontSize: 11,
-                        fontWeight: FontWeight.bold)),
-                Text(latest.title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                        color: theme.colorScheme.onSurface,
-                        fontSize: 13,
-                        fontWeight: FontWeight.bold)),
+                Text(
+                  "LATEST ANNOUNCEMENT",
+                  style: TextStyle(
+                    color: theme.brightness == Brightness.dark
+                        ? const Color(0xFFFFD700)
+                        : const Color(0xFF7A5C00),
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                Text(
+                  latest.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: theme.colorScheme.onSurface,
+                    fontSize: 13,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
               ],
             ),
           ),
@@ -1385,10 +1742,14 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
     final streamId = _chatStreamId;
     if (streamId == null) {
       return Center(
-          child: Text("Chat will appear when the broadcast starts",
-              style: TextStyle(
-                  color: theme.colorScheme.onSurface.withValues(alpha: 0.5),
-                  fontSize: 12)));
+        child: Text(
+          "Chat will appear when the broadcast starts",
+          style: TextStyle(
+            color: theme.colorScheme.onSurface.withValues(alpha: 0.5),
+            fontSize: 12,
+          ),
+        ),
+      );
     }
 
     // Chat is per-church by policy: only members of the broadcasting church can
@@ -1401,9 +1762,11 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(LucideIcons.users,
-                  size: 22,
-                  color: theme.colorScheme.onSurface.withValues(alpha: 0.4)),
+              Icon(
+                LucideIcons.users,
+                size: 22,
+                color: theme.colorScheme.onSurface.withValues(alpha: 0.4),
+              ),
               const SizedBox(height: 8),
               Text(
                 churchName == null || churchName.isEmpty
@@ -1411,8 +1774,9 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
                     : "Chat is open to $churchName members.",
                 textAlign: TextAlign.center,
                 style: TextStyle(
-                    color: theme.colorScheme.onSurface.withValues(alpha: 0.55),
-                    fontSize: 12),
+                  color: theme.colorScheme.onSurface.withValues(alpha: 0.55),
+                  fontSize: 12,
+                ),
               ),
             ],
           ),
@@ -1426,31 +1790,42 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
       data: (messages) {
         if (messages.isEmpty) {
           return Center(
-            child: Text("No messages yet. Be the first to chat!",
-                style: TextStyle(
-                    color: theme.colorScheme.onSurface.withValues(alpha: 0.45),
-                    fontSize: 12)),
+            child: Text(
+              "No messages yet. Be the first to chat!",
+              style: TextStyle(
+                color: theme.colorScheme.onSurface.withValues(alpha: 0.45),
+                fontSize: 12,
+              ),
+            ),
           );
         }
 
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (_scrollCtrl.hasClients) {
-            _scrollCtrl.animateTo(_scrollCtrl.position.maxScrollExtent,
-                duration: const Duration(milliseconds: 300), curve: Curves.easeOut);
+            _scrollCtrl.animateTo(
+              _scrollCtrl.position.maxScrollExtent,
+              duration: const Duration(milliseconds: 300),
+              curve: Curves.easeOut,
+            );
           }
         });
 
         return ListView.builder(
           controller: _scrollCtrl,
           itemCount: messages.length,
-          itemBuilder: (context, index) => _buildChatMessage(theme, messages[index]),
+          itemBuilder: (context, index) =>
+              _buildChatMessage(theme, messages[index]),
         );
       },
       loading: () => const Center(
-          child: CircularProgressIndicator(color: Color(0xFFFFD700))),
+        child: CircularProgressIndicator(color: Color(0xFFFFD700)),
+      ),
       error: (e, _) => Center(
-          child: Text("Chat unavailable",
-              style: TextStyle(color: theme.colorScheme.error, fontSize: 11))),
+        child: Text(
+          "Chat unavailable",
+          style: TextStyle(color: theme.colorScheme.error, fontSize: 11),
+        ),
+      ),
     );
   }
 
@@ -1460,9 +1835,15 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
     final isDark = theme.brightness == Brightness.dark;
     final bubble = isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9);
     final border = isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0);
-    final textColor = isDark ? const Color(0xFFF8FAFC) : const Color(0xFF0F172A);
-    final senderColor = isDark ? const Color(0xFFFFD700) : const Color(0xFF7A5C00);
-    final timeColor = isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+    final textColor = isDark
+        ? const Color(0xFFF8FAFC)
+        : const Color(0xFF0F172A);
+    final senderColor = isDark
+        ? const Color(0xFFFFD700)
+        : const Color(0xFF7A5C00);
+    final timeColor = isDark
+        ? const Color(0xFF94A3B8)
+        : const Color(0xFF64748B);
     final time = DateFormat('HH:mm').format(msg.createdAt.toLocal());
 
     return Padding(
@@ -1476,8 +1857,12 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
               border: Border.all(color: border),
             ),
             child: ClipOval(
-              child: AppImage(msg.senderPhoto ?? '',
-                  width: 22, height: 22, fit: BoxFit.cover),
+              child: AppImage(
+                msg.senderPhoto ?? '',
+                width: 22,
+                height: 22,
+                fit: BoxFit.cover,
+              ),
             ),
           ),
           const SizedBox(width: 8),
@@ -1520,7 +1905,11 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
                   const SizedBox(height: 2),
                   Text(
                     msg.text,
-                    style: TextStyle(color: textColor, fontSize: 13, height: 1.35),
+                    style: TextStyle(
+                      color: textColor,
+                      fontSize: 13,
+                      height: 1.35,
+                    ),
                   ),
                 ],
               ),
@@ -1539,8 +1928,12 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
     final isDark = theme.brightness == Brightness.dark;
     final fieldBg = isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9);
     final border = isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0);
-    final textColor = isDark ? const Color(0xFFF8FAFC) : const Color(0xFF0F172A);
-    final hintColor = isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+    final textColor = isDark
+        ? const Color(0xFFF8FAFC)
+        : const Color(0xFF0F172A);
+    final hintColor = isDark
+        ? const Color(0xFF94A3B8)
+        : const Color(0xFF64748B);
 
     if (locked) {
       return Container(
@@ -1583,8 +1976,10 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
           children: [
             Icon(LucideIcons.videoOff, size: 16, color: hintColor),
             const SizedBox(width: 8),
-            Text("This stream has ended",
-                style: TextStyle(color: hintColor, fontSize: 12)),
+            Text(
+              "This stream has ended",
+              style: TextStyle(color: hintColor, fontSize: 12),
+            ),
           ],
         ),
       );
@@ -1618,7 +2013,11 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
             ),
           ),
           IconButton(
-            icon: const Icon(LucideIcons.send, color: Color(0xFFFFD700), size: 20),
+            icon: const Icon(
+              LucideIcons.send,
+              color: Color(0xFFFFD700),
+              size: 20,
+            ),
             onPressed: _handleSendMessage,
           ),
         ],
@@ -1648,7 +2047,9 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
     _chatCtrl.clear();
 
     try {
-      await ref.read(liveChatServiceProvider).sendLiveMessage(
+      await ref
+          .read(liveChatServiceProvider)
+          .sendLiveMessage(
             streamId: streamId,
             tenantId: tenant.id,
             content: message,
@@ -1657,8 +2058,9 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
           );
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text("Failed to send message")));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text("Failed to send message")));
       }
     }
   }
@@ -1674,7 +2076,9 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
   }
 
   List<String> _tickerItems(
-      LiveStreamOverlay? overlay, List<ServiceReport> announcements) {
+    LiveStreamOverlay? overlay,
+    List<ServiceReport> announcements,
+  ) {
     final items = <String>[];
     if (overlay != null &&
         overlay.tickerEnabled &&
@@ -1690,15 +2094,12 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
       if (verse.isNotEmpty) items.add('📖 $verse');
     }
     if (overlay != null && overlay.hasSpeaker) {
-      final speaker = [
-        overlay.speakerName,
-        overlay.speakerTitle,
-        overlay.speakerChurch,
-      ]
-          .whereType<String>()
-          .map((e) => e.trim())
-          .where((e) => e.isNotEmpty)
-          .join(' · ');
+      final speaker =
+          [overlay.speakerName, overlay.speakerTitle, overlay.speakerChurch]
+              .whereType<String>()
+              .map((e) => e.trim())
+              .where((e) => e.isNotEmpty)
+              .join(' · ');
       if (speaker.isNotEmpty) items.add('🎤 $speaker');
     }
     for (final a in announcements.take(3)) {
@@ -1744,8 +2145,10 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('Cast to your TV',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+            const Text(
+              'Cast to your TV',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+            ),
             const SizedBox(height: 8),
             const Text(
               'Open the playback link below in Chrome (Cast), Safari (AirPlay) or '
@@ -1775,8 +2178,10 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Text('Share this service',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+            const Text(
+              'Share this service',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+            ),
             const SizedBox(height: 16),
             Container(
               padding: const EdgeInsets.all(10),
@@ -1792,7 +2197,10 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
               ),
             ),
             const SizedBox(height: 16),
-            Text(shareLink, style: const TextStyle(fontSize: 12, fontFamily: 'monospace')),
+            Text(
+              shareLink,
+              style: const TextStyle(fontSize: 12, fontFamily: 'monospace'),
+            ),
             const SizedBox(height: 12),
             FilledButton.icon(
               onPressed: () async {
@@ -1827,10 +2235,15 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(label,
-                    style: TextStyle(
-                        fontSize: 10,
-                        color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6))),
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 10,
+                    color: Theme.of(
+                      context,
+                    ).colorScheme.onSurface.withValues(alpha: 0.6),
+                  ),
+                ),
                 SelectableText(
                   hasValue ? value : 'Wait for the stream to go live…',
                   maxLines: 2,
@@ -1844,9 +2257,9 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
             onPressed: hasValue
                 ? () {
                     Clipboard.setData(ClipboardData(text: value));
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text('$label copied')),
-                    );
+                    ScaffoldMessenger.of(
+                      context,
+                    ).showSnackBar(SnackBar(content: Text('$label copied')));
                   }
                 : null,
           ),

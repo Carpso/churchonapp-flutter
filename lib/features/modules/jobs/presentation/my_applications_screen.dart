@@ -16,8 +16,9 @@ class MyApplicationsScreen extends ConsumerStatefulWidget {
 class _MyApplicationsScreenState extends ConsumerState<MyApplicationsScreen> {
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     return Scaffold(
-      backgroundColor: const Color(0xFFF9FAFB),
+      backgroundColor: theme.scaffoldBackgroundColor,
       appBar: AppBar(
         title: const Text("My Applications", style: TextStyle(fontWeight: FontWeight.bold)),
       ),
@@ -28,11 +29,36 @@ class _MyApplicationsScreenState extends ConsumerState<MyApplicationsScreen> {
             .eq('applicant_id', Supabase.instance.client.auth.currentUser?.id ?? '')
             .order('created_at', ascending: false),
         builder: (context, snapshot) {
+          if (snapshot.hasError) {
+            return Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(LucideIcons.alertCircle, size: 42, color: Colors.grey),
+                    const SizedBox(height: 12),
+                    const Text('Could not load applications', style: TextStyle(fontWeight: FontWeight.w700)),
+                    const SizedBox(height: 8),
+                    Text('${snapshot.error}', textAlign: TextAlign.center, style: TextStyle(color: Colors.grey.shade600, fontSize: 12)),
+                  ],
+                ),
+              ),
+            );
+          }
           if (snapshot.connectionState == ConnectionState.waiting) {
             return Shimmer.fromColors(
               baseColor: Colors.grey[300]!,
               highlightColor: Colors.grey[100]!,
-              child: const Center(child: CircularProgressIndicator()),
+              child: ListView.builder(
+                padding: const EdgeInsets.all(20),
+                itemCount: 4,
+                itemBuilder: (_, __) => Container(
+                  margin: const EdgeInsets.only(bottom: 12),
+                  height: 96,
+                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20)),
+                ),
+              ),
             );
           }
           final apps = snapshot.data ?? [];
@@ -68,7 +94,7 @@ class _MyApplicationsScreenState extends ConsumerState<MyApplicationsScreen> {
                     margin: const EdgeInsets.only(bottom: 12),
                     padding: const EdgeInsets.all(20),
                     decoration: BoxDecoration(
-                      color: Colors.white,
+                      color: theme.colorScheme.surface,
                       borderRadius: BorderRadius.circular(20),
                       boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.03), blurRadius: 10)],
                     ),

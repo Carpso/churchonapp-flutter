@@ -8,6 +8,10 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'package:file_picker/file_picker.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:church_on_app/core/services/r2_service.dart';
+import 'package:church_on_app/core/widgets/media_source_picker.dart';
 import 'package:church_on_app/features/modules/media/data/lyrics_service.dart';
 import 'package:church_on_app/core/widgets/premium_toast.dart';
 import 'package:church_on_app/core/providers/profile_provider.dart';
@@ -462,11 +466,71 @@ class _WorshipLyricsScreenState extends ConsumerState<WorshipLyricsScreen> {
                   const SizedBox(height: 12),
                   TextField(
                     controller: mediaCtrl,
+                    onChanged: (_) => setModalState(() {}),
                     decoration: const InputDecoration(
                       labelText: 'YouTube / Media link (optional)',
                       border: OutlineInputBorder(),
                       prefixIcon: Icon(LucideIcons.link, size: 18),
                     ),
+                  ),
+                  if (mediaCtrl.text.trim().startsWith('http')) ...[
+                    const SizedBox(height: 12),
+                    MediaPreview(url: mediaCtrl.text.trim(), height: 140),
+                  ],
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    icon: const Icon(LucideIcons.paperclip, size: 16),
+                    label: const Text('ATTACH AUDIO FILE (MP3/M4A/WAV)'),
+                    onPressed: () async {
+                      // Media-team song audio: pick → R2 `audio/songs/…` →
+                      // fill the media link (was URL-text-only, so a song
+                      // file could never actually be attached, 2026-12-09).
+                      final messenger = ScaffoldMessenger.of(context);
+                      try {
+                        final picked = await FilePicker.pickFiles(
+                          type: FileType.audio,
+                          withData: true,
+                        );
+                        final f = picked?.files.single;
+                        if (f == null || f.bytes == null) return;
+                        final ext =
+                            f.name.contains('.') ? f.name.split('.').last.toLowerCase() : 'mp3';
+                        final ctype = switch (ext) {
+                          'wav' => 'audio/wav',
+                          'm4a' => 'audio/mp4',
+                          'ogg' => 'audio/ogg',
+                          'aac' => 'audio/aac',
+                          _ => 'audio/mpeg',
+                        };
+                        final url = await R2Service(Supabase.instance.client)
+                            .uploadBytes(
+                          f.bytes!,
+                          'audio/songs/song_${DateTime.now().millisecondsSinceEpoch}.$ext',
+                          contentType: ctype,
+                        );
+                        if (!context.mounted) return;
+                        if (url == null) {
+                          messenger.showSnackBar(
+                            SnackBar(
+                              content: Text(R2Service.lastError ?? 'Audio upload failed'),
+                              backgroundColor: Colors.red,
+                            ),
+                          );
+                          return;
+                        }
+                        setModalState(() => mediaCtrl.text = url);
+                        messenger.showSnackBar(
+                          const SnackBar(
+                            content: Text('Audio attached'),
+                            backgroundColor: Colors.green,
+                          ),
+                        );
+                      } catch (e) {
+                        if (context.mounted) {
+                          PremiumToast.showError(context, 'Audio attach failed: $e');
+                        }
+                      }
+                    },
                   ),
                   const SizedBox(height: 12),
                   TextField(

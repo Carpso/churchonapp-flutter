@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:shimmer/shimmer.dart';
+import '../../../core/services/notification_service.dart';
 
 class NotificationPreferencesScreen extends ConsumerStatefulWidget {
   const NotificationPreferencesScreen({super.key});
@@ -13,20 +15,32 @@ class NotificationPreferencesScreen extends ConsumerStatefulWidget {
 class _NotificationPreferencesScreenState extends ConsumerState<NotificationPreferencesScreen> {
   Map<String, bool> _prefs = {};
   bool _loading = true;
+  PermissionStatus? _osPermission;
 
   static const _channels = [
-    {'id': 'coa_announcements', 'name': 'Announcements', 'icon': LucideIcons.megaphone, 'desc': 'Church-wide announcements and alerts'},
-    {'id': 'coa_chat', 'name': 'Chat Messages', 'icon': LucideIcons.messageCircle, 'desc': 'Direct messages and group chats'},
-    {'id': 'coa_posts', 'name': 'Social Posts', 'icon': LucideIcons.users, 'desc': 'New posts from church community'},
-    {'id': 'coa_payments', 'name': 'Payments', 'icon': LucideIcons.wallet, 'desc': 'Payment confirmations and receipts'},
-    {'id': 'coa_events', 'name': 'Events', 'icon': LucideIcons.calendar, 'desc': 'Event reminders and updates'},
-    {'id': 'coa_prayers', 'name': 'Prayers', 'icon': LucideIcons.heart, 'desc': 'Prayer request notifications'},
-    {'id': 'coa_testimonies', 'name': 'Testimonies', 'icon': LucideIcons.star, 'desc': 'New testimonies shared'},
-    {'id': 'coa_klips', 'name': 'Klips', 'icon': LucideIcons.video, 'desc': 'New video clip uploads'},
-    {'id': 'coa_fasting', 'name': 'Fasting', 'icon': LucideIcons.clock, 'desc': 'Fasting reminders and updates'},
-    // Live services have their own high-importance channel so a leader can
-    // silence everything else without ever muting "the service is starting".
-    {'id': 'coa_live_stream', 'name': 'Live Services', 'icon': LucideIcons.radio, 'desc': 'Alerts when a service goes live, and when it ends with a recording'},
+    // These ids MUST be the real Android channel ids (see
+    // core/services/notification_service.dart and channelForType in
+    // supabase/functions/push-notifications). The old unprefixed ids could
+    // never match a delivered push, so every toggle was a no-op.
+    {'id': 'coa_live_stream_v2', 'name': 'Live Services', 'icon': LucideIcons.radio, 'desc': 'Alerts when a service goes live, and when it ends with a recording'},
+    {'id': 'coa_announcements_v2', 'name': 'Announcements', 'icon': LucideIcons.megaphone, 'desc': 'Church-wide announcements and alerts'},
+    {'id': 'coa_chat_v2', 'name': 'Chat Messages', 'icon': LucideIcons.messageCircle, 'desc': 'Direct messages and group chats'},
+    {'id': 'coa_posts_v2', 'name': 'Social Posts', 'icon': LucideIcons.users, 'desc': 'New posts from church community'},
+    {'id': 'coa_klips_v2', 'name': 'Klips', 'icon': LucideIcons.video, 'desc': 'New short video uploads'},
+    {'id': 'coa_events_v2', 'name': 'Events', 'icon': LucideIcons.calendar, 'desc': 'Event reminders and updates'},
+    {'id': 'coa_prayers_v2', 'name': 'Prayers', 'icon': LucideIcons.heart, 'desc': 'Prayer request notifications'},
+    {'id': 'coa_testimonies_v2', 'name': 'Testimonies', 'icon': LucideIcons.star, 'desc': 'New testimonies shared'},
+    {'id': 'coa_payments_v2', 'name': 'Payments', 'icon': LucideIcons.wallet, 'desc': 'Payment confirmations and receipts'},
+    {'id': 'coa_orders_v2', 'name': 'Orders', 'icon': LucideIcons.shoppingBag, 'desc': 'Bookshop and marketplace orders'},
+    {'id': 'coa_fasting_v2', 'name': 'Fasting', 'icon': LucideIcons.clock, 'desc': 'Fasting reminders and updates'},
+    {'id': 'coa_reminders_v2', 'name': 'Daily Reminders', 'icon': LucideIcons.sun, 'desc': 'Daily Bible study and devotion reminders'},
+    {'id': 'coa_quiz_v2', 'name': 'Bible Quiz & Competition', 'icon': LucideIcons.trophy, 'desc': 'PvP challenges, tournament and leaderboard updates'},
+    {'id': 'coa_volunteers_v2', 'name': 'Volunteer Roster', 'icon': LucideIcons.users, 'desc': 'Shift assignments and reminders'},
+    {'id': 'coa_roles_v2', 'name': 'Roles & Approvals', 'icon': LucideIcons.shieldCheck, 'desc': 'Role changes, approvals and account status'},
+    {'id': 'coa_jobs_v2', 'name': 'Jobs', 'icon': LucideIcons.briefcase, 'desc': 'Job posts, applications and updates'},
+    {'id': 'coa_rides_v2', 'name': 'Carpso Rides & Deliveries', 'icon': LucideIcons.car, 'desc': 'Ride and delivery status updates'},
+    {'id': 'coa_worship_v2', 'name': 'Worship & Setlists', 'icon': LucideIcons.music, 'desc': 'Worship setlists and team updates'},
+    // Not an Android channel: weather warnings are a separate alert type.
     {'id': 'weather', 'name': 'Weather', 'icon': LucideIcons.cloudSun, 'desc': 'Weather warnings you asked for (heat, cold, rain, wind)'},
   ];
 
@@ -34,6 +48,23 @@ class _NotificationPreferencesScreenState extends ConsumerState<NotificationPref
   void initState() {
     super.initState();
     _loadPrefs();
+    _loadOsPermission();
+  }
+
+  Future<void> _loadOsPermission() async {
+    try {
+      final status = await Permission.notification.status;
+      if (mounted) setState(() => _osPermission = status);
+    } catch (_) {}
+  }
+
+  Future<void> _requestOsPermission() async {
+    try {
+      final status = await Permission.notification.request();
+      if (mounted) setState(() => _osPermission = status);
+    } catch (_) {
+      await openAppSettings();
+    }
   }
 
   Future<void> _loadPrefs() async {
@@ -65,6 +96,9 @@ class _NotificationPreferencesScreenState extends ConsumerState<NotificationPref
         'channel_id': channelId,
         'enabled': value,
       }, onConflict: 'user_id,channel_id');
+      try {
+        ref.read(notificationServiceProvider).clearPreferenceCache();
+      } catch (_) {}
     } catch (e) {
       debugPrint('Failed to update pref: $e');
       setState(() => _prefs[channelId] = !value);
@@ -74,6 +108,7 @@ class _NotificationPreferencesScreenState extends ConsumerState<NotificationPref
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final user = Supabase.instance.client.auth.currentUser;
     if (_loading) {
       return Scaffold(
       appBar: AppBar(title: const Text('Notification Preferences')),
@@ -98,9 +133,32 @@ class _NotificationPreferencesScreenState extends ConsumerState<NotificationPref
 
     return Scaffold(
       appBar: AppBar(title: const Text('Notification Preferences')),
-      body: ListView(
+      body: user == null
+          ? const Center(child: Text('Sign in to manage notification preferences.'))
+          : ListView(
         padding: const EdgeInsets.all(20),
         children: [
+          if (_osPermission != null && !_osPermission!.isGranted)
+            Container(
+              margin: const EdgeInsets.only(bottom: 16),
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: Colors.orange.withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: Colors.orange.withValues(alpha: 0.3)),
+              ),
+              child: Row(
+                children: [
+                  const Icon(LucideIcons.bellOff, color: Colors.orange),
+                  const SizedBox(width: 12),
+                  const Expanded(child: Text('Device notifications are off. Enable them to receive alerts.', style: TextStyle(fontSize: 13))),
+                  TextButton(
+                    onPressed: _osPermission!.isPermanentlyDenied ? openAppSettings : _requestOsPermission,
+                    child: Text(_osPermission!.isPermanentlyDenied ? 'Settings' : 'Enable'),
+                  ),
+                ],
+              ),
+            ),
           Container(
             padding: const EdgeInsets.all(20),
             decoration: BoxDecoration(

@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:church_on_app/core/services/platform_settings_service.dart';
 import 'package:church_on_app/core/config/env.dart';
-import 'package:church_on_app/features/give/presentation/lipila_payment_gateway.dart';
+import 'package:church_on_app/features/finance/presentation/lipila_payment_gateway.dart';
 
 class CoaPaymentSheet extends ConsumerStatefulWidget {
   final String serviceType;

@@ -80,17 +80,10 @@ class NotificationService {
     final currentUser = _client.auth.currentUser;
     if (currentUser == null) return;
 
-    // 2. Fetch Catch-up Notifications (sent while phone or app was OFF)
-    // Only mark as read — do NOT fire system notifications for old messages
-    try {
-      await _client
-          .from('notifications')
-          .update({'is_read': true})
-          .eq('user_id', currentUser.id)
-          .eq('is_read', false);
-    } catch (e) {
-      debugPrint('Error marking catch-up notifications as read: $e');
-    }
+    // Previously this marked every unread notification as read on init, which
+    // cleared the in-app Alerts screen before users could view them. We keep the
+    // realtime listener below for fresh notifications and leave read-state to the
+    // user/notification screen.
 
     // 3. Persistent Supabase Real-time Listener (Proprietary VPS Infrastructure)
     // Listens for 'notifications' table inserts specifically for the current user.
@@ -125,7 +118,6 @@ class NotificationService {
                 title,
                 body,
               );
-              _markAsRead(id);
             }
           }
         });
@@ -159,9 +151,6 @@ class NotificationService {
     await _notificationsPlugin.show(id: id, title: title, body: body, notificationDetails: platformChannelSpecifics);
   }
 
-  Future<void> _markAsRead(String id) async {
-    await _client.from('notifications').update({'is_read': true}).eq('id', id);
-  }
 
   /// Broadcast a notification internally via the VPS database.
   Future<void> sendNotification({required String userId, required String title, required String body}) async {

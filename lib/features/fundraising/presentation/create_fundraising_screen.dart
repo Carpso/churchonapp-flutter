@@ -10,6 +10,7 @@ import 'package:church_on_app/features/fundraising/data/fundraising_models.dart'
 import 'package:church_on_app/features/fundraising/data/fundraising_providers.dart';
 import 'package:church_on_app/core/providers/auth_provider.dart';
 import 'package:church_on_app/core/widgets/premium_toast.dart';
+import 'package:church_on_app/core/widgets/kael_explain_sheet.dart';
 import 'package:church_on_app/core/services/tenant_service.dart';
 import 'package:church_on_app/core/services/supabase_service.dart';
 import 'package:church_on_app/core/services/r2_service.dart';
@@ -72,7 +73,20 @@ class _CreateFundraisingScreenState extends ConsumerState<CreateFundraisingScree
               _buildTitleField(theme),
               const SizedBox(height: 20),
               _buildSectionTitle('Description'),
-              const SizedBox(height: 8),
+              const SizedBox(height: 4),
+              KaelDraftButton(
+                title: 'Kael AI campaign story',
+                prompt:
+                    'Write a compelling, honest fundraising story for a church campaign'
+                    '${_titleController.text.trim().isEmpty ? '' : ' titled "${_titleController.text.trim()}"'}. '
+                    'Under 700 characters: why it matters, who it helps, what the money buys, '
+                    'and a respectful call to give. No financial promises, no markdown, no preamble.',
+                onInsert: (text) {
+                  _descriptionController.text = text;
+                  setState(() {});
+                },
+              ),
+              const SizedBox(height: 4),
               _buildDescriptionField(theme),
               const SizedBox(height: 20),
               _buildSectionTitle('Category'),

@@ -20,18 +20,18 @@ class Env {
   
   /// Base (country/regional) PMTiles archive — z0–15, always matches.
   ///
-  /// The fallback is the R2 dev domain: the lapsed `maps.churchonapp.com`
+  /// The fallback is the R2 dev domain: the lapsed `maps.carpsosolutions.store`
   /// custom host is DEAD (DNS 000), and a build without a real `.env` must
   /// never fall back to it or the map hangs on its loading state forever.
   static String get mapsZambiaUrl =>
       dotenv.env['MAPS_ZAMBIA_URL'] ??
-      'https://pub-f3c14b5846eb4de487b036d5a6d6a760.r2.dev/region-zm-zw-mw-mz.pmtiles';
+      'https://maps.carpsosolutions.store/region-zm-zw-mw-mz.pmtiles';
 
   /// Optional second country archive. Skipped automatically when it equals
   /// [mapsZambiaUrl] (the current regional build covers Zimbabwe too).
   static String get mapsZimbabweUrl =>
       dotenv.env['MAPS_ZIMBABWE_URL'] ??
-      'https://pub-f3c14b5846eb4de487b036d5a6d6a760.r2.dev/region-zm-zw-mw-mz.pmtiles';
+      'https://maps.carpsosolutions.store/region-zm-zw-mw-mz.pmtiles';
 
   /// Raw `MAPS_EXTRA_SOURCES` value: a JSON array of high-detail city archives
   /// the basemap switches to when the camera is inside one and zoomed in far
@@ -41,7 +41,7 @@ class Env {
   /// [{"name":"lusaka",
   ///   "bbox":[-15.78,27.66,-15.02,28.62],
   ///   "minZoom":16,"maxZoom":19,
-  ///   "url":"https://maps.churchonapp.com/tiles/lusaka-z13-19.pmtiles"}]
+  ///   "url":"https://maps.carpsosolutions.store/tiles/lusaka-z13-19.pmtiles"}]
   /// ```
   ///
   /// `bbox` is `[south, west, north, east]`. Build these with
@@ -49,7 +49,7 @@ class Env {
     static String get mapsExtraSources => dotenv.env['MAPS_EXTRA_SOURCES'] ?? '';
 
     /// Raster basemap template, e.g.
-    /// `https://maps.churchonapp.com/raster/{z}/{x}/{y}.png`.
+    /// `https://maps.carpsosolutions.store/raster/{z}/{x}/{y}.png`.
     ///
     /// Empty by default. This is what makes the map work on WEB, where the
     /// vector-tile executor cannot run (`Unsupported operation: ReceivePort`
@@ -63,7 +63,7 @@ class Env {
         dotenv.env['MAPS_RASTER_BASE_URL'] ?? '';
   
   static String get r2PublicDomain =>
-      dotenv.env['R2_PUBLIC_DOMAIN'] ?? 'pub-21d3ac216bf140caa31c8dbd2241eb61.r2.dev';
+      dotenv.env['R2_PUBLIC_DOMAIN'] ?? 'media.carpsosolutions.store';
 
   /// Turn-by-turn routing endpoint (OSRM-compatible).
   ///

@@ -185,7 +185,7 @@ add_report() { # add_report <id> <label> <bboxJson> <minZ> <maxZ> <path> <key>
     console.log(JSON.stringify({
       id, name: label, path: p, bytes: statSync(p).size, bbox: JSON.parse(bbox),
       min_zoom: Number(minZ), max_zoom: Number(maxZ), key,
-      url: "https://maps.churchonapp.com/" + key,
+      url: "https://maps.carpsosolutions.store/" + key,
       built_at: new Date().toISOString(), date: process.env.__STAMP__,
     }));
   ' "$1" "$2" "$3" "$4" "$5" "$6" "$7" >> "$ReportTmp"

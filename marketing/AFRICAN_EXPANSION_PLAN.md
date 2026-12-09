@@ -236,7 +236,7 @@
 4. Add country-specific tax calculation screens
 5. Localize phone number display (+254 for KE, +255 for TZ)
 6. Add country-specific radio station fallbacks
-7. Host country-specific PMTiles at `maps.churchonapp.com/{country}.pmtiles`
+7. Host country-specific PMTiles at `maps.carpsosolutions.store/{country}.pmtiles`
 
 **Estimated Effort:** 4-6 weeks per country
 

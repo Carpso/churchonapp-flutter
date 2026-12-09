@@ -27,7 +27,7 @@ class PrivacyPolicyScreen extends StatelessWidget {
               "verify your identity for security purposes, and communicate with you about platform updates."),
             _section("3. Data Encryption & Security",
               "All sensitive documents (NRC, Passports, ID cards) are encrypted using AES-256-CBC encryption before being stored. "
-              "Data in transit is protected by TLS 1.3. Payment information is processed through Lipila's secure payment gateway. "
+              "Data in transit is protected by TLS 1.3. Payment information is processed through Lenco's secure payment gateway. "
               "2FA (Two-Factor Authentication) is available for all accounts."),
             _section("4. Data Sharing",
               "We do not sell your personal data. Information may be shared with your church administration "

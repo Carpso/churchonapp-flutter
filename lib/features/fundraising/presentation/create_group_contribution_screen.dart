@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:church_on_app/core/providers/auth_provider.dart';
+import 'package:church_on_app/core/widgets/kael_explain_sheet.dart';
 import '../data/fundraising_providers.dart';
 
 class CreateGroupContributionScreen extends ConsumerStatefulWidget {
@@ -99,6 +100,18 @@ class _CreateGroupContributionScreenState extends ConsumerState<CreateGroupContr
               }),
               const SizedBox(height: 16),
               _buildField("Description (Optional)", _descCtrl, "What is this group for?", LucideIcons.fileText, maxLines: 3),
+              KaelDraftButton(
+                title: 'Kael AI group description',
+                prompt:
+                    'Write a short description for a church group contribution drive'
+                    '${_titleCtrl.text.trim().isEmpty ? '' : ' called "${_titleCtrl.text.trim()}"'}. '
+                    'Under 300 characters, warm and clear: what the group is saving for and how '
+                    'members take turns. No markdown, no preamble.',
+                onInsert: (text) {
+                  _descCtrl.text = text;
+                  setState(() {});
+                },
+              ),
               const SizedBox(height: 16),
               _buildField("Target Amount (K)", _targetCtrl, "e.g. 5000", LucideIcons.trendingUp, keyboardType: TextInputType.number, validator: (v) {
                 if (v == null || v.trim().isEmpty) return "Target is required";

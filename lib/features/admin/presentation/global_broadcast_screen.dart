@@ -3,6 +3,7 @@ import 'package:lucide_icons/lucide_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:church_on_app/core/widgets/premium_toast.dart';
+import 'package:church_on_app/core/widgets/kael_explain_sheet.dart';
 import 'package:church_on_app/core/services/tenant_service.dart';
 import 'package:church_on_app/core/services/tenant_sms_service.dart';
 import 'package:church_on_app/core/utils/connectivity_util.dart';
@@ -252,6 +253,20 @@ class _GlobalBroadcastScreenState extends ConsumerState<GlobalBroadcastScreen> {
               decoration: InputDecoration(labelText: "Broadcast Title", hintText: "Enter title...", border: OutlineInputBorder(borderRadius: BorderRadius.circular(15)), prefixIcon: const Icon(LucideIcons.type, size: 20)),
             ),
             const SizedBox(height: 20),
+            KaelDraftButton(
+              label: 'Draft the announcement',
+              title: 'Kael AI church announcement',
+              prompt:
+                  'Write a church announcement message for SMS/in-app broadcast'
+                  ' about ${_titleCtrl.text.trim().isEmpty ? 'the topic the church leader has in mind' : _titleCtrl.text.trim()}'
+                  ' aimed at $_selectedTarget. Under 300 characters, warm and clear: the news, '
+                  'any date/time/venue, and the action to take. Plain text, no emojis, no markdown, '
+                  'no preamble, no invented details.',
+              onInsert: (text) {
+                _bodyCtrl.text = text;
+                setState(() {});
+              },
+            ),
             TextField(
               controller: _bodyCtrl,
               maxLines: 4,

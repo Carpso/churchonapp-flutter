@@ -184,7 +184,7 @@ class _BibleAudioPlayerState extends ConsumerState<BibleAudioPlayer> {
                   ),
                 ),
                 Text(
-                  '${widget.translationCode.toUpperCase()} · on-device voice',
+                  '${widget.translationCode.toUpperCase()} on-device voice',
                   style: const TextStyle(fontSize: 10, color: Colors.grey),
                 ),
               ]),

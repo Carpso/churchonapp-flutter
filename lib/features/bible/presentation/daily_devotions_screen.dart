@@ -126,7 +126,7 @@ class _DailyDevotionsScreenState extends ConsumerState<DailyDevotionsScreen> {
     return Card(
       elevation: 0,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-      color: Colors.white,
+      color: Theme.of(context).colorScheme.surface,
       child: InkWell(
         borderRadius: BorderRadius.circular(20),
         onTap: () => Navigator.push(
@@ -176,10 +176,10 @@ class _DailyDevotionsScreenState extends ConsumerState<DailyDevotionsScreen> {
               const SizedBox(height: 14),
               Text(
                 devotion.title,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 20,
                   fontWeight: FontWeight.bold,
-                  color: Color(0xFF2D3436),
+                  color: Theme.of(context).colorScheme.onSurface,
                 ),
               ),
               const SizedBox(height: 4),
@@ -198,10 +198,10 @@ class _DailyDevotionsScreenState extends ConsumerState<DailyDevotionsScreen> {
                         ? '${devotion.scriptureText}\n\n${devotion.reflection}'
                         : devotion.reflection)
                     : devotion.excerpt,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 14,
                   height: 1.6,
-                  color: Color(0xFF636E72),
+                  color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.75),
                 ),
               ),
               const SizedBox(height: 14),
@@ -259,7 +259,7 @@ class _DailyDevotionsScreenState extends ConsumerState<DailyDevotionsScreen> {
     return Card(
       elevation: 0,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-      color: Colors.white,
+      color: Theme.of(context).colorScheme.surface,
       child: InkWell(
         borderRadius: BorderRadius.circular(14),
         onTap: () => Navigator.push(
@@ -286,10 +286,10 @@ class _DailyDevotionsScreenState extends ConsumerState<DailyDevotionsScreen> {
                   children: [
                     Text(
                       devotion.title,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w600,
-                        color: Color(0xFF2D3436),
+                        color: Theme.of(context).colorScheme.onSurface,
                       ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,

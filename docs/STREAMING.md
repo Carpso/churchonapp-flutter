@@ -307,3 +307,77 @@ real trial cost: a 60-minute grant with a handful of viewers costs cents.
 **To change the trial grant for FUTURE churches**: edit `platform_settings`
 key `streaming_trial_minutes` (also editable in the admin Subscription
 Pricing screen). Existing unused grants were backfilled to 60.
+
+### §8a. Per-tenant allowances & COA governance (migration 20261288, 2026-12-09)
+
+**Why:** the weekly paid cap (`max_minutes_per_week`) previously existed as a
+display number only — nothing enforced it, so one tenant could burn the
+platform's Cloudflare budget unbounded. And there was no way to grant a
+church more minutes without flipping it to a full paid plan.
+
+**The model (billion-dollar-app shape: plan allowance + metered headroom +
+staff overrides, all server-enforced):**
+
+| Lever | Who controls it | Enforcement |
+|---|---|---|
+| Trial grant (`trial_minutes_total`, default 60) | `platform_settings.streaming_trial_minutes` | `trg_live_streams_gate_creation` + consume trigger drawdown |
+| COA bonus minutes (`bonus_minutes`) | **COA team only**, via `grant_streaming_minutes()` RPC (ledgered in `streaming_minute_grants`, staff-read policy) | Gate: `used < total + bonus`; drawdown clamps at `total + bonus` |
+| Paid weekly cap (`max_minutes_per_week`) | COA team, via `set_streaming_plan()` RPC | **Enforced at stream start**: weekly usage ≥ cap → `weekly_minutes_exhausted` |
+| Plan shape (`is_paid`, viewers, retention, quality) | COA team, via `set_streaming_plan()` RPC | Quality also gates the studio HD chip; retention drives archive cleanup |
+
+**COA console:** Admin Hub → **Streaming Allowances** (`/streaming-admin`,
+COA employees only; RPCs re-check `is_platform_staff()` server-side): search
+a church → live allowance (trial used/effective, bonus, this-week used/cap,
+can-stream verdict) → grant +60/+240/+1000 or a custom amount (negative =
+revoke) with a ledgered reason, or set the full plan.
+
+**Client truth:** `get_streaming_entitlement` now returns `bonus_minutes`,
+`trial_total_effective`, `trial_remaining`, `weekly_remaining`, and a
+server-computed `can_stream` (paid → weekly cap; unpaid → trial+bonus). The
+Dart `StreamingEntitlement` mirrors it; client gates still fail open, the
+triggers remain the hard stop.
+
+**Honest limits:** (1) the weekly gate is evaluated at stream START — a
+stream begun under the cap can overrun it, bounded by
+`max_stream_duration_sec`; (2) viewer-delivered minutes cannot be hard-capped
+for HLS (viewers just play the manifest) — the enforceable levers are the
+start gate + grant sizes above; (3) RTMPS recordings are deleted from
+Cloudflare after R2 archive, so storage stays ~$0 as before.
+
+**Cost math (why this is safe):** ingress is free; delivery is $1/1,000
+delivered minutes. Worst realistic trial abuse: 60 min × ~20 viewers =
+1,200 delivered min ≈ $1.20 per church. Paid caps (default 480 min/week)
+bound the tail; COA top-ups are explicit, ledgered decisions.
+
+---
+
+## 9. Tenant identity, provisioning and detection (20261270)
+
+**Everything streaming is keyed by the TENANCY id** (`tenants.id`, the same
+value as `profiles.tenant_id`). `live_streams`, `church_stream_config` and
+`streaming_usage` reference `tenants(id)` — not `churches(id)`. If you add a
+streaming table, do the same: for 27 of the seeded churches the two ids are
+equal, which hides the bug until a church has distinct ids.
+
+| Concern | How it works now |
+|---|---|
+| New church | `trg_provision_church_stream_config` (AFTER INSERT on `churches`) creates the config for `NEW.tenant_id`; the existing BEFORE INSERT trigger applies the trial grant. `is_paid=false`, paid-baseline functional limits. |
+| Platform column guard | `guard_church_stream_config_platform_cols()` still blocks leaders from self-granting capacity, but lets the provisioning write through via the transaction-local `coa.stream_provisioning` flag. |
+| "Is the service on air?" | `broadcast_started_at` (WHIP peer connected / Cloudflare reports the input connected). |
+| Home LIVE pill | `church_live_status`, set TRUE by the trigger on `broadcast_started_at` and cleared when the last live stream ends. |
+| Detection cron | `stream-broadcast-detect` every minute calls `cloudflare-stream` `detect_broadcast` with `private.get_cron_secret()`. The Edge Function's service allowlist must include the action, otherwise it answers 403 "Service key may only archive recordings". |
+| Stale rows | `expire_stale_live_streams` applies the 4-minute heartbeat rule ONLY before `broadcast_started_at`. A confirmed broadcast is never ended because the leader's app is closed; the 6-hour ceiling still applies. |
+| Replay URL | `LiveStreamService.replayUrlFor()`: R2 master → Cloudflare recording manifest → last-resort live manifest. A record-only service has no live input and is still replayable. |
+| LIVE indicator writes | Leadership + owner tier only (`church_live_status_leadership_insert/update`): platform staff, owner-tier role or delegate, or a broadcast-capable leader of that tenancy. Members can read it, not write it. |
+| Phone broadcasting | The studio holds a wake lock while live/recording (`wakelock_plus`) so Android does not suspend the capture when the screen sleeps. |
+
+**Quick verification (safe, read-only):**
+
+```sql
+-- every church has a config under its tenancy id
+SELECT count(*) FROM churches c
+ WHERE NOT EXISTS (SELECT 1 FROM church_stream_config s WHERE s.church_id = c.tenant_id);
+-- the detection cron is authenticated (must contain get_cron_secret)
+SELECT command FROM cron.job WHERE jobname = 'stream-broadcast-detect';
+```
+

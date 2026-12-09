@@ -5,7 +5,7 @@ import 'package:intl/intl.dart';
 
 import 'package:church_on_app/core/widgets/premium_toast.dart';
 import 'package:church_on_app/features/events/data/event_ticketing_service.dart';
-import 'package:church_on_app/features/give/presentation/lipila_payment_gateway.dart';
+import 'package:church_on_app/features/finance/presentation/lipila_payment_gateway.dart';
 import 'package:church_on_app/features/modules/events/presentation/event_eticket_screen.dart';
 
 /// Tier-based ticket purchase flow. Inventory + pricing are enforced by the

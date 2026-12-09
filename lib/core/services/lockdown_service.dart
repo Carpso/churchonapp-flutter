@@ -11,6 +11,8 @@ class LockdownService {
       final result = await _supabase.client.rpc('is_system_locked');
       return result as bool? ?? false;
     } catch (_) {
+      // Fail open: lockdown check must never block the app when the RPC is
+      // unavailable for anon/public sessions or during transient auth states.
       return false;
     }
   }

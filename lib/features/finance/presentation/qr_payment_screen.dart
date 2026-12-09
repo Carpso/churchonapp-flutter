@@ -7,9 +7,9 @@ import 'package:church_on_app/core/widgets/premium_confirmation_sheet.dart';
 import 'package:church_on_app/core/services/code_generator_service.dart';
 import 'package:church_on_app/features/finance/data/finance_service.dart';
 import 'package:church_on_app/core/services/tenant_service.dart';
-import 'package:church_on_app/features/give/presentation/lipila_payment_gateway.dart';
+import 'package:church_on_app/features/finance/presentation/lipila_payment_gateway.dart';
 
-class QrPaymentScreen extends ConsumerWidget {
+class QrPaymentScreen extends ConsumerStatefulWidget {
   final double amount;
   final String description;
   final String recipient;
@@ -22,14 +22,37 @@ class QrPaymentScreen extends ConsumerWidget {
   });
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final codeGen = ref.read(codeGeneratorProvider);
-    final refCodeAsync = FutureProvider<String>((ref) => codeGen.generatePaymentRef());
-    final refCodeValue = ref.watch(refCodeAsync);
+  ConsumerState<QrPaymentScreen> createState() => _QrPaymentScreenState();
+}
 
-    return refCodeValue.when(
-      data: (refCode) {
-        final qrData = 'churchonapp://pay?ref=$refCode&amount=${amount.toStringAsFixed(2)}&recipient=${Uri.encodeComponent(recipient)}';
+class _QrPaymentScreenState extends ConsumerState<QrPaymentScreen> {
+  late final Future<String> _refCodeFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    _refCodeFuture = ref.read(codeGeneratorProvider).generatePaymentRef();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<String>(
+      future: _refCodeFuture,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const Scaffold(
+            backgroundColor: Color(0xFF0F172A),
+            body: Center(child: CircularProgressIndicator(color: Colors.amber)),
+          );
+        }
+        if (snapshot.hasError || !snapshot.hasData) {
+          return Scaffold(
+            backgroundColor: const Color(0xFF0F172A),
+            body: Center(child: Text("Error: ${snapshot.error ?? 'Could not generate payment reference'}", style: const TextStyle(color: Colors.red))),
+          );
+        }
+        final refCode = snapshot.data!;
+        final qrData = 'churchonapp://pay?ref=$refCode&amount=${widget.amount.toStringAsFixed(2)}&recipient=${Uri.encodeComponent(widget.recipient)}';
 
         return Scaffold(
           backgroundColor: const Color(0xFF0F172A),
@@ -65,14 +88,6 @@ class QrPaymentScreen extends ConsumerWidget {
           ),
         );
       },
-      loading: () => const Scaffold(
-        backgroundColor: Color(0xFF0F172A),
-        body: Center(child: CircularProgressIndicator(color: Colors.amber)),
-      ),
-      error: (e, _) => Scaffold(
-        backgroundColor: const Color(0xFF0F172A),
-        body: Center(child: Text("Error: $e", style: TextStyle(color: Colors.red))),
-      ),
     );
   }
 
@@ -123,17 +138,17 @@ class QrPaymentScreen extends ConsumerWidget {
     return Column(
       children: [
         Text(
-          "K ${amount.toStringAsFixed(2)}",
+          "K ${widget.amount.toStringAsFixed(2)}",
           style: const TextStyle(color: Colors.white, fontSize: 42, fontWeight: FontWeight.w900),
         ),
         const SizedBox(height: 8),
         Text(
-          description.toUpperCase(),
+          widget.description.toUpperCase(),
           style: const TextStyle(color: Colors.amber, fontWeight: FontWeight.bold, fontSize: 12, letterSpacing: 1.2),
         ),
         const SizedBox(height: 20),
         Text(
-          "Recipient: $recipient",
+          "Recipient: ${widget.recipient}",
           style: const TextStyle(color: Colors.white70, fontSize: 14),
         ),
       ],
@@ -155,12 +170,12 @@ class QrPaymentScreen extends ConsumerWidget {
               isScrollControlled: true,
               backgroundColor: Colors.transparent,
               builder: (ctx) => LipilaPaymentGateway(
-                amount: amount,
-                description: description,
+                amount: widget.amount,
+                description: widget.description,
                 category: 'giving',
                 reference: refCode,
-                recipientName: recipient,
-                paymentReason: description,
+                recipientName: widget.recipient,
+                paymentReason: widget.description,
                 onComplete: (success, txId) {
                   Navigator.pop(ctx, success && txId != null ? txId : null);
                 },
@@ -169,17 +184,17 @@ class QrPaymentScreen extends ConsumerWidget {
             if (result == null || !context.mounted) return; // cancelled
             try {
               await ref.read(financeServiceProvider).logTransaction(
-                amount,
+                widget.amount,
                 'qr_payment',
                 result,
                 tenantId: tenant?.id,
-                recipientName: recipient,
+                recipientName: widget.recipient,
               );
               if (context.mounted) {
                 PremiumConfirmationSheet.show(
                   context: context,
                   title: "Payment Recorded!",
-                  message: "Your payment of K${amount.toStringAsFixed(2)} to $recipient has been received.",
+                  message: "Your payment of K${widget.amount.toStringAsFixed(2)} to ${widget.recipient} has been received.",
                   referenceId: result,
                   type: ConfirmationType.success,
                   primaryLabel: "DONE",
@@ -198,7 +213,7 @@ class QrPaymentScreen extends ConsumerWidget {
             minimumSize: const Size(double.infinity, 60),
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
           ),
-          child: const Text("I HAVE PAID", style: TextStyle(fontWeight: FontWeight.bold)),
+          child: const Text("PAY NOW", style: TextStyle(fontWeight: FontWeight.bold)),
         ),
         const SizedBox(height: 15),
         TextButton(

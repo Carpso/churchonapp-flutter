@@ -4,7 +4,6 @@ import 'package:go_router/go_router.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-import 'package:geocoding/geocoding.dart';
 import 'package:church_on_app/core/services/geocoding_service.dart';
 import 'package:church_on_app/core/widgets/app_image.dart';
 import 'dart:async';
@@ -15,6 +14,7 @@ import 'package:church_on_app/core/services/r2_service.dart';
 import 'package:church_on_app/core/theme/app_theme.dart';
 import 'package:church_on_app/features/finance/presentation/lipila_payment_gateway.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:church_on_app/core/utils/location_permission_helper.dart';
 import '../data/transport_service.dart';
 import '../data/ride_request_model.dart';
 import '../data/ride_pricing_provider.dart';
@@ -72,7 +72,104 @@ class _RideRequestScreenState extends ConsumerState<RideRequestScreen> {
       }
       _loadPreferences();
       _detectCurrentLocation();
+      _resumeActiveRequest();
     });
+  }
+
+  Future<void> _resumeActiveRequest() async {
+    if (_pendingRequestId != null) return;
+    final service = ref.read(transportServiceProvider);
+    try {
+      final ride = await service.getMyActiveRideRequest();
+      if (!mounted || _pendingRequestId != null) return;
+      if (ride != null) {
+        setState(() {
+          _pendingRequestId = ride.id;
+          _pendingIsDelivery = false;
+          _trackingOpenedForId = null;
+        });
+        _listenForAcceptance(ride.id);
+        if (ride.status == 'accepted' && ride.paymentStatus == 'paid') {
+          if (_trackingOpenedForId == ride.id) return;
+          _trackingOpenedForId = ride.id;
+          if (mounted) setState(() => _pendingRequestId = null);
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (context) => ActiveRideTrackingScreen(
+                startPos: _pickupLatLng ?? ride.pickup,
+                destPos: _destLatLng ?? ride.destination,
+                requestId: ride.id,
+                type: 'ride',
+              ),
+            ),
+          );
+        } else if (ride.status == 'accepted' && ride.paymentStatus != 'paid') {
+          _payForRide(ride, false);
+        } else if (ride.status == 'pending' &&
+            ride.negotiationStatus == 'driver_countered' &&
+            ride.negotiatedFare != null) {
+          _counterShownRideRound = ride.negotiationRound;
+          _showCounterOfferDialog(ride);
+        }
+        return;
+      }
+
+      final delivery = await service.getMyActiveDeliveryRequest();
+      if (!mounted || _pendingRequestId != null) return;
+      if (delivery != null) {
+        setState(() {
+          _pendingRequestId = delivery.id;
+          _pendingIsDelivery = true;
+          _trackingOpenedForId = null;
+        });
+        _listenForDeliveryAcceptance(delivery.id);
+        if (delivery.status == 'accepted' && delivery.paymentStatus == 'paid') {
+          if (_trackingOpenedForId == delivery.id) return;
+          _trackingOpenedForId = delivery.id;
+          if (mounted) setState(() => _pendingRequestId = null);
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (context) => ActiveRideTrackingScreen(
+                startPos: _pickupLatLng ?? delivery.pickup,
+                destPos: _destLatLng ?? delivery.destination,
+                requestId: delivery.id,
+                type: 'delivery',
+              ),
+            ),
+          );
+        } else if (delivery.status == 'accepted' && delivery.paymentStatus != 'paid') {
+          if (_paymentSheetOpen) return;
+          _paymentSheetOpen = true;
+          showModalBottomSheet(
+            context: context,
+            isScrollControlled: true,
+            backgroundColor: Colors.transparent,
+            builder: (sheetCtx) => LipilaPaymentGateway(
+              amount: delivery.currentFare,
+              description: 'Carpso Cargo Delivery',
+              category: 'ride',
+              paymentReason: 'Carpso Delivery Fare',
+              onComplete: (success, txId) {
+                Navigator.pop(sheetCtx);
+                _paymentSheetOpen = false;
+                if (success && txId != null) {
+                  _confirmAndTrack(delivery.id, delivery.pickup, delivery.destination, txId, true);
+                }
+              },
+            ),
+          );
+        } else if (delivery.status == 'pending' &&
+            delivery.negotiationStatus == 'driver_countered' &&
+            delivery.negotiatedFare != null) {
+          _counterShownDeliveryRound = delivery.negotiationRound;
+          _showDeliveryCounterDialog(delivery);
+        }
+      }
+    } catch (e) {
+      debugPrint('resume active request failed: $e');
+    }
   }
 
   /// Smart pickup: auto-detect the rider's GPS location and reverse-geocode
@@ -82,14 +179,13 @@ class _RideRequestScreenState extends ConsumerState<RideRequestScreen> {
     setState(() => _isLocating = true);
     try {
       if (!await Geolocator.isLocationServiceEnabled()) return;
-      var permission = await Geolocator.checkPermission();
-      if (permission == LocationPermission.denied) {
-        permission = await Geolocator.requestPermission();
-      }
-      if (permission == LocationPermission.denied ||
-          permission == LocationPermission.deniedForever) {
-        return;
-      }
+      // Prominent disclosure before requesting location (Google Play User Data policy).
+      if (!mounted) return;
+      final allowed = await LocationPermissionHelper.showDisclosureIfNeeded(
+        context,
+        purpose: 'detecting your pickup location for this ride',
+      );
+      if (!allowed) return;
       final pos = await Geolocator.getCurrentPosition(
         locationSettings: const LocationSettings(
           accuracy: LocationAccuracy.high,
@@ -207,34 +303,45 @@ class _RideRequestScreenState extends ConsumerState<RideRequestScreen> {
             destLatLng: _destLatLng,
             pinModeFor: _pinModeFor,
             onPinChanged: (point) async {
+              final token = ++_pinResolveToken;
               if (_pinModeFor == 'pickup') {
                 setState(() {
                   _pickupLatLng = point;
                   _pickupController.text = 'Locating address...';
                 });
                 final name = await _resolvePlaceName(point);
-                if (mounted) setState(() => _pickupController.text = name);
+                if (mounted && token == _pinResolveToken && _pinModeFor == 'pickup') {
+                  setState(() => _pickupController.text = name);
+                }
               } else if (_pinModeFor == 'destination') {
                 setState(() {
                   _destLatLng = point;
                   _dropoffController.text = 'Locating address...';
                 });
                 final name = await _resolvePlaceName(point);
-                if (mounted) setState(() => _dropoffController.text = name);
+                if (mounted && token == _pinResolveToken && _pinModeFor == 'destination') {
+                  setState(() => _dropoffController.text = name);
+                }
               }
             },
             onMapTapped: (point) async {
               if (_pinModeFor == null) {
+                final token = ++_pinResolveToken;
                 setState(() {
                   _pinModeFor = 'pickup';
                   _pickupLatLng = point;
                   _pickupController.text = 'Locating address...';
                 });
                 final name = await _resolvePlaceName(point);
-                if (mounted) setState(() => _pickupController.text = name);
+                if (mounted && token == _pinResolveToken && _pinModeFor == 'pickup') {
+                  setState(() => _pickupController.text = name);
+                }
               }
             },
-            onAddressSelected: _searchAndSetLocation,
+            onAddressSelected: (address) {
+              _pinResolveToken++; // cancel stale reverse-geocode
+              _searchAndSetLocation(address);
+            },
           ),
           if (_pinModeFor == null) _buildTopOverlay(pricing),
           if (_pinModeFor != null)
@@ -606,6 +713,8 @@ class _RideRequestScreenState extends ConsumerState<RideRequestScreen> {
   int? _counterShownRideRound;
   int? _counterShownDeliveryRound;
   String? _pendingRequestId;
+  String? _trackingOpenedForId;
+  int _pinResolveToken = 0;
   bool _pendingIsDelivery = false;
   bool _pendingRecoveryRetry = false;
 
@@ -672,6 +781,7 @@ class _RideRequestScreenState extends ConsumerState<RideRequestScreen> {
 
       setState(() {
         _pendingRequestId = requestId;
+        _trackingOpenedForId = null;
         _pendingIsDelivery = isDelivery;
         _counterShownRideRound = null;
         _counterShownDeliveryRound = null;
@@ -863,8 +973,10 @@ class _RideRequestScreenState extends ConsumerState<RideRequestScreen> {
         return;
       }
 
-      // Paid → go to live tracking.
+      // Paid �+' go to live tracking.
       if (ride.status == 'accepted' && ride.paymentStatus == 'paid') {
+        if (_trackingOpenedForId == ride.id) return;
+        _trackingOpenedForId = ride.id;
         if (mounted) setState(() => _pendingRequestId = null);
         Navigator.push(
           context,
@@ -877,8 +989,7 @@ class _RideRequestScreenState extends ConsumerState<RideRequestScreen> {
             ),
           ),
         );
-      }
-    });
+      }    });
   }
 
   void _showCounterOfferDialog(RideRequest ride) {
@@ -1032,8 +1143,11 @@ class _RideRequestScreenState extends ConsumerState<RideRequestScreen> {
         return;
       }
 
-      // Paid → live tracking.
+      // Paid �+' live tracking.
       if (delivery.status == 'accepted' && delivery.paymentStatus == 'paid') {
+        if (_trackingOpenedForId == delivery.id) return;
+        _trackingOpenedForId = delivery.id;
+        if (mounted) setState(() => _pendingRequestId = null);
         Navigator.push(
           context,
           MaterialPageRoute(
@@ -1045,8 +1159,7 @@ class _RideRequestScreenState extends ConsumerState<RideRequestScreen> {
             ),
           ),
         );
-      }
-    });
+      }    });
   }
 
   void _showDeliveryCounterDialog(DeliveryRequest delivery) {
@@ -1141,10 +1254,26 @@ class _RideRequestScreenState extends ConsumerState<RideRequestScreen> {
 
   Future<void> _searchAndSetLocation(String address) async {
     try {
-      final locations = await locationFromAddress(address);
-      if (locations.isEmpty) return;
-      final loc = locations.first;
-      final point = LatLng(loc.latitude, loc.longitude);
+      // Map search already places the pin and calls onPinChanged with coords.
+      // Avoid a second geocode race; only resolve coords when no pin was set.
+      LatLng? point;
+      if (_pinModeFor == 'pickup') point = _pickupLatLng;
+      if (_pinModeFor == 'destination') point = _destLatLng;
+      if (point == null) {
+        final hit = await GeocodingService.forward(address);
+        if (hit != null) {
+          point = LatLng(hit.lat, hit.lng);
+        }
+      }
+
+      if (!mounted) return;
+      if (point == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not find that address. Try a nearby landmark.')),
+        );
+        return;
+      }
+
       setState(() {
         if (_pinModeFor == 'pickup') {
           _pickupLatLng = point;
@@ -1154,12 +1283,13 @@ class _RideRequestScreenState extends ConsumerState<RideRequestScreen> {
           _dropoffController.text = address;
         }
         _pinModeFor = null;
-        if (_pickupLatLng != null && _destLatLng != null) {
-          ref
-              .read(ridePricingProvider.notifier)
-              .calculatePrice(_pickupLatLng!, _destLatLng!);
-        }
       });
+
+      if (_pickupLatLng != null && _destLatLng != null) {
+        ref
+            .read(ridePricingProvider.notifier)
+            .calculatePrice(_pickupLatLng!, _destLatLng!);
+      }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -1708,7 +1838,7 @@ class _RideRequestScreenState extends ConsumerState<RideRequestScreen> {
       },
       {
         "q": "How does pricing work?",
-        "a": "Rides: K15 base + K10/km — you can negotiate the final fare with your driver. Deliveries: fixed rate (K7.50 base + K5/km) — no negotiation, the price shown is final. Processing fee: 1% COA (min K3) + K0.48 Lipila. Minimum fare: K30 for both rides and deliveries."
+        "a": "Rides: K15 base + K10/km — you can negotiate the final fare with your driver. Deliveries: fixed rate (K7.50 base + K5/km) — no negotiation, the price shown is final. Processing fee: 1% COA (min K3) + K0.48 Lenco. Minimum fare: K30 for both rides and deliveries."
       },
       {
         "q": "Is it safe?",

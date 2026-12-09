@@ -31,7 +31,7 @@ class StreamProjectorScreen extends ConsumerWidget {
     this.streamId,
     this.tenantName,
     this.logoUrl,
-    this.shareUrl = 'https://churchonapp.pages.dev/live-streaming',
+    this.shareUrl = 'https://churchonapp.carpsosolutions.store/live-streaming',
   });
 
   bool get _canPlayVideo =>
@@ -374,7 +374,7 @@ class StreamProjectorScreen extends ConsumerWidget {
 /// to a whole congregation). When there is no HLS it falls back to the WHEP
 /// WebRTC renderer, because a phone-camera (WHIP) broadcast only ever emits
 /// WebRTC. When a streamId is supplied but no URL is known yet, it asks the
-/// server to resolve one � a freshly armed OBS input exposes its manifest only
+/// server to resolve one - a freshly armed OBS input exposes its manifest only
 /// a few seconds after the encoder connects.
 class _ProjectorVideo extends ConsumerStatefulWidget {
   const _ProjectorVideo({this.hlsUrl, this.streamId});

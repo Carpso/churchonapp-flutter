@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:church_on_app/core/services/tenant_service.dart';
+import 'package:church_on_app/core/widgets/kael_explain_sheet.dart';
 import 'package:church_on_app/features/bible_study/data/bible_study_service.dart';
 import 'package:church_on_app/features/bible_study/data/bible_study_providers.dart';
 
@@ -96,6 +97,18 @@ class _BibleStudyCreateScreenState extends ConsumerState<BibleStudyCreateScreen>
                       validator: (v) => v?.trim().isEmpty == true ? 'Title is required' : null,
                     ),
                     const SizedBox(height: 16),
+                    KaelDraftButton(
+                      title: 'Kael AI study outline',
+                      prompt:
+                          'Write a short description for a church Bible study'
+                          '${_titleController.text.trim().isEmpty ? '' : ' titled "${_titleController.text.trim()}"'}. '
+                          'Under 350 characters: the passage or theme, what members will learn, '
+                          'and how to prepare. No markdown, no preamble.',
+                      onInsert: (text) {
+                        _descriptionController.text = text;
+                        setState(() {});
+                      },
+                    ),
                     _buildTextField(
                       controller: _descriptionController,
                       label: 'Description',

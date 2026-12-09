@@ -9,17 +9,70 @@ class TitheService {
   final CodeGeneratorService _codeGenerator;
   TitheService(this._client, this._codeGenerator);
 
+  /// Returns the user's tithe card for [tenantId], provisioning one when missing.
+  ///
+  /// The member code is synced to the canonical profile `membership_id` so the
+  /// same real member code is recognized across profile card / tithe card / QR.
   Future<TitheCard?> getTitheCard(String tenantId, String userId) async {
     try {
       final user = _client.auth.currentUser;
       if (user == null) return null;
 
-      final card = await _client
+      final profile = await _client
+          .from('profiles')
+          .select('full_name, email, phone_number, membership_id, tenant_id')
+          .eq('id', userId)
+          .maybeSingle();
+
+      final canonicalMemberId = await _resolveCanonicalMemberId(
+        userId: userId,
+        tenantId: tenantId,
+        profile: profile,
+      );
+
+      final existing = await _client
           .from('tithe_cards')
           .select()
           .eq('tenant_id', tenantId)
           .eq('user_id', userId)
           .maybeSingle();
+
+      Map<String, dynamic>? card = existing == null
+          ? null
+          : Map<String, dynamic>.from(existing as Map);
+
+      if (card == null) {
+        card = await _provisionCard(
+          tenantId: tenantId,
+          userId: userId,
+          memberId: canonicalMemberId,
+          profile: profile,
+        );
+      } else if (canonicalMemberId != null &&
+          canonicalMemberId.isNotEmpty &&
+          card['member_id']?.toString().trim() != canonicalMemberId) {
+        // Sync stale/mismatched tithe card code to the real member code.
+        try {
+          final updated = await _client
+              .from('tithe_cards')
+              .update({
+                'member_id': canonicalMemberId,
+                'updated_at': DateTime.now().toIso8601String(),
+              })
+              .eq('tenant_id', tenantId)
+              .eq('user_id', userId)
+              .select()
+              .maybeSingle();
+          if (updated != null) {
+            card = Map<String, dynamic>.from(updated as Map);
+          } else {
+            card = {...card, 'member_id': canonicalMemberId};
+          }
+        } catch (e) {
+          debugPrint('TitheService: member_id sync failed: $e');
+          card = {...?card, 'member_id': canonicalMemberId};
+        }
+      }
 
       if (card == null) return null;
 
@@ -31,12 +84,131 @@ class TitheService {
           .order('given_at', ascending: false)
           .limit(10);
 
-      final titheRecords = (records as List?)?.map((r) => TitheRecord.fromMap(r)).toList() ?? [];
+      final titheRecords =
+          (records as List?)?.map((r) => TitheRecord.fromMap(r)).toList() ?? [];
       return TitheCard.fromMap(card, recentTithes: titheRecords);
     } catch (e) {
       debugPrint('TitheService.getTitheCard error: $e');
       return null;
     }
+  }
+
+  Future<String?> _resolveCanonicalMemberId({
+    required String userId,
+    required String tenantId,
+    Map<String, dynamic>? profile,
+  }) async {
+    final fromProfile = profile?['membership_id']?.toString().trim();
+    if (fromProfile != null && fromProfile.isNotEmpty) return fromProfile;
+
+    // Fallback: generate and persist a real member code (same format as profile).
+    try {
+      final country = await _resolveCountry(tenantId);
+      final memberId = await _codeGenerator.generateMembershipId(country);
+      final updated = await _client
+          .from('profiles')
+          .update({'membership_id': memberId})
+          .eq('id', userId)
+          .filter('membership_id', 'is', null)
+          .select('membership_id')
+          .maybeSingle();
+      final resolved = updated?['membership_id']?.toString().trim();
+      final finalId = (resolved != null && resolved.isNotEmpty) ? resolved : memberId;
+      // If we lost a race, prefer the winner.
+      if (resolved == null || resolved.isEmpty) {
+        final winner = await _client
+            .from('profiles')
+            .select('membership_id')
+            .eq('id', userId)
+            .maybeSingle();
+        final winnerId = winner?['membership_id']?.toString().trim();
+        if (winnerId != null && winnerId.isNotEmpty) return winnerId;
+      }
+      try {
+        await _codeGenerator.registerCode(
+          codeType: 'membership',
+          codeValue: finalId,
+          countryIso: CodeGeneratorService.countryToISO(country),
+          userId: userId,
+        );
+      } catch (_) {}
+      return finalId;
+    } catch (e) {
+      debugPrint('TitheService: canonical member id generation failed: $e');
+      return null;
+    }
+  }
+
+  Future<String> _resolveCountry(String tenantId) async {
+    try {
+      final church = await _client
+          .from('churches')
+          .select('country')
+          .eq('tenant_id', tenantId)
+          .maybeSingle();
+      final country = church?['country']?.toString().trim();
+      if (country != null && country.isNotEmpty) return country;
+    } catch (_) {}
+    try {
+      final tenant = await _client
+          .from('tenants')
+          .select('country')
+          .filter('id::text', 'eq', tenantId)
+          .maybeSingle();
+      final country = tenant?['country']?.toString().trim();
+      if (country != null && country.isNotEmpty) return country;
+    } catch (_) {}
+    return 'Zambia';
+  }
+
+  Future<Map<String, dynamic>?> _provisionCard({
+    required String tenantId,
+    required String userId,
+    required String? memberId,
+    Map<String, dynamic>? profile,
+  }) async {
+    if (memberId == null || memberId.isEmpty) return null;
+    final name = (profile?['full_name']?.toString().trim().isNotEmpty ?? false)
+        ? profile!['full_name'].toString().trim()
+        : (_client.auth.currentUser?.userMetadata?['full_name']?.toString() ??
+            _client.auth.currentUser?.email ??
+            'Member');
+    final email = profile?['email']?.toString() ?? _client.auth.currentUser?.email;
+    final phone = profile?['phone_number']?.toString();
+
+    final payload = <String, dynamic>{
+      'tenant_id': tenantId,
+      'user_id': userId,
+      'member_id': memberId,
+      'member_name': name,
+      'member_email': email,
+      'member_phone': phone,
+      'total_tithe_amount': 0,
+      'tithe_count': 0,
+      'frequency': 'irregular',
+      'qr_data': 'coa://tithe/$tenantId/$memberId',
+      'updated_at': DateTime.now().toIso8601String(),
+    };
+
+    try {
+      final created = await _client
+          .from('tithe_cards')
+          .insert(payload)
+          .select()
+          .maybeSingle();
+      if (created != null) return Map<String, dynamic>.from(created as Map);
+    } catch (e) {
+      // Race/unique-conflict safe: fetch the row if another path created it.
+      debugPrint('TitheService: provision insert failed, refetching: $e');
+    }
+
+    final existing = await _client
+        .from('tithe_cards')
+        .select()
+        .eq('tenant_id', tenantId)
+        .eq('user_id', userId)
+        .maybeSingle();
+    return existing == null ? null : Map<String, dynamic>.from(existing as Map);
   }
 
   Future<List<TitheRecord>> getTitheHistory(String userId, {int limit = 20}) async {
@@ -62,35 +234,27 @@ class TitheService {
     return (records as List).map((r) => TitheRecord.fromMap(r)).toList();
   }
 
-  Future<String> getMemberId(String tenantId, String userId) async {
+  /// Canonical member code for recognition (profile membership id).
+  Future<String?> getMemberId(String tenantId, String userId) async {
     final existing = await _client
         .from('tithe_cards')
         .select('member_id')
         .eq('tenant_id', tenantId)
         .eq('user_id', userId)
         .maybeSingle();
+    final existingId = existing?['member_id']?.toString().trim();
+    if (existingId != null && existingId.isNotEmpty) return existingId;
 
-    if (existing != null) return existing['member_id'].toString();
-
-    final church = await _client
-        .from('churches')
-        .select('slug, country')
-        .eq('tenant_id', tenantId)
+    final profile = await _client
+        .from('profiles')
+        .select('membership_id, tenant_id')
+        .eq('id', userId)
         .maybeSingle();
-
-    final country = (church?['country']?.toString() ?? 'Zambia');
-    final memberId = await _codeGenerator.generateTitheCardNumber(country);
-
-    final iso = CodeGeneratorService.countryToISO(country);
-    await _codeGenerator.registerCode(
-      codeType: 'tithe_card',
-      codeValue: memberId,
-      countryIso: iso,
+    return _resolveCanonicalMemberId(
       userId: userId,
-      metadata: {'tenant_id': tenantId},
+      tenantId: tenantId,
+      profile: profile,
     );
-
-    return memberId;
   }
 
   Future<void> giveTithe(double amount, String paymentMethod, {bool isAnonymous = false}) async {

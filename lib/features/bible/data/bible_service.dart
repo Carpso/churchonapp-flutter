@@ -113,7 +113,7 @@ class BibleService {
   /// (NKJV/NLT translation rows exist but have NO verse data — excluded.)
   static const _dbCodes = {'kjv'};
 
-  /// Translations self-hosted on Cloudflare R2 (media.churchonapp.com) —
+  /// Translations self-hosted on Cloudflare R2 (media.carpsosolutions.store) —
   /// verified live 2026-08-17: EVERY folder below has all 66 book files
   /// (kjv/web/dra/darby lowercase, the rest uppercase folders). Whole books
   /// fetched once, cached locally. NOTE: the earlier "only 4 translations"

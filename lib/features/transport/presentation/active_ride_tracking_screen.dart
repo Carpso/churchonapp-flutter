@@ -18,6 +18,14 @@ import 'widgets/navigation_banner.dart';
 import 'widgets/route_steps_sheet.dart';
 import 'widgets/proof_of_delivery_sheet.dart';
 
+/// Alignment that puts the driver marker's CIRCLE centre (not the box centre)
+/// on the driver's coordinate.
+///
+/// The marker box is [label 24] + [gap 2] + [circle 34] = 60, so the circle's
+/// centre sits 43 px from the box top. flutter_map places a box with
+/// `top = point.y - 0.5 * height * (1 + y)`, hence `y = 2 * 43 / 60 - 1`.
+const Alignment _kDriverMarkerAlignment = Alignment(0, (2 * 43 / 60) - 1);
+
 class ActiveRideTrackingScreen extends ConsumerStatefulWidget {
   final LatLng startPos;
   final LatLng destPos;
@@ -133,23 +141,26 @@ class _ActiveRideTrackingScreenState
   }
 
   void _initTracking() {
-    final service = ref.read(transportServiceProvider);
+    final id = widget.requestId ?? widget.deliveryId;
+    if (id == null || id.isEmpty) return;
+    final isDelivery = widget.type == 'delivery';
+    final table = isDelivery ? 'delivery_requests' : 'ride_requests';
 
-    if (widget.type == 'ride' && widget.requestId != null) {
-      _statusSub = service.getMyRideRequestStream().listen((ride) {
-        if (ride?.driverId != null && mounted) {
-          _listenToDriver(ride!.driverId!);
-          _fetchDriverProfile(ride.driverId!);
-        }
-      });
-    } else if (widget.type == 'delivery' && widget.deliveryId != null) {
-      _statusSub = service.getMyDeliveryStream().listen((delivery) {
-        if (delivery?.driverId != null && mounted) {
-          _listenToDriver(delivery!.driverId!);
-          _fetchDriverProfile(delivery.driverId!);
-        }
-      });
-    }
+    // Watch the specific request by id (works for rider, driver, and /track/:id).
+    _statusSub = Supabase.instance.client
+        .from(table)
+        .stream(primaryKey: ['id'])
+        .eq('id', id)
+        .limit(1)
+        .listen((rows) {
+      if (!mounted || rows.isEmpty) return;
+      final row = rows.first;
+      final driverId = row['driver_id']?.toString();
+      if (driverId != null && driverId.isNotEmpty) {
+        _listenToDriver(driverId);
+        _fetchDriverProfile(driverId);
+      }
+    });
   }
 
   void _listenToDriver(String driverId) {
@@ -286,87 +297,86 @@ class _ActiveRideTrackingScreenState
             // Nearby services (fuel, food, ATMs) around the trip.
             showNearby: true,
             markers: [
-              // User pickup marker with label
-              Marker(
+              // Pickup pin — tail-anchored, so the tip (not the middle of the
+              // marker) sits on the actual pickup coordinate.
+              buildTripPinMarker(
                 point: widget.startPos,
-                width: 100,
-                height: 70,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: Colors.green,
-                        borderRadius: BorderRadius.circular(6),
-                        boxShadow: [BoxShadow(color: Colors.black26, blurRadius: 4)],
-                      ),
-                      child: const Text('Pickup', style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
-                    ),
-                    const SizedBox(height: 2),
-                    const Icon(LucideIcons.mapPin, color: Colors.green, size: 28),
-                  ],
-                ),
+                label: 'PICKUP',
+                color: const Color(0xFF1E8E3E),
+                glyph: LucideIcons.circleDot,
               ),
-              // Driver marker with vehicle label
+              // Driver marker with vehicle label. The label sits ABOVE the
+              // vehicle, and the alignment is solved so the CIRCLE's centre
+              // lands on the driver's real position (a car must not be drawn
+              // 15 px up the road because of its caption).
               Marker(
                 point: _driverPos,
-                width: 120,
-                height: 80,
+                width: 130,
+                height: 60,
+                alignment: _kDriverMarkerAlignment,
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      height: 24,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      alignment: Alignment.center,
                       decoration: BoxDecoration(
                         color: theme.primaryColor,
-                        borderRadius: BorderRadius.circular(6),
-                        boxShadow: [BoxShadow(color: Colors.black26, blurRadius: 4)],
+                        borderRadius: BorderRadius.circular(9),
+                        boxShadow: const [
+                          BoxShadow(color: Colors.black26, blurRadius: 4)
+                        ],
                       ),
                       child: Text(
                         _vehicleInfo ?? _driverName,
-                        style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
+                        style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 10,
+                            fontWeight: FontWeight.bold),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
                     const SizedBox(height: 2),
                     Container(
-                      padding: const EdgeInsets.all(6),
+                      width: 34,
+                      height: 34,
+                      alignment: Alignment.center,
                       decoration: BoxDecoration(
                         color: theme.primaryColor,
                         shape: BoxShape.circle,
-                        boxShadow: [BoxShadow(color: theme.primaryColor.withValues(alpha: 0.4), blurRadius: 12)],
+                        border: Border.all(color: Colors.white, width: 2),
+                        boxShadow: [
+                          BoxShadow(
+                              color:
+                                  theme.primaryColor.withValues(alpha: 0.4),
+                              blurRadius: 12),
+                        ],
                       ),
-                      child: const Icon(LucideIcons.car, color: Colors.white, size: 18),
+                      child: const Icon(LucideIcons.car,
+                          color: Colors.white, size: 18),
                     ),
                   ],
                 ),
               ),
-              // Destination marker with label
-              Marker(
+              // Destination pin.
+              buildTripPinMarker(
                 point: widget.destPos,
-                width: 100,
-                height: 70,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(LucideIcons.flag, color: Colors.red, size: 28),
-                    const SizedBox(height: 2),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: Colors.red,
-                        borderRadius: BorderRadius.circular(6),
-                        boxShadow: [BoxShadow(color: Colors.black26, blurRadius: 4)],
-                      ),
-                      child: const Text('Destination', style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
-                    ),
-                  ],
-                ),
+                label: 'DESTINATION',
+                color: const Color(0xFFD32F2F),
+                glyph: LucideIcons.flag,
               ),
             ],
-            path: _routePoints.length >= 2 ? _routePoints : [widget.startPos, _driverPos, widget.destPos],
+            path: _routePoints.length >= 2
+                ? _routePoints
+                : [widget.startPos, _driverPos, widget.destPos],
+            // No road route yet: draw the connector DASHED so a rider can tell
+            // it is "as the crow flies" rather than a real driving route.
+            pathIsStraightLine: _routePoints.length < 2,
+            // Direction chevrons + zoom / fit-trip controls.
+            showRouteArrows: true,
+            showRouteControls: true,
           ),
           Positioned(
             top: MediaQuery.of(context).padding.top + 10,
@@ -546,15 +556,17 @@ class _ActiveRideTrackingScreenState
                           icon: const Icon(LucideIcons.share2,
                               color: Colors.amber),
                           onPressed: () async {
-                            final String tripUrl =
-                                "https://churchonapp.pages.dev/track/${widget.requestId ?? widget.deliveryId}";
+                            final id = widget.requestId ?? widget.deliveryId ?? '';
+                            final shortId = id.length > 8 ? id.substring(0, 8).toUpperCase() : id.toUpperCase();
+                            final String tripMessage =
+                                'My Carpso ride is in progress${shortId.isNotEmpty ? ' (Ref: $shortId)' : ''}. Open Church On App: https://churchonapp.carpsosolutions.store/ride';
                             await Clipboard.setData(
-                                ClipboardData(text: tripUrl));
+                                ClipboardData(text: tripMessage));
                             if (context.mounted) {
                               ScaffoldMessenger.of(context).showSnackBar(
                                 const SnackBar(
                                     content: Text(
-                                        "Secure Share Link copied to clipboard!")),
+                                        "Ride status message copied to clipboard.")),
                               );
                             }
                           },

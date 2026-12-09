@@ -400,10 +400,30 @@ $migrations = @(
 "20261261_streaming_trial_cost_control.sql"
 "20261262_dead_domain_media_backfill.sql"
 "20261263_bracket_play.sql"
-"20261264_events_dedupe.sql"
+"20261264_events_dedupe.sql",
+  "20261265_events_enhancements.sql",
+  "20261266_ops_command_centre.sql",
+  "20261267_marketplace_bookshop_audit.sql"
 "20261268_rewrite_lapsed_media_domain.sql"
 "20261269_backfill_church_stream_configs.sql"
-      )
+"20261270_streaming_tenant_audit.sql"
+"20261271_streaming_usage_limit.sql"
+"20261272_stream_tenant_function_joins.sql"
+"20261273_stream_org_stats.sql"
+    "20261274_fix_platform_staff_function_refs.sql",
+    "20261275_church_live_status_leadership_rls.sql",
+    "20261276_klips_leadership_insert_policy.sql",
+    "20261277_notification_pref_channel_ids.sql",
+    "20261278_klips_owner_update_policy.sql",
+    "20261279_radio_stations_public_fix.sql",
+    "20261280_stream_guard_owner_tier_roles.sql",
+    "20261281_onboarding_fee_enforcement.sql",
+  "20261284_public_profile_cards_rpc.sql",
+  "20261285_marketplace_order_atomic.sql",
+ "20261286_revoke_anon_execute_secdef.sql",
+  "20261287_staff_moderate_social_posts.sql",
+  "20261288_streaming_governance.sql"
+)
 
 
 foreach ($m in $migrations) {

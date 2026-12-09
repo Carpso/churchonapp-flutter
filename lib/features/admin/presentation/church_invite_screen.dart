@@ -5,6 +5,7 @@ import 'package:lucide_icons/lucide_icons.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../../../core/services/deep_links.dart';
 import '../../../core/providers/profile_provider.dart';
 import '../../../core/services/tenant_service.dart';
 import '../../../core/widgets/qr_code_with_logo.dart';
@@ -12,7 +13,7 @@ import '../../../core/widgets/qr_code_with_logo.dart';
 /// Smart church invitation screen for pastors/tenant leaders.
 ///
 /// Provides 6 ways to invite members:
-/// 1. Deep Link — https://churchonapp.pages.dev/join?code={code}
+/// 1. Deep Link — https://churchonapp.carpsosolutions.store/join?code={code}
 /// 2. QR Code — Scannable from another phone's camera
 /// 3. WhatsApp — Pre-filled message with deep link
 /// 4. SMS — Pre-filled text message with deep link
@@ -59,13 +60,14 @@ class _ChurchInviteScreenState extends ConsumerState<ChurchInviteScreen> {
           .order('created_at', ascending: false)
           .limit(1)
           .maybeSingle();
+      if (!mounted) return;
       setState(() {
         _inviteCode = result?['code_value'] as String?;
         _loading = false;
       });
     } catch (e) {
       debugPrint('Error fetching invite code: $e');
-      setState(() => _loading = false);
+      if (mounted) setState(() => _loading = false);
     }
   }
 
@@ -87,7 +89,7 @@ class _ChurchInviteScreenState extends ConsumerState<ChurchInviteScreen> {
 
     final churchName = tenant.name;
     final inviteCode = _inviteCode!;
-    final deepLink = "https://churchonapp.pages.dev/join?code=$inviteCode";
+    final deepLink = DeepLinks.joinByCode(inviteCode);
 
     return Scaffold(
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
@@ -180,7 +182,7 @@ class _ChurchInviteScreenState extends ConsumerState<ChurchInviteScreen> {
             ),
             const SizedBox(height: 16),
 
-            // ─── 2. QR Code Card ──────────────────────────────
+            // --- 2. QR Code Card ---
             _InviteCard(
               icon: LucideIcons.qrCode,
               title: "QR Code",
@@ -213,7 +215,7 @@ class _ChurchInviteScreenState extends ConsumerState<ChurchInviteScreen> {
             ),
             const SizedBox(height: 16),
 
-            // ─── 3. Quick Share Card ──────────────────────────────
+            // --- 3. Quick Share Card ---
             _InviteCard(
               icon: LucideIcons.messageCircle,
               title: "Quick Share",
@@ -251,7 +253,7 @@ class _ChurchInviteScreenState extends ConsumerState<ChurchInviteScreen> {
             ),
             const SizedBox(height: 16),
 
-            // ─── 4. Invite Code Card ──────────────────────────────
+            // --- 4. Invite Code Card ---
             _InviteCard(
               icon: LucideIcons.key,
               title: "Invite Code",
@@ -334,7 +336,7 @@ class _ChurchInviteScreenState extends ConsumerState<ChurchInviteScreen> {
       text: "Join $churchName on Church On App!\n\n"
           "Use invite code: $code\n"
           "Or tap this link: $deepLink\n\n"
-          "Download the app: https://churchonapp.pages.dev",
+          "Download the app: https://churchonapp.carpsosolutions.store",
     ));
   }
 
@@ -343,7 +345,7 @@ class _ChurchInviteScreenState extends ConsumerState<ChurchInviteScreen> {
       "Join $churchName on Church On App!\n\n"
       "Use invite code: $code\n"
       "Or tap this link: $deepLink\n\n"
-      "Download the app: https://churchonapp.pages.dev",
+      "Download the app: https://churchonapp.carpsosolutions.store",
     );
     final url = Uri.parse("https://wa.me/?text=$message");
     if (await canLaunchUrl(url)) {

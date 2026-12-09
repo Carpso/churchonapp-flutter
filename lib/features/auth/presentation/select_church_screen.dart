@@ -5,6 +5,7 @@ import 'package:lucide_icons/lucide_icons.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:church_on_app/core/utils/location_permission_helper.dart';
 import 'package:http/http.dart' as http;
 import 'dart:convert';
 import 'package:church_on_app/core/utils/country_detection_util.dart';
@@ -17,6 +18,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:church_on_app/core/providers/profile_provider.dart';
 import 'package:church_on_app/core/services/tenant_service.dart';
+import 'package:church_on_app/core/services/deep_links.dart';
 import 'package:church_on_app/core/services/search_history_service.dart';
 import 'package:church_on_app/core/services/search_suggestion_service.dart';
 import 'package:church_on_app/features/transport/data/route_service.dart';
@@ -93,25 +95,22 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
 
   Future<void> _initTenants() async {
     await _fetchTenants();
-    _getUserLocation()
-        .then((_) {
-          if (mounted) {
-            _refreshAll();
-          }
-        })
-        .catchError((e) {
-          debugPrint('Error loading user location: $e');
-        });
+    try {
+      await _getUserLocation();
+    } catch (e) {
+      debugPrint('Error loading user location: $e');
+    }
+    if (!mounted) return;
+    // Re-fetch once with location context (distance/nearby) — no second prompt.
+    await _fetchTenants();
+    if (_currentPosition != null) {
+      await _fetchNearbyChurches();
+    }
   }
 
-  /// Full refresh: re-fetch tenants AND retry location if not yet obtained.
+  /// Full refresh: re-fetch tenants/nearby using the current (already-granted)
+  /// location. Does NOT re-show the location disclosure prompt.
   Future<void> _refreshAll() async {
-    // If we don't have location yet, try again (user may have enabled it)
-    if (_currentPosition == null) {
-      try {
-        await _getUserLocation();
-      } catch (_) {}
-    }
     await _fetchTenants();
     if (_currentPosition != null) {
       await _fetchNearbyChurches();
@@ -120,72 +119,56 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
 
   Future<void> _getUserLocation() async {
     // Web uses the browser Geolocation API (geolocator supports web): the
-    // permission prompt appears once and a denial simply falls through to
-    // "showing all churches" below. Web used to be skipped wholesale, which
-    // meant browser users NEVER got nearby sorting even after granting.
+    // browser prompt appears once and a denial simply falls through to
+    // "showing all churches" below.
     try {
-      if (!await Geolocator.isLocationServiceEnabled()) {
+      if (!kIsWeb && !await Geolocator.isLocationServiceEnabled()) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: const Text("Location is off — showing all churches. Enable for nearby (50 km)."),
-              // Browsers have no location-settings screen to open.
-              action: kIsWeb
-                  ? null
-                  : SnackBarAction(label: "Enable", onPressed: () => Geolocator.openLocationSettings()),
+              action: SnackBarAction(label: "Enable", onPressed: () => Geolocator.openLocationSettings()),
             ),
           );
         }
         return;
       }
-      LocationPermission permission = await Geolocator.checkPermission();
-      if (permission == LocationPermission.denied) {
-        permission = await Geolocator.requestPermission();
+
+      // Prominent disclosure before requesting location (Google Play User Data policy).
+      if (!mounted) return;
+      final allowed = await LocationPermissionHelper.showDisclosureIfNeeded(
+        context,
+        purpose: 'finding nearby churches and showing your position on the map',
+      );
+      if (!allowed || !mounted) return;
+
+      Position? position;
+      try {
+        position = await Geolocator.getLastKnownPosition();
+        if (position != null && DateTime.now().difference(position.timestamp) > const Duration(minutes: 10)) {
+          position = null;
+        }
+      } catch (locErr) {
+        debugPrint('getLastKnownPosition failed (non-fatal): $locErr');
       }
-      if (permission == LocationPermission.deniedForever) {
-        if (mounted && !kIsWeb) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: const Text("Location permanently denied — open Settings to allow."),
-              action: SnackBarAction(label: "Settings", onPressed: () => Geolocator.openAppSettings()),
-            ),
-          );
-        }
-        return;
+      try {
+        position ??= await Geolocator.getCurrentPosition(
+          locationSettings: const LocationSettings(accuracy: LocationAccuracy.medium, timeLimit: Duration(seconds: 30)),
+        );
+      } catch (locErr) {
+        debugPrint('getCurrentPosition failed (non-fatal): $locErr');
       }
-      if (permission == LocationPermission.whileInUse ||
-          permission == LocationPermission.always) {
-        Position? position;
-        try {
-          position = await Geolocator.getLastKnownPosition();
-          if (position != null && DateTime.now().difference(position.timestamp) > const Duration(minutes: 10)) {
-            position = null;
-          }
-        } catch (locErr) {
-          debugPrint('getLastKnownPosition failed (non-fatal): $locErr');
-        }
-        try {
-          position ??= await Geolocator.getCurrentPosition(
-            locationSettings: const LocationSettings(accuracy: LocationAccuracy.medium, timeLimit: Duration(seconds: 30)),
+      if (mounted && position != null) {
+        setState(() {
+          _currentPosition = position;
+          _currentCountry = detectCountryFromCoordinates(
+            position!.latitude,
+            position.longitude,
           );
-        } catch (locErr) {
-          debugPrint('getCurrentPosition failed (non-fatal): $locErr');
-          // If we have no lastKnownPosition either, just continue without
-          // location — the map/list still shows all churches nationwide.
-        }
-        if (mounted && position != null) {
-          setState(() {
-            _currentPosition = position;
-            _currentCountry = detectCountryFromCoordinates(
-              position!.latitude,
-              position.longitude,
-            );
-          });
-        }
+        });
       }
     } catch (e) {
       debugPrint('Error getting location: $e');
-      // Show a less alarming message — location failure is non-fatal
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -238,8 +221,10 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
           final distB = (b['_distance'] as num?)?.toDouble() ?? 999999999.0;
           if (distA != distB) return distA.compareTo(distB);
         }
-        final regA = a['_registered'] == true ? 0 : 1;
-        final regB = b['_registered'] == true ? 0 : 1;
+        // Tie-break (same distance or no location): verified tenants first —
+        // they are the ones with a real, approved presence.
+        final regA = a['_verified'] == true ? 0 : 1;
+        final regB = b['_verified'] == true ? 0 : 1;
         return regA.compareTo(regB);
       });
 
@@ -270,10 +255,11 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
         setState(() {
           _tenants = TenantService.fallbackChurches
               .map(
-                (c) => ({
+                (c) => {
                   ...c,
-                  '_registered': c['slug'] == 'rock-of-ages-kabulonga',
-                }),
+                  '_registered': true,
+                  '_verified': true,
+                },
               )
               .toList();
           _filteredTenants = _tenants;
@@ -356,8 +342,12 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
       final elements = (data['elements'] as List? ?? []);
       if (elements.isEmpty) return;
 
+      // Dedupe against EVERY tenant we already have in the database — not just
+      // verified ones. A church that is registered but still pending approval
+      // was previously missing from this set, so OpenStreetMap produced a
+      // SECOND, grey "not registered" pin right on top of it.
       final registeredKeys = _tenants
-          .where((t) => t['_registered'] == true)
+          .where((t) => t['_osm'] != true)
           .map((t) {
             final lat = _parseDouble(t['latitude']);
             final lng = _parseDouble(t['longitude']);
@@ -463,18 +453,25 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
                   final lng = _parseDouble(tenant['longitude'])!;
                   final isBookshop = tenant['type'] == 'bookshop';
                   final isRegistered = tenant['_registered'] == true;
+                  final isVerified = tenant['_verified'] == true;
                   return buildChurchMarker(
                     point: LatLng(lat, lng),
                     name: tenant['name'] ?? 'Tenant',
-                    color: isRegistered
-                        ? (isBookshop
-                            ? AppConstants.primaryDark
-                            : AppConstants.sunflowerYellow)
-                        : Colors.amber,
+                    // Every DB tenant is selectable. Colour still tells the two
+                    // states apart: verified tenants get the brand colour, a
+                    // tenant that is registered but pending COA approval gets
+                    // amber (it is NOT an unregistered OSM point).
+                    color: !isRegistered
+                        ? Colors.amber
+                        : (isBookshop
+                              ? AppConstants.primaryDark
+                              : (isVerified
+                                    ? AppConstants.sunflowerYellow
+                                    : Colors.amber)),
                     logoUrl: tenant['logo_url'],
                     isBookshop: isBookshop,
                     onTap: () {
-                      if (isRegistered) {
+                      if (isRegistered || isBookshop) {
                         _selectTenant(tenant);
                       } else {
                         _showRegisterSheet(tenant);
@@ -529,8 +526,9 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
   Widget _buildMapCounter() {
     final theme = Theme.of(context);
     final totalChurches = _tenants.where((t) => t['type'] == 'church').length;
-    final registeredChurches =
-        _tenants.where((t) => t['type'] == 'church' && t['_registered'] == true).length;
+    final verifiedChurches = _tenants
+        .where((t) => t['type'] == 'church' && t['_verified'] == true)
+        .length;
     final bookshops = _tenants.where((t) => t['type'] == 'bookshop').length;
     final osmNearby = _osmChurches.length;
     return Positioned(
@@ -554,7 +552,7 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
             const Icon(Icons.church, size: 16, color: Color(0xFFFFD700)),
             const SizedBox(width: 8),
             Text(
-              "$registeredChurches / $totalChurches churches",
+              "$verifiedChurches / $totalChurches churches",
               style: TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.w900,
@@ -974,6 +972,7 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
   Widget _buildTenantTile(Map<String, dynamic> tenant, bool isSuperadmin) {
     final theme = Theme.of(context);
     final isRegistered = tenant['_registered'] == true;
+    final isVerified = tenant['_verified'] == true;
     final isBookshop = tenant['type'] == 'bookshop';
 
     return GestureDetector(
@@ -1095,6 +1094,34 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
                           ),
                         ),
                       ),
+                      // Registered but not yet approved by COA. These churches
+                      // ARE selectable — the badge only explains the amber pin
+                      // and why the church's public page is still hidden.
+                      if (!isVerified)
+                        Padding(
+                          padding: const EdgeInsets.only(left: 6),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.amber.shade50,
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(
+                                color: Colors.amber.shade300,
+                              ),
+                            ),
+                            child: Text(
+                              'Pending review',
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.bold,
+                                color: Colors.amber.shade900,
+                              ),
+                            ),
+                          ),
+                        ),
                     ],
                   ),
                   if (tenant['_distance'] != null)
@@ -1150,14 +1177,14 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
               const SizedBox(width: 8),
               IconButton(
                 icon: Icon(
-                  isRegistered ? Icons.remove_circle : Icons.add_circle,
-                  color: isRegistered ? Colors.red : Colors.green,
+                  isVerified ? Icons.verified : Icons.verified_outlined,
+                  color: isVerified ? Colors.green : Colors.orange,
                   size: 24,
                 ),
                 onPressed: () => _toggleTenantVerification(tenant),
-                tooltip: isRegistered
-                    ? "Remove Registered Status"
-                    : "Approve/Register",
+                tooltip: isVerified
+                    ? "Revoke verification"
+                    : "Approve / verify tenant",
               ),
             ],
           ],
@@ -1169,16 +1196,18 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
   Future<void> _toggleTenantVerification(Map<String, dynamic> tenant) async {
     final slug = (tenant['slug'] ?? tenant['id'] ?? 'unknown-tenant')
         .toString();
-    final currentlyRegistered = tenant['_registered'] == true;
+    // Verification is NOT selection: this toggle flips `is_verified`, which is
+    // the public-approval flag, not whether the tenant exists.
+    final currentlyVerified = tenant['_verified'] == true;
 
     final confirm = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text(
-          currentlyRegistered ? "Remove Registration" : "Approve Registration",
+          currentlyVerified ? "Revoke Verification" : "Approve Registration",
         ),
         content: Text(
-          "Are you sure you want to set ${tenant['name'] ?? 'this tenant'} to ${currentlyRegistered ? 'Pending' : 'Approved'}?",
+          "Are you sure you want to set ${tenant['name'] ?? 'this tenant'} to ${currentlyVerified ? 'Pending review' : 'Verified'}?",
         ),
         actions: [
           TextButton(
@@ -1188,10 +1217,10 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
           ElevatedButton(
             onPressed: () => Navigator.pop(context, true),
             style: ElevatedButton.styleFrom(
-              backgroundColor: currentlyRegistered ? Colors.red : Colors.green,
+              backgroundColor: currentlyVerified ? Colors.red : Colors.green,
               foregroundColor: Colors.white,
             ),
-            child: Text(currentlyRegistered ? "REMOVE" : "APPROVE"),
+            child: Text(currentlyVerified ? "REVOKE" : "APPROVE"),
           ),
         ],
       ),
@@ -1221,12 +1250,12 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
           'longitude': tenant['longitude'],
           'address': tenant['address'],
           'country': tenant['country'] ?? 'Zambia',
-          'is_verified': !currentlyRegistered,
+          'is_verified': !currentlyVerified,
         });
       } else {
         await Supabase.instance.client
             .from('churches')
-            .update({'is_verified': !currentlyRegistered})
+            .update({'is_verified': !currentlyVerified})
             .eq('slug', slug);
       }
 
@@ -1236,9 +1265,9 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              "${tenant['name']} set to ${!currentlyRegistered ? 'Approved' : 'Pending'}",
+              "${tenant['name']} set to ${!currentlyVerified ? 'Approved' : 'Pending'}",
             ),
-            backgroundColor: !currentlyRegistered
+            backgroundColor: !currentlyVerified
                 ? Colors.green
                 : Colors.orange,
           ),
@@ -1473,7 +1502,7 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
               });
             }, icon: const Icon(Icons.app_registration, size: 18), label: const Text("Register This Church"))),
             const SizedBox(height: 8),
-            SizedBox(width: double.infinity, child: OutlinedButton.icon(onPressed: () { Navigator.pop(ctx); _toast("Share: $name — invite at churchonapp.pages.dev/register-church"); }, icon: const Icon(Icons.share, size: 16), label: const Text("Share Invite"))),
+            SizedBox(width: double.infinity, child: OutlinedButton.icon(onPressed: () { Navigator.pop(ctx); _toast("Share: $name — invite at ${DeepLinks.base}/register-church"); }, icon: const Icon(Icons.share, size: 16), label: const Text("Share Invite"))),
           ],
         ),
       ),

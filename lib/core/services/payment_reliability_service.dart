@@ -19,7 +19,9 @@ class PaymentReliabilityService {
     required String method,
     Map<String, dynamic>? metadata,
   }) async {
+    final userId = _client.auth.currentUser?.id;
     await _client.from('payment_retry_queue').insert({
+      if (userId != null) 'user_id': userId,
       'reference_id': referenceId,
       'amount': amount,
       'recipient_phone': recipientPhone,

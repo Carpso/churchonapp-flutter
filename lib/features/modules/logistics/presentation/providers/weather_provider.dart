@@ -101,14 +101,11 @@ final exactWeatherLocationProvider = FutureProvider.autoDispose<
     // fall through to GPS
   }
 
-  // 2. Device GPS.
+  // 2. Device GPS (only when permission was already granted via a disclosed UI flow).
   try {
-    final granted = await Geolocator.isLocationServiceEnabled();
-    if (granted) {
-      var perm = await Geolocator.checkPermission();
-      if (perm == LocationPermission.denied) {
-        perm = await Geolocator.requestPermission();
-      }
+    final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+    if (serviceEnabled) {
+      final perm = await Geolocator.checkPermission();
       if (perm == LocationPermission.always ||
           perm == LocationPermission.whileInUse) {
         final pos = await Geolocator.getCurrentPosition(
@@ -172,7 +169,7 @@ final weatherDataProvider = StreamProvider.autoDispose<WeatherData>((ref) async*
   // First reading right away.
   yield await fetch();
 
-  // Periodic refresh �?" 10 min keeps us inside Open-Meteo's free-tier comfort
+// Periodic refresh - 10 min keeps us inside Open-Meteo's free-tier comfort
   // zone (their current-conditions update cadence is ~15 min upstream).
   yield* Stream<void>.periodic(const Duration(minutes: 10))
       .asyncMap((_) => fetch());

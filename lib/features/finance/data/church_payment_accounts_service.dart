@@ -145,14 +145,14 @@ class ChurchPaymentAccount {
 
   /// Write payload. `id`/`created_by`/`created_at` are server-owned and omitted.
   Map<String, dynamic> toMap() => {
-        'church_id': churchId,
-        'purpose': purpose,
-        'label': label,
-        'phone': phone,
-        'network': network,
-        'is_primary': isPrimary,
-        'is_active': isActive,
-      };
+    'church_id': churchId,
+    'purpose': purpose,
+    'label': label,
+    'phone': phone,
+    'network': network,
+    'is_primary': isPrimary,
+    'is_active': isActive,
+  };
 
   ChurchPaymentAccount copyWith({
     String? purpose,
@@ -203,7 +203,8 @@ class ChurchPaymentAccount {
     case 'bishop':
       return (
         title: 'Bishop',
-        hint: 'The overseeing bishop — useful for a church without a treasurer.',
+        hint:
+            'The overseeing bishop — useful for a church without a treasurer.',
       );
     case 'organization':
       return (
@@ -309,27 +310,47 @@ class ChurchPaymentAccountsService {
     final church = await resolveChurchId(churchId);
     if (church == null) return [];
 
-    dynamic q = _client.from('church_payment_accounts').select();
-    q = q.eq('church_id', church);
-    if (activeOnly) q = q.eq('is_active', true);
+    try {
+      dynamic q = _client.from('church_payment_accounts').select();
+      q = q.eq('church_id', church);
+      if (activeOnly) q = q.eq('is_active', true);
 
-    final rows = await q.order('is_primary', ascending: false).order('purpose');
-    final list = (rows as List)
-        .map((e) =>
-            ChurchPaymentAccount.fromMap(Map<String, dynamic>.from(e as Map)))
-        .toList();
+      final rows = await q
+          .order('is_primary', ascending: false)
+          .order('purpose');
+      final list = (rows as List)
+          .map(
+            (e) => ChurchPaymentAccount.fromMap(
+              Map<String, dynamic>.from(e as Map),
+            ),
+          )
+          .toList();
 
-    // Group by purpose in the giving precedence order rather than alphabetically.
-    list.sort((a, b) {
-      final pa = kPaymentAccountPurposes.indexOf(a.purpose);
-      final pb = kPaymentAccountPurposes.indexOf(b.purpose);
-      final c = (pa < 0 ? 99 : pa).compareTo(pb < 0 ? 99 : pb);
-      if (c != 0) return c;
-      if (a.isPrimary != b.isPrimary) return a.isPrimary ? -1 : 1;
-      return (b.updatedAt ?? DateTime(0))
-          .compareTo(a.updatedAt ?? DateTime(0));
-    });
-    return list;
+      // Group by purpose in the giving precedence order rather than alphabetically.
+      list.sort((a, b) {
+        final pa = kPaymentAccountPurposes.indexOf(a.purpose);
+        final pb = kPaymentAccountPurposes.indexOf(b.purpose);
+        final c = (pa < 0 ? 99 : pa).compareTo(pb < 0 ? 99 : pb);
+        if (c != 0) return c;
+        if (a.isPrimary != b.isPrimary) return a.isPrimary ? -1 : 1;
+        return (b.updatedAt ?? DateTime(0)).compareTo(
+          a.updatedAt ?? DateTime(0),
+        );
+      });
+      return list;
+    } catch (e) {
+      final msg = e.toString();
+      // Auth/RLS/session-transition failures should not crash the Give flow.
+      if (msg.contains('401') ||
+          msg.contains('403') ||
+          msg.contains('42501') ||
+          msg.toLowerCase().contains('permission denied') ||
+          msg.toLowerCase().contains('jwt')) {
+        debugPrint('church_payment_accounts fetch blocked by auth/RLS: $msg');
+        return [];
+      }
+      rethrow;
+    }
   }
 
   /// Creates a new account, or updates an existing one when [id] is given.
@@ -373,8 +394,9 @@ class ChurchPaymentAccountsService {
           .insert({...payload, 'is_primary': false})
           .select()
           .single();
-      saved =
-          ChurchPaymentAccount.fromMap(Map<String, dynamic>.from(row as Map));
+      saved = ChurchPaymentAccount.fromMap(
+        Map<String, dynamic>.from(row as Map),
+      );
     } else {
       // Only write `is_primary` when this is an explicit DEMOTION of the current
       // primary; leaving it alone otherwise keeps the mirror stable.
@@ -388,8 +410,9 @@ class ChurchPaymentAccountsService {
           .eq('id', id)
           .select()
           .single();
-      saved =
-          ChurchPaymentAccount.fromMap(Map<String, dynamic>.from(row as Map));
+      saved = ChurchPaymentAccount.fromMap(
+        Map<String, dynamic>.from(row as Map),
+      );
     }
 
     if (isPrimary && !saved.isPrimary) {
@@ -410,9 +433,10 @@ class ChurchPaymentAccountsService {
   /// active. The demote-then-promote ordering lives in the RPC because a single
   /// client UPDATE cannot satisfy the partial unique index.
   Future<ChurchPaymentAccount> setPrimary(String id) async {
-    final res = await _client.rpc('set_church_primary_account', params: {
-      'p_account_id': id,
-    });
+    final res = await _client.rpc(
+      'set_church_primary_account',
+      params: {'p_account_id': id},
+    );
 
     // PostgREST returns a composite (table row type) as a JSON object, but some
     // gateway versions hand composites back as a JSON string — accept both.
@@ -437,7 +461,8 @@ class ChurchPaymentAccountsService {
     final list = rows as List;
     if (list.isEmpty) throw Exception('Could not set the primary account');
     return ChurchPaymentAccount.fromMap(
-        Map<String, dynamic>.from(list.first as Map));
+      Map<String, dynamic>.from(list.first as Map),
+    );
   }
 
   /// Flips [isActive]. An account that is deactivated must not stay primary, or
@@ -464,12 +489,15 @@ class ChurchPaymentAccountsService {
 
   Future<ChurchPaymentAccount?> _fetchOne(String id) async {
     try {
-      final rows =
-          await _client.from('church_payment_accounts').select().eq('id', id);
+      final rows = await _client
+          .from('church_payment_accounts')
+          .select()
+          .eq('id', id);
       final list = rows as List;
       if (list.isEmpty) return null;
       return ChurchPaymentAccount.fromMap(
-          Map<String, dynamic>.from(list.first as Map));
+        Map<String, dynamic>.from(list.first as Map),
+      );
     } catch (e) {
       debugPrint('_fetchOne failed for $id: $e');
       return null;
@@ -518,7 +546,8 @@ class ChurchPaymentAccountsService {
 
 final churchPaymentAccountsServiceProvider =
     Provider<ChurchPaymentAccountsService>(
-        (ref) => ChurchPaymentAccountsService(Supabase.instance.client));
+      (ref) => ChurchPaymentAccountsService(Supabase.instance.client),
+    );
 
 /// The register for an explicit church.
 ///
@@ -527,19 +556,20 @@ final churchPaymentAccountsServiceProvider =
 /// RIVERPOD FAMILY KEYS rule in AGENTS.md.
 final churchPaymentAccountsProvider =
     FutureProvider.family<List<ChurchPaymentAccount>, String>(
-        (ref, churchId) => ref
-            .watch(churchPaymentAccountsServiceProvider)
-            .fetchAccounts(churchId));
+      (ref, churchId) => ref
+          .watch(churchPaymentAccountsServiceProvider)
+          .fetchAccounts(churchId),
+    );
 
 /// The register for the church the user is currently signed in to.
 final currentChurchPaymentAccountsProvider =
     FutureProvider<List<ChurchPaymentAccount>>((ref) async {
-  final tenant = ref.watch(currentTenantProvider);
-  if (tenant == null || tenant.id.isEmpty) return const [];
-  return ref
-      .watch(churchPaymentAccountsServiceProvider)
-      .fetchAccounts(tenant.id);
-});
+      final tenant = ref.watch(currentTenantProvider);
+      if (tenant == null || tenant.id.isEmpty) return const [];
+      return ref
+          .watch(churchPaymentAccountsServiceProvider)
+          .fetchAccounts(tenant.id);
+    });
 
 /// The number a gift would actually be sent to, or null when the church has no
 /// payment account configured. Mirrors `giving_screen.dart`'s precedence.

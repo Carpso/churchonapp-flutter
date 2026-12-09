@@ -13,8 +13,8 @@ stack can consume today.
 
 | Region | URL | Zoom | Notes |
 |---|---|---|---|
-| Southern Africa (ZM, ZW, MW, MZ) | `https://maps.churchonapp.com/region-zm-zw-mw-mz.pmtiles` | 0–15 | 1433 MB, the base archive |
-| Lusaka / Ndola / Kitwe / Livingstone / Harare / Bulawayo | `https://maps.churchonapp.com/tiles/<city>-z0-15.pmtiles` | 0–15 | clipped per city from Geofabrik PBFs — **includes building footprints** (the public Protomaps planet build has none); the app switches to these at z11+ inside the city bbox |
+| Southern Africa (ZM, ZW, MW, MZ) | `https://maps.carpsosolutions.store/region-zm-zw-mw-mz.pmtiles` | 0–15 | 1433 MB, the base archive |
+| Lusaka / Ndola / Kitwe / Livingstone / Harare / Bulawayo | `https://maps.carpsosolutions.store/tiles/<city>-z0-15.pmtiles` | 0–15 | clipped per city from Geofabrik PBFs — **includes building footprints** (the public Protomaps planet build has none); the app switches to these at z11+ inside the city bbox |
 
 The old `zambia.pmtiles` (612 MB) and `zimbabwe.pmtiles` (310 MB) were **deleted**
 — use `region-zm-zw-mw-mz.pmtiles`, which supersedes both.
@@ -23,7 +23,7 @@ The old `zambia.pmtiles` (612 MB) and `zimbabwe.pmtiles` (310 MB) were **deleted
   compression = gzip.
 - Source schema: **Protomaps Basemap v4.13.6** — layers:
   `boundaries, buildings, earth, landcover, landuse, places, pois, roads, water`.
-- Bucket: `church-on-app-maps` · custom domain `maps.churchonapp.com`
+- Bucket: `church-on-app-maps` · custom domain `maps.carpsosolutions.store`
 - **CORS: `*`** (with `Range` allowed) → usable from any origin, including browsers.
 - `tiles/latest.json` lists every live source (url, bbox, zoom range, bytes,
   dated rollback URL) — read it if your client wants to discover sources
@@ -33,8 +33,8 @@ The old `zambia.pmtiles` (612 MB) and `zimbabwe.pmtiles` (310 MB) were **deleted
 
 | Asset | URL |
 |---|---|
-| Glyphs (fonts) | `https://maps.churchonapp.com/map-assets/fonts/{fontstack}/{range}.pbf` |
-| Sprites | `https://maps.churchonapp.com/map-assets/sprites/v4/light` (`.json` + `.png`, plus `@2x`) |
+| Glyphs (fonts) | `https://maps.carpsosolutions.store/map-assets/fonts/{fontstack}/{range}.pbf` |
+| Sprites | `https://maps.carpsosolutions.store/map-assets/sprites/v4/light` (`.json` + `.png`, plus `@2x`) |
 
 - Fontstacks provided: `Noto Sans Regular`, `Noto Sans Medium`, `Noto Sans Italic`
 - Ranges provided (Latin + Latin-Extended + Greek): `0-255, 256-511, 512-767, 768-1023`
@@ -70,12 +70,12 @@ const map = new maplibregl.Map({
 map.on('load', () => {
   map.addSource('coa', {
     type: 'vector',
-    url: 'pmtiles://https://maps.churchonapp.com/region-zm-zw-mw-mz.pmtiles',
+    url: 'pmtiles://https://maps.carpsosolutions.store/region-zm-zw-mw-mz.pmtiles',
   });
   // Point the style's `glyphs` at the self-hosted fonts if you style with the
   // Protomaps v4 layers:
-  //   "glyphs": "https://maps.churchonapp.com/map-assets/fonts/{fontstack}/{range}.pbf",
-  //   "sprite": "https://maps.churchonapp.com/map-assets/sprites/v4/light",
+  //   "glyphs": "https://maps.carpsosolutions.store/map-assets/fonts/{fontstack}/{range}.pbf",
+  //   "sprite": "https://maps.carpsosolutions.store/map-assets/sprites/v4/light",
 });
 ```
 
@@ -233,7 +233,7 @@ All 6 cities are already wired in `.env` (every build also prints the exact
 line and writes `<Scratch>/map_sources_extra.txt`):
 
 ```
-MAPS_EXTRA_SOURCES=[{"name":"lusaka","bbox":[-15.78,27.66,-15.02,28.62],"minZoom":11,"maxZoom":15,"url":"https://maps.churchonapp.com/tiles/lusaka-z0-15.pmtiles"}, ...]
+MAPS_EXTRA_SOURCES=[{"name":"lusaka","bbox":[-15.78,27.66,-15.02,28.62],"minZoom":11,"maxZoom":15,"url":"https://maps.carpsosolutions.store/tiles/lusaka-z0-15.pmtiles"}, ...]
 ```
 
 `bbox` is `[south, west, north, east]`. The app switches to a city archive from

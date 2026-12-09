@@ -58,31 +58,31 @@ class LocationPermissionHelper {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Text(
-                    "Church On App collects location data to enable transport routing, live ride coordination, emergency SOS dispatch, and on-duty driver tracking even when the app is closed or not in use.",
+                    "Church On App collects location data to enable the location features you choose to use. Location is collected only while you are using the app (in the foreground).",
                     style: TextStyle(color: Color(0xFF2C1A04), fontWeight: FontWeight.bold, fontSize: 13, height: 1.45),
                   ),
                   const SizedBox(height: 16),
                   Text(
-                    "This permission is required to enable the following features for $purpose:",
+                    "If you agree, this permission is used for $purpose:",
                     style: TextStyle(color: Colors.grey.shade700, fontSize: 12, height: 1.4),
                   ),
                   const SizedBox(height: 16),
                   _buildListItem(
-                    LucideIcons.zap,
-                    "On-Duty Driver Tracking",
-                    "Updates and tracks your location in the background when you go on duty. This runs even when the app is closed or not in use, allowing riders to match with you and trace your vehicle on the map.",
+                    LucideIcons.navigation,
+                    "Rides, Navigation & Maps",
+                    "Shows your position on the map, finds nearby churches and services, and provides live routes and ETAs during an active ride or trip while the app is open.",
                   ),
                   const SizedBox(height: 12),
                   _buildListItem(
-                    LucideIcons.navigation,
-                    "Live Ride Coordination",
-                    "Tracks your coordinates during active trips to provide real-time routes, live ETAs, and mapping.",
+                    LucideIcons.zap,
+                    "On-Duty Driver Updates",
+                    "While you are on duty with the app open, your location is updated so riders can match with you and follow your trip on the map.",
                   ),
                   const SizedBox(height: 12),
                   _buildListItem(
                     LucideIcons.shieldAlert,
                     "Emergency SOS",
-                    "Pinpoints your exact location to dispatchers and church emergency personnel if you trigger the SOS button, ensuring help arrives when needed.",
+                    "If you trigger SOS, your current location is shared with church emergency contacts/dispatchers so help can reach you.",
                   ),
                   const SizedBox(height: 20),
                   const Text(

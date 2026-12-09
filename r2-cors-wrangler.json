@@ -8,12 +8,23 @@
           "https://churchonapp.com",
           "https://www.churchonapp.com",
           "http://localhost:3000",
-          "http://localhost:8080"
+          "http://localhost:8080",
+          "https://churchonapp.carpsosolutions.store",
+          "https://www.churchonapp.carpsosolutions.store"
         ],
-        "methods": ["GET", "HEAD"],
-        "headers": ["*"]
+        "methods": [
+          "GET",
+          "HEAD"
+        ],
+        "headers": [
+          "*"
+        ]
       },
-      "exposeHeaders": ["ETag", "Content-Length", "Content-Type"],
+      "exposeHeaders": [
+        "ETag",
+        "Content-Length",
+        "Content-Type"
+      ],
       "maxAgeSeconds": 3600
     }
   ]

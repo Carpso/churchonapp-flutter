@@ -5,6 +5,7 @@ import 'package:lucide_icons/lucide_icons.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../core/widgets/app_image.dart';
+import '../../../core/services/deep_links.dart';
 import '../data/social_service.dart';
 import 'connect_screen.dart' show CommentsSheet;
 import 'widgets/social_post_card.dart';
@@ -56,7 +57,7 @@ class ChurchSocialProfileScreen extends ConsumerWidget {
   }
 
   Future<void> _sharePost(BuildContext context, String postId) async {
-    final link = "https://churchonapp.pages.dev/posts/$postId";
+    final link = DeepLinks.post(postId);
     try {
       await SharePlus.instance.share(
         ShareParams(text: 'Check this out on Church On App:\n$link'),

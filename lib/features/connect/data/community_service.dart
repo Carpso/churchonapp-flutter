@@ -14,21 +14,27 @@ class CommunityService {
   /// communities/groups are returned. The cross-church / "global" experience
   /// lives in the church social feed (Connect), which has its own
   /// All / My Church / Friends filters.
-  Future<List<Map<String, dynamic>>> fetchCommunities({String? tenantId}) async {
+  Future<List<Map<String, dynamic>>> fetchCommunities({
+    String? tenantId,
+  }) async {
     try {
       if (tenantId == null || tenantId.isEmpty) return const [];
 
-      final communitiesRes = List<Map<String, dynamic>>.from(await _client
-          .from('community_communities')
-          .select()
-          .eq('tenant_id', tenantId)
-          .order('sort_order'));
+      final communitiesRes = List<Map<String, dynamic>>.from(
+        await _client
+            .from('community_communities')
+            .select()
+            .eq('tenant_id', tenantId)
+            .order('sort_order'),
+      );
 
-      final groupsRes = List<Map<String, dynamic>>.from(await _client
-          .from('community_groups')
-          .select()
-          .eq('tenant_id', tenantId)
-          .order('sort_order'));
+      final groupsRes = List<Map<String, dynamic>>.from(
+        await _client
+            .from('community_groups')
+            .select()
+            .eq('tenant_id', tenantId)
+            .order('sort_order'),
+      );
 
       final allGroups = List<Map<String, dynamic>>.from(groupsRes);
 
@@ -36,19 +42,21 @@ class CommunityService {
       for (final community in communitiesRes) {
         final communityGroups = allGroups
             .where((g) => g['community_id'] == community['id'])
-            .map((g) => {
-                  'id': g['id'],
-                  'communityId': g['community_id'],
-                  'title': g['title'] ?? '',
-                  'subtitle': g['subtitle'] ?? '',
-                  'image': g['image_url'] ?? '',
-                  'groupId': g['group_identifier'] ?? '',
-                  'isAnnouncement': g['is_announcement'] ?? false,
-                  'isPublic': g['is_public'] ?? true,
-                  'count': g['member_count'] ?? 0,
-                  'tenantId': g['tenant_id'],
-                  'createdBy': g['created_by'],
-                })
+            .map(
+              (g) => {
+                'id': g['id'],
+                'communityId': g['community_id'],
+                'title': g['title'] ?? '',
+                'subtitle': g['subtitle'] ?? '',
+                'image': g['image_url'] ?? '',
+                'groupId': g['group_identifier'] ?? '',
+                'isAnnouncement': g['is_announcement'] ?? false,
+                'isPublic': g['is_public'] ?? true,
+                'count': g['member_count'] ?? 0,
+                'tenantId': g['tenant_id'],
+                'createdBy': g['created_by'],
+              },
+            )
             .toList();
         result.add({
           'id': community['id'],
@@ -64,8 +72,10 @@ class CommunityService {
       }
       return result;
     } catch (e) {
+      // Rethrow: an empty list would look like "no communities" instead of the
+      // screen's error state with a retry.
       debugPrint('[CommunityService] fetchCommunities error: $e');
-      return [];
+      rethrow;
     }
   }
 
@@ -79,22 +89,26 @@ class CommunityService {
           .select()
           .eq('tenant_id', tenantId)
           .order('sort_order');
-      return List<Map<String, dynamic>>.from(res).map((g) => {
-        'id': g['id'],
-        'communityId': g['community_id'],
-        'title': g['title'] ?? '',
-        'subtitle': g['subtitle'] ?? '',
-        'image': g['image_url'] ?? '',
-        'groupId': g['group_identifier'] ?? '',
-        'isAnnouncement': g['is_announcement'] ?? false,
-        'isPublic': g['is_public'] ?? true,
-        'count': g['member_count'] ?? 0,
-        'tenantId': g['tenant_id'],
-        'createdBy': g['created_by'],
-      }).toList();
+      return List<Map<String, dynamic>>.from(res)
+          .map(
+            (g) => {
+              'id': g['id'],
+              'communityId': g['community_id'],
+              'title': g['title'] ?? '',
+              'subtitle': g['subtitle'] ?? '',
+              'image': g['image_url'] ?? '',
+              'groupId': g['group_identifier'] ?? '',
+              'isAnnouncement': g['is_announcement'] ?? false,
+              'isPublic': g['is_public'] ?? true,
+              'count': g['member_count'] ?? 0,
+              'tenantId': g['tenant_id'],
+              'createdBy': g['created_by'],
+            },
+          )
+          .toList();
     } catch (e) {
       debugPrint('[CommunityService] fetchGroups error: $e');
-      return [];
+      rethrow;
     }
   }
 
@@ -215,7 +229,8 @@ class CommunityService {
   }
 
   /// Check if the current user has joined a group
-  Future<bool> isMember(String groupId) async {    final user = _client.auth.currentUser;
+  Future<bool> isMember(String groupId) async {
+    final user = _client.auth.currentUser;
     if (user == null) return false;
     try {
       final existing = await _client
@@ -272,10 +287,10 @@ class CommunityService {
 
   Future<void> _bumpMemberCount(String groupId, int delta) async {
     try {
-      await _client.rpc('bump_group_member_count', params: {
-        'p_group_id': groupId,
-        'p_delta': delta,
-      });
+      await _client.rpc(
+        'bump_group_member_count',
+        params: {'p_group_id': groupId, 'p_delta': delta},
+      );
     } catch (e) {
       debugPrint('[CommunityService] member count bump failed: $e');
     }
@@ -286,26 +301,30 @@ final communityServiceProvider = Provider<CommunityService>((ref) {
   return CommunityService(Supabase.instance.client);
 });
 
-final communitiesStreamProvider = FutureProvider<List<Map<String, dynamic>>>((ref) async {
+final communitiesStreamProvider = FutureProvider<List<Map<String, dynamic>>>((
+  ref,
+) async {
   final service = ref.read(communityServiceProvider);
   String? tenantId;
-    try {
-      final profile = ref.read(profileProvider).value;
-      tenantId = profile?.tenantId;
-    } catch (e) {
-      debugPrint('Error reading profile for communities: $e');
-    }
-    return service.fetchCommunities(tenantId: tenantId);
+  try {
+    final profile = ref.read(profileProvider).value;
+    tenantId = profile?.tenantId;
+  } catch (e) {
+    debugPrint('Error reading profile for communities: $e');
+  }
+  return service.fetchCommunities(tenantId: tenantId);
 });
 
-final communityGroupsProvider = FutureProvider<List<Map<String, dynamic>>>((ref) async {
+final communityGroupsProvider = FutureProvider<List<Map<String, dynamic>>>((
+  ref,
+) async {
   final service = ref.read(communityServiceProvider);
   String? tenantId;
-    try {
-      final profile = ref.read(profileProvider).value;
-      tenantId = profile?.tenantId;
-    } catch (e) {
-      debugPrint('Error reading profile for groups: $e');
-    }
-    return service.fetchGroups(tenantId: tenantId);
+  try {
+    final profile = ref.read(profileProvider).value;
+    tenantId = profile?.tenantId;
+  } catch (e) {
+    debugPrint('Error reading profile for groups: $e');
+  }
+  return service.fetchGroups(tenantId: tenantId);
 });

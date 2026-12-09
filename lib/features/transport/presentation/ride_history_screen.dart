@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -81,10 +81,10 @@ class _RideHistoryScreenState extends ConsumerState<RideHistoryScreen> {
   void _showReceiptSheet(Map<String, dynamic> ride) {
     final fare = (ride['offered_fare'] ?? ride['fare'] ?? 0.0).toDouble();
     final cut = ref.read(feeConfigProvider).value?.businessCutPercent ?? 0.10;
-    final pickup = ride['pickup_address'] ?? 'Pickup Point';
-    final dest = ride['destination_address'] ?? 'Destination';
+    final pickup = (ride['pickup_label'] ?? ride['pickup_address'] ?? 'Pickup Point').toString();
+    final dest = (ride['dest_label'] ?? ride['destination_address'] ?? 'Destination').toString();
     final date = ride['created_at'] != null
-        ? DateFormat('MMM d, yyyy • h:mm a').format(DateTime.parse(ride['created_at']))
+        ? DateFormat('MMM d, yyyy - h:mm a').format(DateTime.parse(ride['created_at']))
         : 'N/A';
     final status = ride['status'] ?? 'completed';
 

@@ -23,6 +23,7 @@ class WhepPlayback {
   String? _resourceUrl;
   bool _connecting = false;
   bool _disposed = false;
+  void Function()? onTrackAttached;
 
   bool get isConnected => _pc != null && !_disposed;
 
@@ -82,10 +83,15 @@ class WhepPlayback {
     pc.onTrack = (RTCTrackEvent event) {
       if (event.streams.isNotEmpty) {
         renderer.srcObject = event.streams[0];
+      } else if (event.track.kind == 'video' || event.track.kind == 'audio') {
+        // Some platforms deliver track without stream; keep renderer updated.
+        renderer.srcObject = event.streams.isNotEmpty ? event.streams[0] : renderer.srcObject;
       }
+      onTrackAttached?.call();
     };
     pc.onAddStream = (MediaStream stream) {
       renderer.srcObject = stream;
+      onTrackAttached?.call();
     };
 
     // Receive-only transceivers: we never publish from the viewer.

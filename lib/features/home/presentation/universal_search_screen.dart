@@ -188,12 +188,20 @@ class _UniversalSearchScreenState extends ConsumerState<UniversalSearchScreen> {
           .select('id,full_name,role,tenant_id')
           .ilike('full_name', like)
           .limit(8);
+      const protectedRoles = {
+        'superadmin', 'coa_employee', 'admin', 'pastor', 'bishop', 'apostle',
+        'prophet', 'general_secretary', 'general_treasurer', 'treasurer',
+        'leader', 'department_leader', 'worship_leader', 'praise_team_leader',
+        'assistant_pastor', 'assistant_bishop',
+      };
       for (final m in members) {
         if (tenantId != null && m['tenant_id'] != null && m['tenant_id'] != tenantId) continue;
+        final role = (m['role'] as String? ?? '').toLowerCase();
+        if (protectedRoles.contains(role)) continue;
         results.add({
           'type': 'Member',
           'title': m['full_name'] ?? '',
-          'subtitle': m['role'] ?? '',
+          'subtitle': role.isEmpty ? 'Member' : role,
           'icon': LucideIcons.user,
           'route': '/profile-by-id/${m['id']}',
         });

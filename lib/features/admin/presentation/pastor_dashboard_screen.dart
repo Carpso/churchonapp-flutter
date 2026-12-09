@@ -222,7 +222,7 @@ class _PastorDashboardScreenState extends ConsumerState<PastorDashboardScreen> {
           .order('created_at', ascending: false)
           .limit(5);
 
-      // D3: the events card shows the TRUE count, not the number of rows we
+      // D3: the events card shows the true count, not the number of rows we
       // loaded. `.limit(5)` is only for the preview list below.
       final upcomingCount = await _countUpcomingEvents(client, tenantId);
 
@@ -455,65 +455,223 @@ class _PastorDashboardScreenState extends ConsumerState<PastorDashboardScreen> {
 
     return RefreshIndicator(
       onRefresh: _loadDashboard,
-      child: SingleChildScrollView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.all(25),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _buildWelcomeHeader(theme),
-            const SizedBox(height: 20),
-            // Items 1+4: the pastoral "people to see today" queue sits ABOVE
-            // the KPIs — this is Breeze's core value prop and it belongs at the
-            // top, not buried under charts.
-            _buildCareQueueCard(theme),
-            const SizedBox(height: 25),
-            if (!_isMonthVerified) _buildVerificationBanner(theme),
-            const SizedBox(height: 25),
-            if (_sermonsUnavailable) _buildDataFaultNote(theme),
-            _buildSummaryRow(theme),
-            const SizedBox(height: 25),
-            _buildGivingTrend(theme),
-            const SizedBox(height: 25),
-            _buildAttendanceTrend(theme),
-            const SizedBox(height: 25),
-            _buildEngagementRow(theme),
-            const SizedBox(height: 25),
-            if (_recentGivers.isNotEmpty) ...[
-              _buildRecentGivers(theme),
-              const SizedBox(height: 35),
-            ],
-            PastorTelemetryWidget(
-              totalTithes: _totalTithes,
-              totalOfferings: _totalOfferings,
-              totalPledges: _givingTotal - _totalTithes - _totalOfferings,
-              activeMembersCount: _memberCount,
-              averageAttendance: _avgAttendance,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final wide = constraints.maxWidth >= 980;
+          final horizontal = wide ? 28.0 : 20.0;
+          return SingleChildScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: EdgeInsets.fromLTRB(horizontal, 20, horizontal, 40),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1360),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _buildWelcomeHeader(theme),
+                    const SizedBox(height: 18),
+                    _buildCareQueueCard(theme),
+                    if (!_isMonthVerified) ...[
+                      const SizedBox(height: 18),
+                      _buildVerificationBanner(theme),
+                    ],
+                    if (_sermonsUnavailable) ...[
+                      const SizedBox(height: 14),
+                      _buildDataFaultNote(theme),
+                    ],
+                    const SizedBox(height: 22),
+                    _sectionHeader(theme,
+                        title: 'Ministry overview',
+                        subtitle: 'Live pulse of people, giving, and weekly momentum.',
+                        icon: LucideIcons.activity),
+                    const SizedBox(height: 14),
+                    _buildSummaryRow(theme),
+                    const SizedBox(height: 22),
+                    if (wide)
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(child: _buildGivingTrend(theme)),
+                          const SizedBox(width: 18),
+                          Expanded(child: _buildAttendanceTrend(theme)),
+                        ],
+                      )
+                    else ...[
+                      _buildGivingTrend(theme),
+                      const SizedBox(height: 18),
+                      _buildAttendanceTrend(theme),
+                    ],
+                    const SizedBox(height: 22),
+                    _sectionHeader(theme,
+                        title: 'People & follow-up',
+                        subtitle: 'See who needs attention and what changed this month.',
+                        icon: LucideIcons.heartHandshake),
+                    const SizedBox(height: 14),
+                    _buildEngagementRow(theme),
+                    const SizedBox(height: 18),
+                    if (wide)
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            flex: 6,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                if (_latestServiceReport != null) ...[
+                                  _buildLatestServiceReport(theme),
+                                  const SizedBox(height: 18),
+                                ],
+                                _sectionHeader(theme,
+                                    title: 'Recent members',
+                                    subtitle: 'Newest people in your church family.',
+                                    icon: LucideIcons.users,
+                                    compact: true),
+                                const SizedBox(height: 12),
+                                _buildRecentMembers(theme),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 18),
+                          Expanded(
+                            flex: 4,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                if (_recentGivers.isNotEmpty) ...[
+                                  _sectionHeader(theme,
+                                      title: 'Top givers this month',
+                                      subtitle: 'Faithful generosity snapshot.',
+                                      icon: LucideIcons.badgeDollarSign,
+                                      compact: true),
+                                  const SizedBox(height: 12),
+                                  _buildRecentGivers(theme),
+                                  const SizedBox(height: 18),
+                                ],
+                                _sectionHeader(theme,
+                                    title: 'Upcoming events',
+                                    subtitle: 'What is next on the church calendar.',
+                                    icon: LucideIcons.calendarDays,
+                                    compact: true),
+                                const SizedBox(height: 12),
+                                _buildUpcomingEvents(theme),
+                              ],
+                            ),
+                          ),
+                        ],
+                      )
+                    else ...[
+                      if (_recentGivers.isNotEmpty) ...[
+                        _sectionHeader(theme,
+                            title: 'Top givers this month',
+                            subtitle: 'Faithful generosity snapshot.',
+                            icon: LucideIcons.badgeDollarSign,
+                            compact: true),
+                        const SizedBox(height: 12),
+                        _buildRecentGivers(theme),
+                        const SizedBox(height: 22),
+                      ],
+                      PastorTelemetryWidget(
+                        totalTithes: _totalTithes,
+                        totalOfferings: _totalOfferings,
+                        totalPledges: _givingTotal - _totalTithes - _totalOfferings,
+                        activeMembersCount: _memberCount,
+                        averageAttendance: _avgAttendance,
+                      ),
+                      const SizedBox(height: 22),
+                      if (_latestServiceReport != null) ...[
+                        _buildLatestServiceReport(theme),
+                        const SizedBox(height: 22),
+                      ],
+                      _sectionHeader(theme,
+                          title: 'Recent members',
+                          subtitle: 'Newest people in your church family.',
+                          icon: LucideIcons.users,
+                          compact: true),
+                      const SizedBox(height: 12),
+                      _buildRecentMembers(theme),
+                      const SizedBox(height: 22),
+                      _sectionHeader(theme,
+                          title: 'Upcoming events',
+                          subtitle: 'What is next on the church calendar.',
+                          icon: LucideIcons.calendarDays,
+                          compact: true),
+                      const SizedBox(height: 12),
+                      _buildUpcomingEvents(theme),
+                    ],
+                    const SizedBox(height: 24),
+                    if (wide)
+                      PastorTelemetryWidget(
+                        totalTithes: _totalTithes,
+                        totalOfferings: _totalOfferings,
+                        totalPledges: _givingTotal - _totalTithes - _totalOfferings,
+                        activeMembersCount: _memberCount,
+                        averageAttendance: _avgAttendance,
+                      ),
+                    const SizedBox(height: 24),
+                    _sectionHeader(theme,
+                        title: 'Command actions',
+                        subtitle: 'Run services, care for people, and manage ministry from one place.',
+                        icon: LucideIcons.layoutGrid),
+                    const SizedBox(height: 14),
+                    _buildQuickActions(theme),
+                  ],
+                ),
+              ),
             ),
-            const SizedBox(height: 35),
-            if (_latestServiceReport != null) ...[
-              _buildLatestServiceReport(theme),
-              const SizedBox(height: 35),
-            ],
-            Text("Recent Members", style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: theme.colorScheme.onSurface)),
-            const SizedBox(height: 15),
-            _buildRecentMembers(theme),
-            const SizedBox(height: 35),
-            Text("Upcoming Events", style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: theme.colorScheme.onSurface)),
-            const SizedBox(height: 15),
-            _buildUpcomingEvents(theme),
-            const SizedBox(height: 35),
-            Text("Quick Actions", style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: theme.colorScheme.onSurface)),
-            const SizedBox(height: 15),
-            _buildQuickActions(theme),
-            const SizedBox(height: 40),
-          ],
-        ),
+          );
+        },
       ),
     );
   }
 
-  /// Items 1+4 — "People to see today". Reads the single care-queue RPC and
+  
+  Widget _sectionHeader(
+    ThemeData theme, {
+    required String title,
+    required String subtitle,
+    required IconData icon,
+    bool compact = false,
+  }) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          padding: EdgeInsets.all(compact ? 8 : 10),
+          decoration: BoxDecoration(
+            color: theme.primaryColor.withValues(alpha: 0.10),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Icon(icon, size: compact ? 16 : 18, color: theme.primaryColor),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                style: TextStyle(
+                  fontSize: compact ? 16 : 18,
+                  fontWeight: FontWeight.w800,
+                  color: theme.colorScheme.onSurface,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                subtitle,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: theme.colorScheme.onSurface.withValues(alpha: 0.58),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+/// Items 1+4 — "People to see today". Reads the single care-queue RPC and
   /// surfaces the four signals (due follow-ups, 2nd-week visitors, absent,
   /// long-unbaptised) with one tap into the full pastoral queue.
   Widget _buildCareQueueCard(ThemeData theme) {
@@ -880,20 +1038,29 @@ class _PastorDashboardScreenState extends ConsumerState<PastorDashboardScreen> {
       _lastMonthGiving.isFinite ? _lastMonthGiving.round() : 0,
     );
 
-    return GridView.count(
-      physics: const NeverScrollableScrollPhysics(),
-      shrinkWrap: true,
-      crossAxisCount: 2,
-      mainAxisSpacing: 15,
-      crossAxisSpacing: 15,
-      childAspectRatio: 1.1,
-      children: [
-        _statCard(theme, "Total Members", _formatNumber(_memberCount), LucideIcons.users, theme.primaryColor, null),
-        // D3: real count, not the 5-row preview length.
-        _statCard(theme, "Upcoming Events", _formatNumber(_upcomingEventCount), LucideIcons.calendarDays, Colors.amber, null),
-        _statCard(theme, "Attendance", _formatNumber(_attendanceCount), LucideIcons.calendarCheck, Colors.green, attGrowth),
-        _statCard(theme, "Giving This Month", currencyFormat.format(_givingTotal), LucideIcons.heartPulse, Colors.red, givingGrowth),
-      ],
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final crossAxisCount = constraints.maxWidth >= 1100
+            ? 4
+            : constraints.maxWidth >= 640
+                ? 2
+                : 2;
+        final ratio = constraints.maxWidth >= 1100 ? 1.45 : 1.1;
+        return GridView.count(
+          physics: const NeverScrollableScrollPhysics(),
+          shrinkWrap: true,
+          crossAxisCount: crossAxisCount,
+          mainAxisSpacing: 14,
+          crossAxisSpacing: 14,
+          childAspectRatio: ratio,
+          children: [
+            _statCard(theme, "Total Members", _formatNumber(_memberCount), LucideIcons.users, theme.primaryColor, null),
+            _statCard(theme, "Upcoming Events", _formatNumber(_upcomingEventCount), LucideIcons.calendarDays, Colors.amber, null),
+            _statCard(theme, "Attendance (MTD)", _formatNumber(_attendanceCount), LucideIcons.calendarCheck, Colors.green, attGrowth),
+            _statCard(theme, "Giving (MTD)", currencyFormat.format(_givingTotal), LucideIcons.badgeDollarSign, Colors.red, givingGrowth),
+          ],
+        );
+      },
     );
   }
 
@@ -1189,8 +1356,6 @@ class _PastorDashboardScreenState extends ConsumerState<PastorDashboardScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text("Top Givers This Month", style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: theme.colorScheme.onSurface)),
-        const SizedBox(height: 15),
         for (final giver in _recentGivers)
           Container(
             margin: const EdgeInsets.only(bottom: 8),
@@ -1353,92 +1518,133 @@ child: avatarUrl != null && avatarUrl!.isNotEmpty
   }
 
   Widget _buildQuickActions(ThemeData theme) {
-    return Column(
-      children: [
-            _actionTile(theme, LucideIcons.radio, "Go Live", "Start an HD live stream to your congregation", Colors.red,
-              () => context.push('/live-studio'),),
-            _actionTile(theme, LucideIcons.video, "Upload Sermon", "Record or upload a sermon message", Colors.orange,
-          () => Navigator.push(context, MaterialPageRoute(builder: (_) => const MediaUploadScreen()))),
-        _actionTile(theme, LucideIcons.megaphone, "Send Broadcast", "Push notification to your congregation", theme.primaryColor,
-          () => Navigator.push(context, MaterialPageRoute(builder: (_) => const GlobalBroadcastScreen()))),
-        _actionTile(theme, LucideIcons.church, "Manage Ministries", "Oversee ministry groups and leaders", Colors.amber,
-          () => Navigator.push(context, MaterialPageRoute(builder: (_) => const MinistryManagementScreen()))),
-        _actionTile(theme, LucideIcons.award, "Baptism Registry", "Official baptism records and certificates", theme.primaryColor,
-          () => Navigator.push(context, MaterialPageRoute(builder: (_) => const BaptismRegistryScreen()))),
-        _actionTile(theme, LucideIcons.fileText, "Service Reports", "Record and view service reports", theme.primaryColor,
-          () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ServiceReportScreen()))),
-        _actionTile(theme, LucideIcons.bookOpen, "Finance Dashboard", "Church income, expenses & payouts", Colors.indigo,
-          () => context.push('/finance-dashboard')),
-        _actionTile(theme, LucideIcons.shieldCheck, "Content Moderation", "Review prayers & testimonies", theme.primaryColor,
-          () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ContentModerationScreen()))),
-         _actionTile(theme, LucideIcons.qrCode, "QR Check-in", "Scan QR codes for attendance tracking", theme.primaryColor,
-           () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AttendanceCheckinScreen()))),
-         _actionTile(theme, LucideIcons.userCheck, "Member Attendance", "Review attendance rates and record service check-ins", theme.primaryColor,
-           () => context.push('/member-attendance')),
-         _actionTile(theme, LucideIcons.piggyBank, "Offering Baskets", "Live basket offerings and church basket setup", Colors.teal,
-           () => context.push('/offering-baskets')),
-         _actionTile(theme, LucideIcons.barChart3, "Stream Analytics", "Watch-time and delivery cost for your streams", Colors.indigo,
-           () => context.push('/stream-analytics')),
-         _actionTile(theme, LucideIcons.piggyBank, "Church Financial Hub", "Building funds, group contributions & goals", Colors.green,
-           () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ChurchFinancialHubScreen()))),
-        _actionTile(theme, LucideIcons.userPlus, "Invite Members", "Share church invite link, QR code & more", theme.primaryColor,
-          () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ChurchInviteScreen()))),
-        // ── Pastoral care suite (ChMS patterns) ─────────────────────────
-        _actionTile(theme, LucideIcons.search, "Search People", "One box for name, phone, role & household", Colors.blue,
-          () => context.push('/people-search')),
-        _actionTile(theme, LucideIcons.home, "Households", "Families as the unit of care & giving envelopes", Colors.teal,
-          () => context.push('/households')),
-        _actionTile(theme, LucideIcons.clipboardList, "Order of Service", "Songs, speakers & ushers — publish to the congregation", theme.primaryColor,
-          () => context.push('/service-plans')),
-        _actionTile(theme, LucideIcons.calendarClock, "Serving Rota", "Who serves when — nudge them on WhatsApp", Colors.amber,
-          () => context.push('/volunteer-rota')),
-        _actionTile(theme, LucideIcons.trendingUp, "Visitor Retention", "First-time vs returning vs regular, month over month", Colors.indigo,
-          () => context.push('/visitor-retention')),
-        _actionTile(theme, LucideIcons.shieldCheck, "Delegate Permissions", "Give an usher or deacon a scoped role", Colors.purple,
-          () => context.push('/delegations')),
-         if (_hasOrganisation)
-           _actionTile(theme, LucideIcons.globe, "View Organisation", "See your wider church network", Colors.purple,
-             () => Navigator.push(context, MaterialPageRoute(builder: (_) => const OrganizationOverviewScreen()))),
-        ],
-     );
-   }
+    Widget section(String title, String subtitle) => Padding(
+          padding: const EdgeInsets.only(top: 10, bottom: 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title.toUpperCase(),
+                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, letterSpacing: 1.1, color: theme.colorScheme.onSurface.withValues(alpha: 0.52))),
+              const SizedBox(height: 4),
+              Text(subtitle, style: TextStyle(fontSize: 12, color: theme.colorScheme.onSurface.withValues(alpha: 0.55))),
+            ],
+          ),
+        );
 
-  Widget _actionTile(ThemeData theme, IconData icon, String title, String subtitle, Color color, VoidCallback onTap) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 12),
-        padding: const EdgeInsets.all(18),
-        decoration: BoxDecoration(
-          color: theme.colorScheme.surface,
-          borderRadius: BorderRadius.circular(20),
-          boxShadow: [
-            BoxShadow(
-              color: theme.colorScheme.shadow.withValues(alpha: 0.03),
-              blurRadius: 10,
-              offset: const Offset(0, 2),
-            ),
-          ],
+    List<Widget> tilesFor(double maxWidth, List<_QuickAction> actions) {
+      final columns = maxWidth >= 1200 ? 3 : maxWidth >= 760 ? 2 : 1;
+      if (columns == 1) {
+        return actions.map((a) => _actionTile(theme, a.icon, a.title, a.subtitle, a.color, a.onTap)).toList();
+      }
+      return [
+        Wrap(
+          spacing: 12,
+          runSpacing: 12,
+          children: actions.map((a) {
+            final width = (maxWidth - (12 * (columns - 1))) / columns;
+            return SizedBox(width: width, child: _actionTile(theme, a.icon, a.title, a.subtitle, a.color, a.onTap, compact: true));
+          }).toList(),
         ),
-        child: Row(
+      ];
+    }
+
+    final broadcast = [
+      _QuickAction(LucideIcons.radio, "Go Live", "Start an HD live stream to your congregation", Colors.red, () => context.push('/live-studio')),
+      _QuickAction(LucideIcons.video, "Upload Sermon", "Record or upload a sermon message", Colors.orange, () => Navigator.push(context, MaterialPageRoute(builder: (_) => const MediaUploadScreen()))),
+      _QuickAction(LucideIcons.megaphone, "Send Broadcast", "Push notification to your congregation", theme.primaryColor, () => Navigator.push(context, MaterialPageRoute(builder: (_) => const GlobalBroadcastScreen()))),
+      _QuickAction(LucideIcons.clipboardList, "Order of Service", "Songs, speakers & ushers - publish to the congregation", theme.primaryColor, () => context.push('/service-plans')),
+      _QuickAction(LucideIcons.calendarClock, "Serving Rota", "Who serves when - nudge them on WhatsApp", Colors.amber, () => context.push('/volunteer-rota')),
+    ];
+    final people = [
+      _QuickAction(LucideIcons.search, "Search People", "One box for name, phone, role & household", Colors.blue, () => context.push('/people-search')),
+      _QuickAction(LucideIcons.home, "Households", "Families as the unit of care & giving envelopes", Colors.teal, () => context.push('/households')),
+      _QuickAction(LucideIcons.userPlus, "Invite Members", "Share church invite link, QR code & more", theme.primaryColor, () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ChurchInviteScreen()))),
+      _QuickAction(LucideIcons.church, "Manage Ministries", "Oversee ministry groups and leaders", Colors.amber, () => Navigator.push(context, MaterialPageRoute(builder: (_) => const MinistryManagementScreen()))),
+      _QuickAction(LucideIcons.award, "Baptism Registry", "Official baptism records and certificates", theme.primaryColor, () => Navigator.push(context, MaterialPageRoute(builder: (_) => const BaptismRegistryScreen()))),
+      _QuickAction(LucideIcons.qrCode, "QR Check-in", "Scan QR codes for attendance tracking", theme.primaryColor, () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AttendanceCheckinScreen()))),
+      _QuickAction(LucideIcons.userCheck, "Member Attendance", "Review attendance rates and record service check-ins", theme.primaryColor, () => context.push('/member-attendance')),
+      _QuickAction(LucideIcons.trendingUp, "Visitor Retention", "First-time vs returning vs regular, month over month", Colors.indigo, () => context.push('/visitor-retention')),
+    ];
+    final finance = [
+      _QuickAction(LucideIcons.wallet, "Finance Dashboard", "Church income, expenses & payouts", Colors.indigo, () => context.push('/finance-dashboard')),
+      _QuickAction(LucideIcons.coins, "Offering Baskets", "Live basket offerings and church basket setup", Colors.teal, () => context.push('/offering-baskets')),
+      _QuickAction(LucideIcons.piggyBank, "Church Financial Hub", "Building funds, group contributions & goals", Colors.green, () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ChurchFinancialHubScreen()))),
+      _QuickAction(LucideIcons.fileText, "Service Reports", "Record and view service reports", theme.primaryColor, () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ServiceReportScreen()))),
+      _QuickAction(LucideIcons.barChart3, "Stream Analytics", "Watch-time and delivery cost for your streams", Colors.indigo, () => context.push('/stream-analytics')),
+    ];
+    final governance = [
+      _QuickAction(LucideIcons.shieldCheck, "Content Moderation", "Review prayers & testimonies", theme.primaryColor, () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ContentModerationScreen()))),
+      _QuickAction(LucideIcons.keyRound, "Delegate Permissions", "Give an usher or deacon a scoped role", Colors.purple, () => context.push('/delegations')),
+      if (_hasOrganisation)
+        _QuickAction(LucideIcons.globe, "View Organisation", "See your wider church network", Colors.purple, () => Navigator.push(context, MaterialPageRoute(builder: (_) => const OrganizationOverviewScreen()))),
+    ];
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final maxWidth = constraints.maxWidth;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(color: color.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(14)),
-              child: Icon(icon, color: color, size: 22),
-            ),
-            const SizedBox(width: 16),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(title, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: theme.colorScheme.onSurface)),
-                  Text(subtitle, style: TextStyle(color: theme.colorScheme.onSurface.withValues(alpha: 0.5), fontSize: 11)),
-                ],
-              ),
-            ),
-            Icon(LucideIcons.chevronRight, size: 18, color: theme.colorScheme.onSurface.withValues(alpha: 0.3)),
+            section('Broadcast & Services', 'Lead worship moments and communicate clearly.'),
+            ...tilesFor(maxWidth, broadcast),
+            section('People & Care', 'Know your people and follow up with intention.'),
+            ...tilesFor(maxWidth, people),
+            section('Finance & Reporting', 'Steward resources with clarity and accountability.'),
+            ...tilesFor(maxWidth, finance),
+            section('Governance', 'Protect trust, roles, and ministry operations.'),
+            ...tilesFor(maxWidth, governance),
           ],
+        );
+      },
+    );
+  }
+
+  Widget _actionTile(ThemeData theme, IconData icon, String title, String subtitle, Color color, VoidCallback onTap, {bool compact = false}) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(20),
+        child: Container(
+          margin: EdgeInsets.only(bottom: compact ? 0 : 12),
+          padding: const EdgeInsets.all(18),
+          decoration: BoxDecoration(
+            color: theme.colorScheme.surface,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: theme.colorScheme.outlineVariant.withValues(alpha: 0.28)),
+            boxShadow: [
+              BoxShadow(
+                color: theme.colorScheme.shadow.withValues(alpha: 0.03),
+                blurRadius: 10,
+                offset: const Offset(0, 2),
+              ),
+            ],
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(colors: [color.withValues(alpha: 0.18), color.withValues(alpha: 0.06)]),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Icon(icon, color: color, size: 22),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14, color: theme.colorScheme.onSurface)),
+                    const SizedBox(height: 4),
+                    Text(subtitle, style: TextStyle(color: theme.colorScheme.onSurface.withValues(alpha: 0.58), fontSize: 11, height: 1.35)),
+                  ],
+                ),
+              ),
+              Icon(LucideIcons.chevronRight, size: 18, color: theme.colorScheme.onSurface.withValues(alpha: 0.32)),
+            ],
+          ),
         ),
       ),
     );
@@ -1460,4 +1666,13 @@ child: avatarUrl != null && avatarUrl!.isNotEmpty
     if (number >= 1000) return '${(number / 1000).toStringAsFixed(1)}k';
     return number.toString();
   }
+}
+
+class _QuickAction {
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final Color color;
+  final VoidCallback onTap;
+  const _QuickAction(this.icon, this.title, this.subtitle, this.color, this.onTap);
 }

@@ -275,6 +275,46 @@ class TransportService {
         .map((data) => data.isNotEmpty ? RideRequest.fromMap(data.first) : null);
   }
 
+  Future<RideRequest?> getMyActiveRideRequest() async {
+    final user = _client.auth.currentUser;
+    if (user == null) return null;
+    try {
+      final data = await _client
+          .from('ride_requests')
+          .select()
+          .eq('rider_id', user.id)
+          .inFilter('status', ['pending', 'accepted'])
+          .order('created_at', ascending: false)
+          .limit(1)
+          .maybeSingle();
+      if (data == null) return null;
+      return RideRequest.fromMap(data);
+    } catch (e) {
+      debugPrint('getMyActiveRideRequest failed: $e');
+      return null;
+    }
+  }
+
+  Future<DeliveryRequest?> getMyActiveDeliveryRequest() async {
+    final user = _client.auth.currentUser;
+    if (user == null) return null;
+    try {
+      final data = await _client
+          .from('delivery_requests')
+          .select()
+          .eq('sender_id', user.id)
+          .inFilter('status', ['pending', 'accepted'])
+          .order('created_at', ascending: false)
+          .limit(1)
+          .maybeSingle();
+      if (data == null) return null;
+      return DeliveryRequest.fromMap(data);
+    } catch (e) {
+      debugPrint('getMyActiveDeliveryRequest failed: $e');
+      return null;
+    }
+  }
+
   Future<bool> acceptRide(String requestId) async {
     final user = _client.auth.currentUser;
     if (user == null) return false;

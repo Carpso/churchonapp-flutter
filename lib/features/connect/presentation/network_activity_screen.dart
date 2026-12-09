@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import '../../../core/providers/profile_provider.dart';
+import '../../../core/widgets/kael_explain_sheet.dart';
 import '../data/network_service.dart';
 
 class NetworkActivityScreen extends ConsumerWidget {
@@ -113,7 +114,7 @@ class NetworkActivityScreen extends ConsumerWidget {
     return Container(
       margin: const EdgeInsets.only(bottom: 16),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: Theme.of(context).colorScheme.surface,
         borderRadius: BorderRadius.circular(20),
         boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.05), blurRadius: 10)],
       ),
@@ -241,6 +242,16 @@ Future<void> _compose(BuildContext context, WidgetRef ref) async {
                     labelText: 'Title', border: OutlineInputBorder()),
               ),
               const SizedBox(height: 12),
+              KaelDraftButton(
+                label: 'Draft the details',
+                title: 'Kael AI network update',
+                prompt:
+                    'Write a brief interchurch network activity update of type "$type"'
+                    '${titleCtrl.text.trim().isEmpty ? '' : ' titled "${titleCtrl.text.trim()}"'}. '
+                    'Under 400 characters: what happened or is happening, and why other churches '
+                    'should care. Plain text, no markdown, no preamble, no invented facts.',
+                onInsert: (text) => setLocal(() => descCtrl.text = text),
+              ),
               TextField(
                 controller: descCtrl,
                 maxLines: 3,

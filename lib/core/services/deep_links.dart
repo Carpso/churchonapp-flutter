@@ -22,10 +22,10 @@ class DeepLinks {
 
   /// Host links are built against TODAY.
   ///
-  /// Cloudflare Pages gives the project a stable alias that survives every
-  /// deployment, so it is the correct "generic dev domain": deep links, share
-  /// sheets and the web SPA all keep working without owning a domain.
-  static const String host = 'churchonapp.pages.dev';
+  /// Primary branded custom domain (Cloudflare Pages). `churchonapp.pages.dev`
+  /// remains in [knownHosts] so existing shared links keep resolving.
+  static const String host = 'churchonapp.com';
+  static const String hostAlt = 'churchonapp.carpsosolutions.store';
 
   /// Every host the deep-link router should treat as ours.
   ///
@@ -34,9 +34,12 @@ class DeepLinks {
   /// stranded.
   static const List<String> knownHosts = [
     host,
+    hostAlt,
+    'churchonapp.pages.dev',
     productionHost,
     'www.churchonapp.com',
     'app.churchonapp.com',
+    'www.churchonapp.carpsosolutions.store',
   ];
 
   /// Public base URL for anything outside this class that needs to link home.
@@ -97,6 +100,7 @@ class DeepLinks {
   static String job(String id) => '$_base/jobs/$id';
   static String post(String id) => '$_base/posts/$id';
   static String klips() => '$_base/klips';
+  static String klip(String id) => '$_base/klips/$id';
   static String giving() => '$_base/giving';
   static String fundraising(String id) => '$_base/fundraising/$id';
   static String prayers() => '$_base/prayer-wall';

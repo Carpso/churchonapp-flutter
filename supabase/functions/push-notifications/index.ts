@@ -131,8 +131,37 @@ serve(async (req) => {
       });
     }
 
+    // Honour the member's notification preferences. Until now the toggles were
+    // written to `notification_preferences` and never read by anything, so
+    // every push ignored them. The preference key is the Android channel id
+    // (or 'weather' for weather warnings), chunked because a broadcast can carry
+    // 2000 uuids and one `.in()` list would overflow the request URL.
+    const prefKey = prefForType(effType);
+    const muted = new Set<string>();
+    for (let i = 0; i < targetUserIds.length; i += 200) {
+      const chunk = targetUserIds.slice(i, i + 200);
+      const { data: prefs, error: prefErr } = await supabase
+        .from("notification_preferences")
+        .select("user_id")
+        .in("user_id", chunk)
+        .eq("channel_id", prefKey)
+        .eq("enabled", false);
+      if (prefErr) {
+        console.error(`[push] preference lookup failed (sending anyway): ${prefErr.message}`);
+        break;
+      }
+      for (const p of prefs ?? []) muted.add(p.user_id);
+    }
+    if (muted.size > 0) {
+      for (let i = targetUserIds.length - 1; i >= 0; i--) {
+        if (muted.has(targetUserIds[i])) targetUserIds.splice(i, 1);
+      }
+    }
+
     let sentCount = 0;
   const skipped: Record<string, number> = {};
+  // Recipients removed because they switched this notification type off.
+  if (muted.size > 0) skipped.muted_by_preference = muted.size;
   const bump = (k: string) => {
     skipped[k] = (skipped[k] ?? 0) + 1;
   };
@@ -435,6 +464,14 @@ function iconForType(type?: string): string {
     case 'ops_digest': return 'ic_notif_event';
     default: return 'ic_notif_general';
   }
+}
+
+// Preference key for a notification type. Weather warnings are an alert type
+// (not an Android channel) keyed as 'weather'; everything else uses the real
+// Android channel id so a toggle actually gates the matching push.
+function prefForType(type?: string): string {
+  if (type === 'weather') return 'weather';
+  return channelForType(type);
 }
 
 function channelForType(type?: string): string {

@@ -34,20 +34,39 @@ class _CameraSettingsScreenState extends ConsumerState<CameraSettingsScreen> {
 
   Future<void> _checkPermission() async {
     setState(() => _isChecking = true);
-    final status = await Permission.camera.status;
-    setState(() {
-      _cameraStatus = status;
-      _isChecking = false;
-    });
+    try {
+      final status = await Permission.camera.status;
+      if (!mounted) return;
+      setState(() {
+        _cameraStatus = status;
+        _isChecking = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _cameraStatus = null;
+        _isChecking = false;
+      });
+    }
   }
 
   Future<void> _requestPermission() async {
-    final status = await Permission.camera.request();
-    setState(() => _cameraStatus = status);
+    try {
+      final status = await Permission.camera.request();
+      if (!mounted) return;
+      setState(() => _cameraStatus = status);
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Camera permission is not available on this device.')),
+      );
+    }
   }
 
   Future<void> _openSettings() async {
-    await openAppSettings();
+    try {
+      await openAppSettings();
+    } catch (_) {}
   }
 
   Future<void> _setQuality(String quality) async {

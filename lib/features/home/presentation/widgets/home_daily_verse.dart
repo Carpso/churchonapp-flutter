@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
+import 'package:church_on_app/core/config/app_constants.dart';
 import 'package:church_on_app/core/services/deep_links.dart';
 import 'package:church_on_app/core/widgets/shimmer_loader.dart';
 import 'package:church_on_app/features/bible/data/bible_verse_service.dart';
@@ -24,7 +25,8 @@ class HomeDailyVerse extends ConsumerWidget {
             .value;
         // Avoid double marking: if preferred translation yields same text as the auto KJV verse,
         // don't add a redundant translation label (was showing "KJV (KJV)" + "NKJV" duplicate).
-        final hasLive = liveText != null &&
+        final hasLive =
+            liveText != null &&
             liveText.isNotEmpty &&
             liveText.trim() != verse.text.trim() &&
             !liveText.toLowerCase().contains('kjv');
@@ -35,90 +37,151 @@ class HomeDailyVerse extends ConsumerWidget {
           displayText = verse.text;
         }
         final displayLabel = hasLive ? getTranslationFullName(translation) : null;
+
         return Container(
-        padding: const EdgeInsets.all(22),
-        decoration: BoxDecoration(
-          gradient: const LinearGradient(
-            colors: [
-              Color(0xFF2A2F45),
-              Color(0xFF151A2E),
+          padding: const EdgeInsets.fromLTRB(20, 18, 16, 20),
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              colors: [Color(0xFF2A2F45), Color(0xFF151A2E)],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
+            borderRadius: BorderRadius.circular(24),
+            boxShadow: [
+              BoxShadow(
+                color: const Color(0xFF151A2E).withValues(alpha: 0.3),
+                blurRadius: 16,
+                offset: const Offset(0, 7),
+              ),
             ],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
+            border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
           ),
-          borderRadius: BorderRadius.circular(24),
-          boxShadow: [
-            BoxShadow(color: const Color(0xFF151A2E).withValues(alpha: 0.35), blurRadius: 15, offset: const Offset(0, 6)),
-          ],
-          border: Border.all(color: Colors.white.withValues(alpha: 0.12), width: 1),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(6),
-                      decoration: BoxDecoration(color: Theme.of(context).primaryColor.withValues(alpha: 0.2), borderRadius: BorderRadius.circular(8)),
-                      child: Icon(LucideIcons.bookOpen, color: Theme.of(context).primaryColor, size: 16),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-            "VERSE OF THE DAY",
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w900,
-              color: Theme.of(context).primaryColor,
-              letterSpacing: 1.2,
-            ),
-          ),
-                  ],
-                ),
-                IconButton(
-                  icon: const Icon(LucideIcons.share2, color: Colors.white70, size: 18),
-                  onPressed: () {
-                    // Share the verse WITH a link to it. This used to only copy
-                    // the text, so a member who shared it could not send anyone
-                    // to the verse. The link is date-stamped, which means the
-                    // recipient still sees THIS verse tomorrow.
-                    DeepLinks.shareText(
-                      '"$displayText" — ${verse.reference}',
-                      DeepLinks.verseOfTheDay(verse.createdAt),
-                      subject: 'Verse of the Day — ${verse.reference}',
-                    );
-                  },
-                  constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
-                  padding: EdgeInsets.zero,
-                ),
-                ScriptureAudioButton(reference: verse.reference, iconColor: Theme.of(context).primaryColor, iconSize: 18),
-              ],
-            ),
-            const SizedBox(height: 16),
-            Text('"$displayText"', style: const TextStyle(fontSize: 15, color: Colors.white, height: 1.5, fontStyle: FontStyle.italic, fontWeight: FontWeight.w500)),
-            const SizedBox(height: 14),
-            Align(
-              alignment: Alignment.bottomRight,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
                 children: [
-                  Text("— ${verse.reference}", style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.amber.shade200)),
-                  if (displayLabel != null)
-                    Text(displayLabel, style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.white54, letterSpacing: 1)),
+                  Container(
+                    padding: const EdgeInsets.all(6),
+                    decoration: BoxDecoration(
+                      color: AppConstants.sunflowerYellow.withValues(alpha: 0.18),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: const Icon(
+                      LucideIcons.bookOpen,
+                      color: AppConstants.sunflowerYellow,
+                      size: 15,
+                    ),
+                  ),
+                  const SizedBox(width: 9),
+                  const Expanded(
+                    child: Text(
+                      "VERSE OF THE DAY",
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w900,
+                        color: AppConstants.sunflowerYellow,
+                        letterSpacing: 1.2,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Share this verse',
+                    icon: const Icon(
+                      LucideIcons.share2,
+                      color: Colors.white70,
+                      size: 17,
+                    ),
+                    onPressed: () {
+                      // Share the verse WITH a link to it. This used to only copy
+                      // the text, so a member who shared it could not send anyone
+                      // to the verse. The link is date-stamped, which means the
+                      // recipient still sees THIS verse tomorrow.
+                      DeepLinks.shareText(
+                        '"$displayText" — ${verse.reference}',
+                        DeepLinks.verseOfTheDay(verse.createdAt),
+                        subject: 'Verse of the Day — ${verse.reference}',
+                      );
+                    },
+                    constraints: const BoxConstraints(
+                      minWidth: 40,
+                      minHeight: 40,
+                    ),
+                    padding: EdgeInsets.zero,
+                  ),
+                  ScriptureAudioButton(
+                    reference: verse.reference,
+                    iconColor: AppConstants.sunflowerYellow,
+                    iconSize: 18,
+                  ),
                 ],
               ),
-            ),
-          ],
-        ),
-      );
+              const SizedBox(height: 14),
+              Text(
+                '"$displayText"',
+                style: TextStyle(
+                  fontSize: 15.5,
+                  color: Colors.white.withValues(alpha: 0.95),
+                  height: 1.55,
+                  fontStyle: FontStyle.italic,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Container(
+                    width: 22,
+                    height: 2,
+                    decoration: BoxDecoration(
+                      color: AppConstants.sunflowerYellow.withValues(alpha: 0.7),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                  const SizedBox(width: 9),
+                  Expanded(
+                    child: Text(
+                      verse.reference,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFFFFE58A),
+                        letterSpacing: 0.2,
+                      ),
+                    ),
+                  ),
+                  if (displayLabel != null)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 8),
+                      child: Text(
+                        displayLabel,
+                        style: TextStyle(
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.white.withValues(alpha: 0.55),
+                          letterSpacing: 0.8,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        );
       },
       loading: () => Container(
-        height: 140,
+        height: 150,
         width: double.infinity,
-        decoration: BoxDecoration(color: Theme.of(context).colorScheme.surfaceContainerHighest, borderRadius: BorderRadius.circular(24)),
-        child: const Center(child: ShimmerLoader.rectangular(width: double.infinity, height: 140)),
+        decoration: BoxDecoration(
+          color: Theme.of(context).colorScheme.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(24),
+        ),
+        alignment: Alignment.center,
+        child: const ShimmerLoader.rectangular(height: 150),
       ),
       error: (err, stack) => const SizedBox.shrink(),
     );

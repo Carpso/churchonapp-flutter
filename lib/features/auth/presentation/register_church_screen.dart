@@ -7,6 +7,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:go_router/go_router.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:church_on_app/core/utils/location_permission_helper.dart';
 import 'package:geocoding/geocoding.dart';
 import '../../../core/providers/auth_provider.dart';
 import '../../../core/providers/profile_provider.dart';
@@ -88,22 +89,23 @@ class _RegisterChurchScreenState extends ConsumerState<RegisterChurchScreen> {
       });
     }
     try {
-      if (!await Geolocator.isLocationServiceEnabled()) {
+      if (!kIsWeb && !await Geolocator.isLocationServiceEnabled()) {
         if (mounted) {
           setState(() => _locationError =
               'Location is off — type the address or pick the location on the map.');
         }
         return;
       }
-      var permission = await Geolocator.checkPermission();
-      if (permission == LocationPermission.denied) {
-        permission = await Geolocator.requestPermission();
-      }
-      if (permission == LocationPermission.denied ||
-          permission == LocationPermission.deniedForever) {
+      // Prominent disclosure before requesting location (Google Play User Data policy).
+      if (!mounted) return;
+      final allowed = await LocationPermissionHelper.showDisclosureIfNeeded(
+        context,
+        purpose: 'detecting the church location on the map',
+      );
+      if (!allowed) {
         if (mounted) {
           setState(() => _locationError =
-              'Location permission denied — type the address or pick the location on the map.');
+              'Location permission not granted — type the address or pick the location on the map.');
         }
         return;
       }
@@ -304,7 +306,7 @@ class _RegisterChurchScreenState extends ConsumerState<RegisterChurchScreen> {
               const Text("Registration Received!", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 20)),
               const SizedBox(height: 15),
               Text(
-                "You're on a 30-day FREE Silver trial! After the trial, pay a one-time onboarding fee of $fee to unlock 30 days of Platinum — or stay on Silver for free forever.",
+                "You're on a 30-day FREE trial! After the trial a one-time onboarding fee of $fee is REQUIRED to keep $churchName active — it covers setup, verification and 30 days of Platinum. You can pay it by Mobile Money from your Home screen, or split it into installments.",
                 textAlign: TextAlign.center,
                 style: const TextStyle(color: Colors.grey),
               ),
@@ -317,14 +319,25 @@ class _RegisterChurchScreenState extends ConsumerState<RegisterChurchScreen> {
                 ),
                 child: Column(
                   children: [
-                    const Text("Zamtel/Airtel/MTN Money", style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                    const Text("Pay by Mobile Money (MTN / Airtel / Zamtel)",
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                    const SizedBox(height: 6),
                     Text(
-                      "Superadmin MoMo: 0976847775",
+                      "$fee · paid securely in the app",
                       style: TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.w900,
                         color: Theme.of(context).colorScheme.primary,
                       ),
+                    ),
+                    const SizedBox(height: 6),
+                    const Text(
+                      "No cash or manual transfers. When the trial ends, open Home → "
+                      "Pay Onboarding Fee. You'll get a PIN prompt on your phone and "
+                      "your church activates automatically once it's confirmed.",
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 11, color: Colors.grey),
                     ),
                   ],
                 ),
@@ -347,7 +360,7 @@ class _RegisterChurchScreenState extends ConsumerState<RegisterChurchScreen> {
                         width: double.infinity,
                         child: ElevatedButton.icon(
                           onPressed: () {
-                            final link = "https://churchonapp.pages.dev/join?code=$inviteCode";
+                            final link = "https://churchonapp.carpsosolutions.store/join?code=$inviteCode";
                             SharePlus.instance.share(
                               ShareParams(
                                 text: "Join our church $churchName on Church On App!\n\nUse invite code: $inviteCode\nOr open: $link",

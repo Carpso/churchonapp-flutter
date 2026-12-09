@@ -58,11 +58,12 @@ class _ScriptureMemoryScreenState extends ConsumerState<ScriptureMemoryScreen> {
         (liveText != null && liveText.isNotEmpty) ? liveText : verse.text;
     final translation = ref.watch(studySettingsProvider).preferredTranslation;
     final maskedText = _applyMask(displayText, _hideLevel);
+    final scheme = Theme.of(context).colorScheme;
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 5),
       padding: const EdgeInsets.all(30),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: scheme.surface,
         borderRadius: BorderRadius.circular(30),
         boxShadow: [BoxShadow(color: Theme.of(context).primaryColor.withValues(alpha: 0.06), blurRadius: 15, offset: const Offset(0, 5))],
       ),
@@ -83,7 +84,7 @@ class _ScriptureMemoryScreenState extends ConsumerState<ScriptureMemoryScreen> {
               child: Text(
                 maskedText,
                 textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 18, height: 1.8, fontWeight: FontWeight.w500, fontStyle: FontStyle.italic),
+                style: TextStyle(fontSize: 18, height: 1.8, fontWeight: FontWeight.w500, fontStyle: FontStyle.italic, color: scheme.onSurface),
               ),
             ),
           ),
@@ -94,7 +95,7 @@ class _ScriptureMemoryScreenState extends ConsumerState<ScriptureMemoryScreen> {
             value: _hideLevel,
             onChanged: (val) => setState(() => _hideLevel = val),
             activeColor: Theme.of(context).primaryColor,
-            inactiveColor: const Color(0xFFF1F5F9),
+            inactiveColor: scheme.surfaceContainerHighest,
           ),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,

@@ -20,17 +20,16 @@ class LocationTrackerService {
 
   /// Initializes the tracking heartbeat. Checks for permissions and user 'Work Mode' state.
   Future<void> startTracking() async {
-    // 1. Check Permissions
+    // 1. Check Permissions (do not request here — the UI must show the
+    // prominent disclosure before asking for location permission).
     bool serviceEnabled = await Geolocator.isLocationServiceEnabled();
     if (!serviceEnabled) return;
 
     LocationPermission permission = await Geolocator.checkPermission();
-    if (permission == LocationPermission.denied) {
-      permission = await Geolocator.requestPermission();
-      if (permission == LocationPermission.denied) return;
+    if (permission == LocationPermission.denied ||
+        permission == LocationPermission.deniedForever) {
+      return;
     }
-
-    if (permission == LocationPermission.deniedForever) return;
 
     // 2. Setup Position Stream
     const LocationSettings locationSettings = LocationSettings(
@@ -82,8 +81,11 @@ class LocationTrackerService {
     // Safety Guard: Only sync if the user is in 'Work Mode' OR driver online.
     // Drivers toggle ON DUTY via driver_portal (driver_status='online') without
     // touching is_work_mode — accept either flag to actually start tracking.
-    final isWorkOn = profile?.isWorkMode == true || profile?.driverStatus == 'online';
-    if (profile == null || !isWorkOn) {
+    // If profile hasn't loaded yet, skip this sync (don't stop tracking; the
+    // nav shell restarts tracking on profile changes).
+    if (profile == null) return;
+    final isWorkOn = profile.isWorkMode == true || profile.driverStatus == 'online';
+    if (!isWorkOn) {
       stopTracking();
       return;
     }

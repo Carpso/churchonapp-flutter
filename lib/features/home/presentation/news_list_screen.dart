@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:share_plus/share_plus.dart';
@@ -162,11 +163,29 @@ class NewsListScreen extends ConsumerWidget {
         boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.05), blurRadius: 10)],
       ),
       child: InkWell(
-        onTap: () {
+        onTap: () async {
           if (article.isLocal) {
             context.push('/news/${article.id}', extra: article);
-          } else {
-            launchUrl(Uri.parse(article.link), mode: LaunchMode.inAppWebView);
+            return;
+          }
+          final link = article.link.trim();
+          if (link.isEmpty) return;
+          final uri = Uri.tryParse(link);
+          if (uri == null) return;
+          try {
+            await Supabase.instance.client
+                .from('webview_opens')
+                .insert({'url': link, 'source': 'home_news'});
+            final uri = Uri.tryParse(link);
+            if (uri != null) {
+              await launchUrl(uri, mode: LaunchMode.inAppWebView);
+            }
+          } catch (_) {
+            if (context.mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('Could not open this article link.')),
+              );
+            }
           }
         },
         borderRadius: BorderRadius.circular(20),

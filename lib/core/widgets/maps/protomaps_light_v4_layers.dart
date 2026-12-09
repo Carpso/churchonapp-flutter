@@ -6,7 +6,7 @@
 // Why a local copy: `ProtomapsThemes.lightV4()` hardcodes its glyph URL to
 // protomaps.github.io and the package does NOT expose it. Keeping our own copy
 // lets us point `glyphs` at our SELF-HOSTED fonts on R2
-// (maps.churchonapp.com/fonts/{fontstack}/{range}.pbf) so map labels need no
+// (maps.carpsosolutions.store/fonts/{fontstack}/{range}.pbf) so map labels need no
 // third-party dependency and work offline.
 //
 // To regenerate: copy the `themeLight` array from

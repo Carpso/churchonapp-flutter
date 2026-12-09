@@ -19,6 +19,7 @@ class _SosTriggerScreenState extends State<SosTriggerScreen>
   late Animation<double> _pulseAnimation;
   bool _isTriggering = false;
   bool _isTriggered = false;
+  bool _isHolding = false;
   int _holdProgress = 0;
   final int _holdDuration = 3;
   String _contactName = '';
@@ -216,18 +217,36 @@ class _SosTriggerScreenState extends State<SosTriggerScreen>
               const SizedBox(height: 40),
               GestureDetector(
                 onLongPressStart: (_) async {
-                  if (_isTriggering) return;
+                  if (_isTriggering || _isTriggered) return;
                   HapticFeedback.mediumImpact();
+                  setState(() {
+                    _isHolding = true;
+                    _holdProgress = 0;
+                  });
                   for (int i = 0; i < _holdDuration * 10; i++) {
                     await Future.delayed(const Duration(milliseconds: 100));
                     if (!mounted) return;
+                    if (!_isHolding || _isTriggered) return;
                     setState(() => _holdProgress = i + 1);
                   }
+                  if (!mounted || !_isHolding || _isTriggered) return;
+                  setState(() => _isHolding = false);
                   await _onHoldComplete();
                 },
                 onLongPressEnd: (_) {
                   if (!_isTriggered) {
-                    setState(() => _holdProgress = 0);
+                    setState(() {
+                      _isHolding = false;
+                      _holdProgress = 0;
+                    });
+                  }
+                },
+                onLongPressCancel: () {
+                  if (!_isTriggered) {
+                    setState(() {
+                      _isHolding = false;
+                      _holdProgress = 0;
+                    });
                   }
                 },
                 child: AnimatedBuilder(
@@ -290,7 +309,10 @@ class _SosTriggerScreenState extends State<SosTriggerScreen>
                     children: [
                       const Icon(LucideIcons.user, size: 16, color: Colors.grey),
                       const SizedBox(width: 8),
-                      Text('$_contactName · $_contactPhone', style: TextStyle(color: Colors.grey.shade600, fontSize: 13)),
+                      Text(
+                        [_contactName, _contactPhone].where((v) => v.trim().isNotEmpty).join(' · '),
+                        style: TextStyle(color: Colors.grey.shade600, fontSize: 13),
+                      ),
                       const SizedBox(width: 8),
                       GestureDetector(
                         onTap: _showContactSetup,

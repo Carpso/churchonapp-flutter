@@ -4,8 +4,15 @@ import 'package:go_router/go_router.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:video_player/video_player.dart';
+import '../../../../core/providers/audio_provider.dart';
+import '../../../../core/services/r2_service.dart';
+import '../../../../core/widgets/media_source_picker.dart';
+import '../../../../core/widgets/premium_ui.dart';
 import '../../../../core/widgets/app_image.dart';
 import '../../../../core/widgets/post_image_carousel.dart';
+import '../../../../core/providers/profile_provider.dart';
+import '../../../../core/services/deep_links.dart';
 import '../../data/social_service.dart';
 
 class SocialPostCard extends ConsumerStatefulWidget {
@@ -28,6 +35,8 @@ class SocialPostCard extends ConsumerStatefulWidget {
 
 class _SocialPostCardState extends ConsumerState<SocialPostCard> with SingleTickerProviderStateMixin {
   bool _liked = false;
+  bool _likeLoading = false;
+  late int _likeCount;
   bool _showBurst = false;
   late AnimationController _burstController;
   late Animation<double> _burstAnimation;
@@ -35,6 +44,7 @@ class _SocialPostCardState extends ConsumerState<SocialPostCard> with SingleTick
   @override
   void initState() {
     super.initState();
+    _likeCount = widget.post.likesCount;
     _burstController = AnimationController(vsync: this, duration: const Duration(milliseconds: 400));
     _burstAnimation = Tween<double>(begin: 0.5, end: 1.0).animate(CurvedAnimation(parent: _burstController, curve: Curves.elasticOut));
     _loadLikeState();
@@ -43,6 +53,8 @@ class _SocialPostCardState extends ConsumerState<SocialPostCard> with SingleTick
 
   /// Counts a view (server dedupes to one per user per post).
   Future<void> _recordView() async {
+    // Views are recorded for signed-in members only (the RPC needs a session).
+    if (Supabase.instance.client.auth.currentUser == null) return;
     try {
       await Supabase.instance.client
           .rpc('record_post_view', params: {'p_post_id': widget.post.id});
@@ -169,8 +181,7 @@ class _SocialPostCardState extends ConsumerState<SocialPostCard> with SingleTick
 
   /// Copies the post's public link (works for WhatsApp/anywhere).
   Future<void> _copyLink() async {
-    await Clipboard.setData(
-        ClipboardData(text: 'https://churchonapp.pages.dev/posts/${widget.post.id}'));
+    await Clipboard.setData(ClipboardData(text: DeepLinks.post(widget.post.id)));
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
         content: Text('Link copied'),
@@ -184,6 +195,23 @@ class _SocialPostCardState extends ConsumerState<SocialPostCard> with SingleTick
     if (mounted) setState(() => _liked = liked);
   }
 
+  Future<void> _handleLike() async {
+    if (_likeLoading) return;
+    setState(() => _likeLoading = true);
+    try {
+      final service = ref.read(socialServiceProvider);
+      final nowLiked = await service.toggleLike(widget.post.id);
+      if (mounted) {
+        setState(() {
+          _liked = nowLiked;
+          _likeCount = (_likeCount + (nowLiked ? 1 : -1)).clamp(0, 999999);
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _likeLoading = false);
+    }
+  }
+
   Future<void> _handleDoubleTapLike() async {
     if (_liked) {
       _triggerBurst();
@@ -191,9 +219,7 @@ class _SocialPostCardState extends ConsumerState<SocialPostCard> with SingleTick
     }
     HapticFeedback.mediumImpact();
     _triggerBurst();
-    final service = ref.read(socialServiceProvider);
-    final nowLiked = await service.toggleLike(widget.post.id);
-    if (mounted) setState(() => _liked = nowLiked);
+    await _handleLike();
   }
 
   void _triggerBurst() {
@@ -210,16 +236,55 @@ class _SocialPostCardState extends ConsumerState<SocialPostCard> with SingleTick
     super.dispose();
   }
 
+  /// Single-media rendering by kind: video plays inline, audio plays via the
+  /// shared background handler (MiniPlayerBar), images use the carousel.
+  /// Legacy rows with a null/generic mediaType are classified by URL
+  /// extension so older video/audio posts render too. (2026-12-09)
+  Widget _buildSingleMedia(SocialPost post) {
+    final url = R2Service.resolveReadUrl(post.mediaUrl!);
+    final kind = switch (post.mediaType) {
+      'video' => MediaKind.video,
+      'audio' => MediaKind.audio,
+      'image' => MediaKind.image,
+      _ => mediaKindForUrl(url),
+    };
+    return switch (kind) {
+      MediaKind.video => _PostVideoPlayer(url: url),
+      MediaKind.audio => _PostAudioTile(url: url, title: post.content ?? 'Audio post'),
+      MediaKind.image => PostImageCarousel(images: [url]),
+      MediaKind.file => const SizedBox.shrink(),
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
     final socialService = ref.read(socialServiceProvider);
     final isOwner = socialService.isPostOwner(widget.post);
+    // COA team (superadmin / coa_employee) moderates EVERYONE's posts —
+    // including other tenants'. RLS enforces it server-side
+    // (`20261287_staff_moderate_social_posts`); the menu mirrors it here.
+    final viewerRole = ref.watch(profileProvider).value?.role ?? '';
+    final isStaff = viewerRole == 'superadmin' ||
+        viewerRole == 'super_admin' ||
+        viewerRole == 'coa_employee' ||
+        viewerRole == 'employee';
+    final canDelete = isOwner || isStaff;
+    final theme = Theme.of(context);
     return Container(
-      margin: const EdgeInsets.only(bottom: 25),
+      margin: const EdgeInsets.only(bottom: 16),
       decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surface,
-        borderRadius: BorderRadius.circular(25),
-        boxShadow: [BoxShadow(color: Theme.of(context).shadowColor.withValues(alpha: 0.05), blurRadius: 10)],
+        color: theme.colorScheme.surface,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(
+          color: theme.colorScheme.outlineVariant.withValues(alpha: 0.5),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: theme.shadowColor.withValues(alpha: 0.04),
+            blurRadius: 14,
+            offset: const Offset(0, 6),
+          ),
+        ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -257,10 +322,22 @@ class _SocialPostCardState extends ConsumerState<SocialPostCard> with SingleTick
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(widget.post.userName ?? "User", style: const TextStyle(fontWeight: FontWeight.bold)),
+                              Text(
+                                widget.post.userName ?? "User",
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  fontWeight: FontWeight.w800,
+                                  color: theme.colorScheme.onSurface,
+                                ),
+                              ),
+                              const SizedBox(height: 1),
                               Text(
                                 widget.formatTimeAgo(widget.post.createdAt),
-                                style: const TextStyle(color: Colors.grey, fontSize: 11),
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                  fontSize: 11,
+                                ),
                               ),
                             ],
                           ),
@@ -270,7 +347,7 @@ class _SocialPostCardState extends ConsumerState<SocialPostCard> with SingleTick
                   ),
                 ),
                 PopupMenuButton<String>(
-                  icon: const Icon(LucideIcons.moreHorizontal, color: Colors.grey),
+                  icon: Icon(LucideIcons.moreHorizontal, color: theme.colorScheme.onSurfaceVariant),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                   onSelected: (value) async {
                     if (value == 'edit') {
@@ -283,7 +360,7 @@ class _SocialPostCardState extends ConsumerState<SocialPostCard> with SingleTick
                             controller: controller,
                             maxLines: 4,
                             decoration: const InputDecoration(
-                              hintText: 'Edit your widget.post...',
+                              hintText: 'Edit your post...',
                               border: OutlineInputBorder(),
                             ),
                           ),
@@ -355,10 +432,10 @@ class _SocialPostCardState extends ConsumerState<SocialPostCard> with SingleTick
                     }
                   },
                   itemBuilder: (ctx) => [
-                    if (isOwner) ...[
+                    if (isOwner)
                       const PopupMenuItem(value: 'edit', child: ListTile(leading: Icon(LucideIcons.pencil), title: Text('Edit'), dense: true)),
-                      const PopupMenuItem(value: 'delete', child: ListTile(leading: Icon(LucideIcons.trash2, color: Colors.red), title: Text('Delete', style: TextStyle(color: Colors.red)), dense: true)),
-                    ],
+                    if (canDelete)
+                      PopupMenuItem(value: 'delete', child: ListTile(leading: const Icon(LucideIcons.trash2, color: Colors.red), title: Text(isStaff && !isOwner ? 'Delete (moderation)' : 'Delete', style: const TextStyle(color: Colors.red)), dense: true)),
                     const PopupMenuItem(value: 'repost', child: ListTile(leading: Icon(LucideIcons.repeat2), title: Text('Repost'), dense: true)),
                     const PopupMenuItem(value: 'share', child: ListTile(leading: Icon(LucideIcons.share2), title: Text('Share'), dense: true)),
                     const PopupMenuItem(value: 'copy_link', child: ListTile(leading: Icon(LucideIcons.link), title: Text('Copy link'), dense: true)),
@@ -376,8 +453,9 @@ class _SocialPostCardState extends ConsumerState<SocialPostCard> with SingleTick
               children: [
                 if (widget.post.images.isNotEmpty)
                   PostImageCarousel(images: widget.post.images)
-                else if (widget.post.mediaUrl != null && widget.post.mediaType == 'image')
-                  PostImageCarousel(images: [widget.post.mediaUrl!]),
+                else if (widget.post.mediaUrl != null &&
+                    widget.post.mediaUrl!.isNotEmpty)
+                  _buildSingleMedia(widget.post),
                 if (_showBurst)
                   ScaleTransition(
                     scale: _burstAnimation,
@@ -394,9 +472,23 @@ class _SocialPostCardState extends ConsumerState<SocialPostCard> with SingleTick
                 if (widget.post.content != null && widget.post.content!.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 12),
-                    child: Text(widget.post.content!, style: const TextStyle(fontSize: 14)),
+                    child: Text(
+                      widget.post.content!,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        fontSize: 14,
+                        height: 1.45,
+                        color: theme.colorScheme.onSurface,
+                      ),
+                    ),
                   ),
-                SocialPostActions(post: widget.post, onCommentTap: widget.onCommentTap, onShareTap: widget.onShareTap),
+                SocialPostActions(
+                  post: widget.post,
+                  liked: _liked,
+                  likeCount: _likeCount,
+                  onLike: _handleLike,
+                  onCommentTap: widget.onCommentTap,
+                  onShareTap: widget.onShareTap,
+                ),
               ],
             ),
           ),
@@ -406,20 +498,209 @@ class _SocialPostCardState extends ConsumerState<SocialPostCard> with SingleTick
   }
 }
 
+/// Inline video player for a social post. Tap toggles play/pause; failures
+/// degrade to a labelled tile instead of a broken black box.
+class _PostVideoPlayer extends StatefulWidget {
+  const _PostVideoPlayer({required this.url});
+  final String url;
+
+  @override
+  State<_PostVideoPlayer> createState() => _PostVideoPlayerState();
+}
+
+class _PostVideoPlayerState extends State<_PostVideoPlayer> {
+  VideoPlayerController? _controller;
+  bool _failed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _init();
+  }
+
+  Future<void> _init() async {
+    final uri = Uri.tryParse(widget.url);
+    if (uri == null) {
+      if (mounted) setState(() => _failed = true);
+      return;
+    }
+    final c = VideoPlayerController.networkUrl(uri);
+    _controller = c;
+    try {
+      await c.initialize();
+      if (!mounted) return;
+      setState(() {});
+    } catch (e) {
+      debugPrint('Post video init failed: $e');
+      if (mounted) setState(() => _failed = true);
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final c = _controller;
+    if (_failed || c == null || !c.value.isInitialized) {
+      return Container(
+        height: 180,
+        width: double.infinity,
+        decoration: BoxDecoration(
+          color: theme.colorScheme.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(LucideIcons.film, size: 34, color: theme.colorScheme.primary),
+            const SizedBox(height: 8),
+            Text(
+              _failed ? 'Video unavailable' : 'Loading video…',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(16),
+      child: GestureDetector(
+        onTap: () => setState(() {
+          c.value.isPlaying ? c.pause() : c.play();
+        }),
+        child: AspectRatio(
+          aspectRatio: c.value.aspectRatio == 0 ? 16 / 9 : c.value.aspectRatio,
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              VideoPlayer(c),
+              if (!c.value.isPlaying)
+                Container(
+                  width: 56,
+                  height: 56,
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.62),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(LucideIcons.play, color: Colors.white, size: 24),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Audio post tile: plays through the shared background audio handler so
+/// playback (and the MiniPlayerBar controls) survive navigating away.
+class _PostAudioTile extends ConsumerWidget {
+  const _PostAudioTile({required this.url, required this.title});
+  final String url;
+  final String title;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    return PremiumCard(
+      radius: 16,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      child: Row(
+        children: [
+          Container(
+            width: 46,
+            height: 46,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: theme.colorScheme.primary.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Icon(LucideIcons.music, size: 20, color: theme.colorScheme.primary),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Audio post',
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: theme.colorScheme.onSurface,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            tooltip: 'Play audio',
+            icon: Icon(LucideIcons.play, color: theme.colorScheme.primary),
+            onPressed: () async {
+              final handler = ref.read(audioHandlerProvider);
+              final messenger = ScaffoldMessenger.of(context);
+              if (handler == null) {
+                messenger.showSnackBar(
+                  const SnackBar(content: Text('Audio player unavailable')),
+                );
+                return;
+              }
+              try {
+                await handler.playFromUri(
+                  Uri.parse(url),
+                  {'title': 'Audio post', 'artist': 'Church Social'},
+                );
+              } catch (e) {
+                messenger.showSnackBar(
+                  SnackBar(content: Text('Could not play audio: $e')),
+                );
+              }
+            },
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class SocialPostActions extends ConsumerStatefulWidget {
   final SocialPost post;
+  final bool liked;
+  final int likeCount;
+  final VoidCallback onLike;
   final VoidCallback? onCommentTap;
   final VoidCallback? onShareTap;
-  const SocialPostActions({super.key, required this.post, this.onCommentTap, this.onShareTap});
+  const SocialPostActions({
+    super.key,
+    required this.post,
+    required this.liked,
+    required this.likeCount,
+    required this.onLike,
+    this.onCommentTap,
+    this.onShareTap,
+  });
 
   @override
   ConsumerState<SocialPostActions> createState() => _SocialPostActionsState();
 }
 
 class _SocialPostActionsState extends ConsumerState<SocialPostActions> {
-  late int _likeCount;
-  bool _liked = false;
-  bool _likeLoading = false;
   bool _saved = false;
   bool _saveLoading = false;
   late int _commentsCount;
@@ -427,16 +708,8 @@ class _SocialPostActionsState extends ConsumerState<SocialPostActions> {
   @override
   void initState() {
     super.initState();
-    _likeCount = widget.post.likesCount;
     _commentsCount = widget.post.commentsCount;
-    _loadLikeState();
     _loadSaveState();
-  }
-
-  Future<void> _loadLikeState() async {
-    final service = ref.read(socialServiceProvider);
-    final liked = await service.hasLiked(widget.post.id);
-    if (mounted) setState(() => _liked = liked);
   }
 
   Future<void> _loadSaveState() async {
@@ -465,23 +738,6 @@ class _SocialPostActionsState extends ConsumerState<SocialPostActions> {
     }
   }
 
-  Future<void> _handleLike() async {
-    if (_likeLoading) return;
-    setState(() => _likeLoading = true);
-    try {
-      final service = ref.read(socialServiceProvider);
-      final nowLiked = await service.toggleLike(widget.post.id);
-      if (mounted) {
-        setState(() {
-          _liked = nowLiked;
-          _likeCount = (_likeCount + (nowLiked ? 1 : -1)).clamp(0, 999999);
-        });
-      }
-    } finally {
-      if (mounted) setState(() => _likeLoading = false);
-    }
-  }
-
   Future<void> _handleRepost() async {
     try {
       await Supabase.instance.client
@@ -504,93 +760,124 @@ class _SocialPostActionsState extends ConsumerState<SocialPostActions> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final muted = theme.colorScheme.onSurfaceVariant;
     return Row(
       children: [
-        GestureDetector(
-          onTap: _handleLike,
-          behavior: HitTestBehavior.opaque,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-            child: TweenAnimationBuilder<double>(
-              tween: Tween(begin: 0, end: _liked ? 1 : 0),
-              duration: const Duration(milliseconds: 300),
-              curve: Curves.elasticOut,
-              builder: (context, value, child) {
-                return Transform.scale(scale: 0.7 + value * 0.3, child: child);
-              },
-              child: Icon(
-                LucideIcons.heart,
-                size: 24,
-                color: _liked ? Colors.red : Colors.grey,
+        Expanded(
+          child: Row(
+            children: [
+              GestureDetector(
+                onTap: widget.onLike,
+                behavior: HitTestBehavior.opaque,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+                  child: TweenAnimationBuilder<double>(
+                    tween: Tween(begin: 0, end: widget.liked ? 1 : 0),
+                    duration: const Duration(milliseconds: 300),
+                    curve: Curves.elasticOut,
+                    builder: (context, value, child) {
+                      return Transform.scale(scale: 0.7 + value * 0.3, child: child);
+                    },
+                    child: Icon(
+                      LucideIcons.heart,
+                      size: 21,
+                      color: widget.liked ? const Color(0xFFE11D48) : muted,
+                    ),
+                  ),
+                ),
               ),
-            ),
+              const SizedBox(width: 4),
+              Flexible(
+                child: Text(
+                  "${widget.likeCount}",
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: widget.liked ? const Color(0xFFE11D48) : muted,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 14),
+              GestureDetector(
+                onTap: widget.onCommentTap,
+                behavior: HitTestBehavior.opaque,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Row(
+                    children: [
+                      Icon(LucideIcons.messageCircle, size: 21, color: muted),
+                      const SizedBox(width: 5),
+                      Text(
+                        "$_commentsCount",
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: muted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 14),
+              GestureDetector(
+                onTap: widget.onShareTap,
+                behavior: HitTestBehavior.opaque,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+                  child: Icon(LucideIcons.send, size: 21, color: muted),
+                ),
+              ),
+              const SizedBox(width: 14),
+              GestureDetector(
+                onTap: _handleRepost,
+                behavior: HitTestBehavior.opaque,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+                  child: Row(
+                    children: [
+                      Icon(LucideIcons.repeat2, size: 20, color: muted),
+                      if (widget.post.repostCount > 0) ...[
+                        const SizedBox(width: 5),
+                        Text(
+                          '${widget.post.repostCount}',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: muted,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
-        const SizedBox(width: 6),
-        Text("$_likeCount", style: const TextStyle(fontSize: 12, color: Colors.grey)),
-        const SizedBox(width: 20),
-        GestureDetector(
-          onTap: widget.onCommentTap,
-          behavior: HitTestBehavior.opaque,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Row(
-              children: [
-                const Icon(LucideIcons.messageCircle, size: 24, color: Colors.grey),
-                const SizedBox(width: 6),
-                Text("$_commentsCount", style: const TextStyle(fontSize: 12, color: Colors.grey)),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(width: 20),
-        GestureDetector(
-          onTap: widget.onShareTap,
-          behavior: HitTestBehavior.opaque,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-            child: const Icon(LucideIcons.send, size: 24, color: Colors.grey),
-          ),
-        ),
-        const SizedBox(width: 20),
-        // Repost
-        GestureDetector(
-          onTap: _handleRepost,
-          behavior: HitTestBehavior.opaque,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-            child: Row(
-              children: [
-                const Icon(LucideIcons.repeat2, size: 22, color: Colors.grey),
-                if (widget.post.repostCount > 0) ...[
-                  const SizedBox(width: 6),
-                  Text('${widget.post.repostCount}',
-                      style: const TextStyle(fontSize: 12, color: Colors.grey)),
-                ],
-              ],
-            ),
-          ),
-        ),
-        const Spacer(),
         // Views
-        Row(
-          children: [
-            const Icon(LucideIcons.eye, size: 18, color: Colors.grey),
-            const SizedBox(width: 4),
-            Text('${widget.post.viewsCount}',
-                style: const TextStyle(fontSize: 12, color: Colors.grey)),
-          ],
+        Icon(LucideIcons.eye, size: 16, color: muted.withValues(alpha: 0.8)),
+        const SizedBox(width: 4),
+        Text(
+          '${widget.post.viewsCount}',
+          style: theme.textTheme.bodySmall?.copyWith(
+            fontSize: 11,
+            color: muted.withValues(alpha: 0.8),
+          ),
         ),
-        const SizedBox(width: 14),
+        const SizedBox(width: 10),
         GestureDetector(
           onTap: _handleSave,
           behavior: HitTestBehavior.opaque,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
             child: Icon(
-              LucideIcons.bookmark,
-              size: 24,
-              color: _saved ? Colors.amber : Colors.grey,
+              _saved ? LucideIcons.bookmark : LucideIcons.bookmark,
+              size: 21,
+              color: _saved ? theme.colorScheme.primary : muted,
             ),
           ),
         ),

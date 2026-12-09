@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 
 import 'package:church_on_app/core/providers/profile_provider.dart';
+import 'package:church_on_app/core/widgets/kael_explain_sheet.dart';
 import '../data/community_service.dart';
 
 /// Can the signed-in user manage (edit/delete) this community/group?
@@ -60,6 +61,15 @@ Future<bool> showCommunityForm(
                     border: OutlineInputBorder()),
               ),
               const SizedBox(height: 12),
+              KaelDraftButton(
+                title: 'Kael AI community description',
+                prompt:
+                    'Write a one-paragraph description for a church community/group'
+                    '${nameCtrl.text.trim().isEmpty ? '' : ' named "${nameCtrl.text.trim()}"'}. '
+                    'Under 220 characters, warm and inviting, saying who it is for and what '
+                    'members do together. No markdown, no preamble.',
+                onInsert: (text) => setLocal(() => descCtrl.text = text),
+              ),
               TextField(
                 controller: descCtrl,
                 maxLines: 3,
@@ -212,6 +222,15 @@ Future<bool> showGroupForm(
                     border: OutlineInputBorder()),
               ),
               const SizedBox(height: 12),
+              KaelDraftButton(
+                title: 'Kael AI group description',
+                prompt:
+                    'Write a short description for a church group'
+                    '${titleCtrl.text.trim().isEmpty ? '' : ' named "${titleCtrl.text.trim()}"'}. '
+                    'Under 200 characters: what the group does and when members connect. '
+                    'No markdown, no preamble.',
+                onInsert: (text) => setLocal(() => subCtrl.text = text),
+              ),
               TextField(
                 controller: subCtrl,
                 textCapitalization: TextCapitalization.sentences,

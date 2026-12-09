@@ -32,7 +32,9 @@ class ProfileDeepLinkHandlerScreen extends ConsumerWidget {
           onPressed: () => Navigator.of(context).maybePop(),
         ),
       ),
-      body: ref.watch(_publicProfileProvider(userId)).when(
+      body: ref
+          .watch(_publicProfileProvider(userId))
+          .when(
             data: (data) => _buildProfile(context, ref, data),
             loading: () => const Center(child: CircularProgressIndicator()),
             error: (e, _) => _buildError(context, e.toString()),
@@ -40,7 +42,11 @@ class ProfileDeepLinkHandlerScreen extends ConsumerWidget {
     );
   }
 
-  Widget _buildProfile(BuildContext context, WidgetRef ref, Map<String, dynamic>? data) {
+  Widget _buildProfile(
+    BuildContext context,
+    WidgetRef ref,
+    Map<String, dynamic>? data,
+  ) {
     if (data == null) return _buildError(context, 'User not found.');
 
     final current = ref.watch(profileProvider).value;
@@ -58,14 +64,24 @@ class ProfileDeepLinkHandlerScreen extends ConsumerWidget {
         Center(
           child: CircleAvatar(
             radius: 48,
-            backgroundColor: Theme.of(context).colorScheme.primary.withValues(alpha: 0.15),
+            backgroundColor: Theme.of(
+              context,
+            ).colorScheme.primary.withValues(alpha: 0.15),
             child: avatar.isEmpty
                 ? Text(
                     name.isNotEmpty ? name[0].toUpperCase() : 'U',
-                    style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
+                    style: const TextStyle(
+                      fontSize: 28,
+                      fontWeight: FontWeight.bold,
+                    ),
                   )
                 : ClipOval(
-                    child: AppImage(avatar, width: 96, height: 96, fit: BoxFit.cover),
+                    child: AppImage(
+                      avatar,
+                      width: 96,
+                      height: 96,
+                      fit: BoxFit.cover,
+                    ),
                   ),
           ),
         ),
@@ -80,7 +96,11 @@ class ProfileDeepLinkHandlerScreen extends ConsumerWidget {
         Center(
           child: Text(
             role,
-            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Theme.of(context).colorScheme.primary),
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: Theme.of(context).colorScheme.primary,
+            ),
           ),
         ),
         if (churchName.isNotEmpty) ...[
@@ -89,7 +109,12 @@ class ProfileDeepLinkHandlerScreen extends ConsumerWidget {
             child: Text(
               churchName,
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 14, color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6)),
+              style: TextStyle(
+                fontSize: 14,
+                color: Theme.of(
+                  context,
+                ).colorScheme.onSurface.withValues(alpha: 0.6),
+              ),
             ),
           ),
         ],
@@ -97,14 +122,20 @@ class ProfileDeepLinkHandlerScreen extends ConsumerWidget {
         Card(
           elevation: 0,
           color: Theme.of(context).colorScheme.surface,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
           child: Padding(
             padding: const EdgeInsets.all(16),
             child: Row(
               children: [
                 _stat(context, 'Coins', (data['coins'] ?? 0).toString()),
                 const SizedBox(width: 12),
-                _stat(context, 'Level', (data['level'] ?? 'Beginner').toString()),
+                _stat(
+                  context,
+                  'Level',
+                  (data['level'] ?? 'Beginner').toString(),
+                ),
                 const SizedBox(width: 12),
                 Expanded(child: _FollowCounts(userId: data['id'].toString())),
               ],
@@ -112,7 +143,8 @@ class ProfileDeepLinkHandlerScreen extends ConsumerWidget {
           ),
         ),
         const SizedBox(height: 16),
-        if (current == null || current.id != data['id']) _FollowButton(userId: data['id'].toString()),
+        if (current == null || current.id != data['id'])
+          _FollowButton(userId: data['id'].toString()),
         const SizedBox(height: 24),
         _buildPostsSection(context, ref, data['id']?.toString() ?? ''),
         const SizedBox(height: 24),
@@ -127,7 +159,10 @@ class ProfileDeepLinkHandlerScreen extends ConsumerWidget {
           Center(
             child: TextButton.icon(
               onPressed: () {
-                Navigator.push(context, MaterialPageRoute(builder: (_) => const ProfileScreen()));
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const ProfileScreen()),
+                );
               },
               icon: const Icon(Icons.person),
               label: const Text('My Profile'),
@@ -138,12 +173,23 @@ class ProfileDeepLinkHandlerScreen extends ConsumerWidget {
     );
   }
 
-  Widget _buildPostsSection(BuildContext context, WidgetRef ref, String userId) {
+  Widget _buildPostsSection(
+    BuildContext context,
+    WidgetRef ref,
+    String userId,
+  ) {
     final postsAsync = ref.watch(_memberPostsProvider(userId));
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text('POSTS', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, letterSpacing: 0.5)),
+        const Text(
+          'POSTS',
+          style: TextStyle(
+            fontSize: 16,
+            fontWeight: FontWeight.bold,
+            letterSpacing: 0.5,
+          ),
+        ),
         const SizedBox(height: 16),
         postsAsync.when(
           data: (posts) {
@@ -157,11 +203,18 @@ class ProfileDeepLinkHandlerScreen extends ConsumerWidget {
                 ),
                 child: Column(
                   children: [
-                    Icon(LucideIcons.messageSquare, size: 32, color: Colors.grey.shade400),
+                    Icon(
+                      LucideIcons.messageSquare,
+                      size: 32,
+                      color: Colors.grey.shade400,
+                    ),
                     const SizedBox(height: 8),
                     Text(
                       'No posts yet. Share what God is doing in your life on the Connect tab!',
-                      style: TextStyle(color: Colors.grey.shade500, fontSize: 12),
+                      style: TextStyle(
+                        color: Colors.grey.shade500,
+                        fontSize: 12,
+                      ),
                       textAlign: TextAlign.center,
                     ),
                   ],
@@ -206,19 +259,28 @@ class ProfileDeepLinkHandlerScreen extends ConsumerWidget {
     return Expanded(
       child: Column(
         children: [
-          Text(value,
-              maxLines: 1,
-              softWrap: false,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+          Text(
+            value,
+            maxLines: 1,
+            softWrap: false,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+          ),
           const SizedBox(height: 4),
-          Text(label,
-              maxLines: 1,
-              softWrap: false,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6))),
+          Text(
+            label,
+            maxLines: 1,
+            softWrap: false,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 12,
+              color: Theme.of(
+                context,
+              ).colorScheme.onSurface.withValues(alpha: 0.6),
+            ),
+          ),
         ],
       ),
     );
@@ -256,41 +318,54 @@ class _FollowCounts extends ConsumerWidget {
       builder: (context, snap) {
         final followers = snap.data?['followers'] ?? 0;
         final following = snap.data?['following'] ?? 0;
-        return Row(children: [
-          Expanded(
-            child: GestureDetector(
-              onTap: () => context.push('/followers/$userId'),
-              child: _stat(context, 'Followers', '$followers'),
+        return Row(
+          children: [
+            Expanded(
+              child: GestureDetector(
+                onTap: () => context.push('/followers/$userId'),
+                child: _stat(context, 'Followers', '$followers'),
+              ),
             ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: GestureDetector(
-              onTap: () =>
-                  context.push('/followers/$userId?tab=following'),
-              child: _stat(context, 'Following', '$following'),
+            const SizedBox(width: 8),
+            Expanded(
+              child: GestureDetector(
+                onTap: () => context.push('/followers/$userId?tab=following'),
+                child: _stat(context, 'Following', '$following'),
+              ),
             ),
-          ),
-        ]);
+          ],
+        );
       },
     );
   }
+
   Widget _stat(BuildContext context, String label, String value) {
-    return Column(children: [
-      Text(value,
+    return Column(
+      children: [
+        Text(
+          value,
           maxLines: 1,
           softWrap: false,
           overflow: TextOverflow.ellipsis,
           textAlign: TextAlign.center,
-          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-      const SizedBox(height: 2),
-      Text(label,
+          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          label,
           maxLines: 1,
           softWrap: false,
           overflow: TextOverflow.ellipsis,
           textAlign: TextAlign.center,
-          style: TextStyle(fontSize: 11, color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6))),
-    ]);
+          style: TextStyle(
+            fontSize: 11,
+            color: Theme.of(
+              context,
+            ).colorScheme.onSurface.withValues(alpha: 0.6),
+          ),
+        ),
+      ],
+    );
   }
 }
 
@@ -309,44 +384,104 @@ class _FollowButtonState extends ConsumerState<_FollowButton> {
     super.initState();
     _check();
   }
+
   Future<void> _check() async {
     final f = await ref.read(followServiceProvider).isFollowing(widget.userId);
-    if (mounted) setState(() { _following = f; _loading = false; });
+    if (mounted) {
+      setState(() {
+        _following = f;
+        _loading = false;
+      });
+    }
   }
+
   @override
   Widget build(BuildContext context) {
-    if (_loading) return const SizedBox(height: 44, child: Center(child: CircularProgressIndicator(strokeWidth: 2)));
+    if (_loading) {
+      return const SizedBox(
+        height: 44,
+        child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+      );
+    }
     return SizedBox(
       width: double.infinity,
       child: FilledButton.icon(
         onPressed: () async {
           setState(() => _loading = true);
-          final now = await ref.read(followServiceProvider).toggleFollow(widget.userId);
-          if (mounted) setState(() { _following = now; _loading = false; });
+          final now = await ref
+              .read(followServiceProvider)
+              .toggleFollow(widget.userId);
+          if (mounted) {
+            setState(() {
+              _following = now;
+              _loading = false;
+            });
+          }
         },
         icon: Icon(_following ? Icons.check : Icons.person_add, size: 18),
         label: Text(_following ? "Following" : "Follow"),
-        style: FilledButton.styleFrom(backgroundColor: _following ? Colors.grey.shade300 : Theme.of(context).primaryColor, foregroundColor: _following ? Colors.black87 : Colors.white),
+        style: FilledButton.styleFrom(
+          backgroundColor: _following
+              ? Colors.grey.shade300
+              : Theme.of(context).primaryColor,
+          foregroundColor: _following ? Colors.black87 : Colors.white,
+        ),
       ),
     );
   }
 }
 
-final _publicProfileProvider = FutureProvider.family<Map<String, dynamic>?, String>((ref, userId) async {
+final _publicProfileProvider = FutureProvider.family<Map<String, dynamic>?, String>((
+  ref,
+  userId,
+) async {
   if (userId.isEmpty) return null;
   final client = Supabase.instance.client;
-  final profile = await client
-      .from('profiles')
-      .select('id, full_name, avatar_url, role, coins, level, tenant_id')
-      .eq('id', userId)
-      .maybeSingle();
+  Map<String, dynamic>? profile;
+
+  // The RPCs are granted to `authenticated` only. Calling them with the anon
+  // key only produces 401/42501 noise, so skip straight to nothing when signed out.
+  if (client.auth.currentUser == null) return null;
+
+  // Public card (name/avatar/role) via SECURITY DEFINER RPC — works even when
+  // row-level profile SELECT is tenant-restricted.
+  try {
+    final card = await client.rpc(
+      'get_public_profile_cards',
+      params: {
+        'p_user_ids': [userId],
+      },
+    );
+    if (card is List && card.isNotEmpty && card.first is Map) {
+      profile = Map<String, dynamic>.from(card.first as Map);
+    }
+  } catch (_) {
+    // RPC may not exist in older environments; fall back below.
+  }
+
+  // Best-effort enrich with fields visible under RLS (own/same-tenant/staff).
+  try {
+    final direct = await client
+        .from('profiles')
+        .select('id, full_name, avatar_url, role, coins, level, tenant_id')
+        .eq('id', userId)
+        .maybeSingle();
+    if (direct != null) {
+      profile = {...?profile, ...Map<String, dynamic>.from(direct)};
+    }
+  } catch (_) {}
+
   if (profile == null) return null;
 
   final tenantId = profile['tenant_id'];
   String? tenantName;
   if (tenantId != null) {
     try {
-      final tenant = await client.from('tenants').select('name').eq('id', tenantId).maybeSingle();
+      final tenant = await client
+          .from('tenants')
+          .select('name')
+          .filter('id::text', 'eq', tenantId.toString())
+          .maybeSingle();
       tenantName = tenant?['name'] as String?;
     } catch (_) {
       // tenant_id may be text or the tenant may not exist
@@ -356,7 +491,10 @@ final _publicProfileProvider = FutureProvider.family<Map<String, dynamic>?, Stri
   return {...profile, 'tenant_name': tenantName};
 });
 
-final _memberPostsProvider = FutureProvider.family<List<SocialPost>, String>((ref, userId) async {
+final _memberPostsProvider = FutureProvider.family<List<SocialPost>, String>((
+  ref,
+  userId,
+) async {
   if (userId.isEmpty) return const [];
   return ref.read(socialServiceProvider).fetchUserPosts(userId);
 });

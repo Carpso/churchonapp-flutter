@@ -8,16 +8,14 @@ class SosAlertService {
 
   SosAlertService(this._client);
 
-  /// Request location permission and return current position.
+  /// Return current position if location permission is already granted.
+  /// Permission must be requested from the UI (with prominent disclosure) before
+  /// triggering SOS; we never request here to avoid a disclosure-less prompt.
   Future<Position?> _getCurrentLocation() async {
-    var status = await Permission.location.status;
-
+    final status = await Permission.location.status;
     if (!status.isGranted) {
-      status = await Permission.location.request();
-      if (!status.isGranted) {
-        debugPrint('[SosAlertService] Location permission denied');
-        return null;
-      }
+      debugPrint('[SosAlertService] Location permission not granted; sending SOS without coordinates');
+      return null;
     }
 
     try {

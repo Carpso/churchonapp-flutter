@@ -676,6 +676,7 @@ final myQuizRankProvider = FutureProvider<String>((ref) async {
 final canManageQuizContentProvider =
     FutureProvider.autoDispose<bool>((ref) async {
   final client = Supabase.instance.client;
+  if (client.auth.currentUser == null) return false;
   try {
     final res = await client.rpc('can_manage_quiz_content');
     final data = res is Map<String, dynamic> ? res : <String, dynamic>{};

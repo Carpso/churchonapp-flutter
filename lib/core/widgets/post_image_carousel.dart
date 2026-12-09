@@ -44,9 +44,7 @@ class _PostImageCarouselState extends State<PostImageCarousel> {
   }
 
   Future<void> _resolveImages() async {
-    final resolved = await Future.wait(
-      widget.images.map(R2Service.resolveReadUrl),
-    );
+    final resolved = widget.images.map(R2Service.resolveReadUrl).toList();
     if (!mounted) return;
     setState(() => _displayImages = resolved);
     for (var i = 0; i < resolved.length; i++) {
@@ -214,9 +212,7 @@ class _FullScreenGalleryState extends State<_FullScreenGallery> {
   }
 
   Future<void> _resolveImages() async {
-    final resolved = await Future.wait(
-      widget.images.map(R2Service.resolveReadUrl),
-    );
+    final resolved = widget.images.map(R2Service.resolveReadUrl).toList();
     if (mounted) setState(() => _displayImages = resolved);
   }
 

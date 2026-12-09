@@ -612,8 +612,13 @@ class PvPService {
 
   /// Sweep stale invites (refunds inviters). Call when opening the PvP screen.
   Future<int> expireStaleInvites() async {
+    if (_client.auth.currentUser == null) return 0;
     try {
-      final res = await _client.rpc('expire_stale_pvp_invites');
+      // Server requires the invite lifetime in minutes (matches the 30-minute invite window).
+      final res = await _client.rpc(
+        'expire_stale_pvp_invites',
+        params: {'p_minutes': 30},
+      );
       return res is int ? res : 0;
     } catch (e) {
       debugPrint('[PvP] expireStaleInvites error: $e');

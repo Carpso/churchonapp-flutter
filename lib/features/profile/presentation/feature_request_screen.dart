@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:church_on_app/core/widgets/kael_explain_sheet.dart';
 
 final _categories = ['UI/UX', 'Payment', 'Content', 'Other'];
 final _priorities = ['Low', 'Medium', 'High'];
@@ -120,6 +121,20 @@ class _FeatureRequestScreenState extends ConsumerState<FeatureRequestScreen> {
                 children: [
                   _buildField('Title', _titleController, 'e.g. Dark mode support'),
                   const SizedBox(height: 20),
+                  KaelDraftButton(
+                    label: 'Draft the description',
+                    title: 'Kael AI feature request',
+                    prompt:
+                        'Write a clear feature request for a church management app'
+                        '${_titleController.text.trim().isEmpty ? '' : ' called "${_titleController.text.trim()}"'}'
+                        ' in the $_selectedCategory area, $_selectedPriority priority. '
+                        'Under 500 characters: the problem, the suggested behaviour, and who benefits. '
+                        'Plain text, no markdown, no preamble, no invented statistics.',
+                    onInsert: (text) {
+                      _descriptionController.text = text;
+                      setState(() {});
+                    },
+                  ),
                   _buildField('Description', _descriptionController,
                       'Describe your feature idea in detail...',
                       maxLines: 5),

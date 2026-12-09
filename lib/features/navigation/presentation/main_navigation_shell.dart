@@ -54,10 +54,9 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       ref.read(profileNotificationServiceProvider).init();
       // Activate session guard (remote-config inactivity lockout)
-      final timeoutMinutes = widgetRemoteConfig(ref).getInt(
-        'session_inactivity_minutes',
-        30,
-      );
+      final timeoutMinutes = widgetRemoteConfig(
+        ref,
+      ).getInt('session_inactivity_minutes', 30);
       ref
           .read(sessionGuardProvider)
           .startMonitoring(
@@ -68,20 +67,26 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
       ref.read(offlineServiceProvider).startAutoSync();
       // Tiered app-open streak bonus (5/10/20/30 by day bucket, once per day)
       final coinsSvc = ref.read(coinsServiceProvider);
-      final streakCount = ref.read(profileProvider).asData?.value?.streakCount ?? 0;
-      coinsSvc.collectAppOpenStreakReward(streakCount).then((earned) {
-        if (earned > 0) {
-          ref
-              .read(userActivityServiceProvider)
-              .logActivity(
-                type: ActivityType.coinCollected,
-                description: 'App-open streak reward',
-                coinsEarned: earned,
-              );
-        }
-      }).catchError((e) {
-        debugPrint('Streak reward auto-collect failed: $e');
-      });
+      final streakCount =
+          ref.read(profileProvider).asData?.value?.streakCount ?? 0;
+      coinsSvc
+          .collectAppOpenStreakReward(streakCount)
+          .then((earned) {
+            if (earned > 0) {
+              ref
+                  .read(userActivityServiceProvider)
+                  .logActivity(
+                    type: ActivityType.coinCollected,
+                    description: 'App-open streak reward',
+                    coinsEarned: earned,
+                  );
+            }
+          })
+          .catchError((e) {
+            final msg = e.toString();
+            if (msg.contains('Not authenticated')) return;
+            debugPrint('Streak reward auto-collect failed: $msg');
+          });
     });
   }
 
@@ -159,7 +164,8 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
     // Handle Location Tracking based on Work Mode OR driver on-duty
     ref.listen<AsyncValue<UserProfile?>>(profileProvider, (previous, next) {
       if (next.hasValue && next.value != null) {
-        final isWorkOn = next.value!.isWorkMode || next.value!.driverStatus == 'online';
+        final isWorkOn =
+            next.value!.isWorkMode || next.value!.driverStatus == 'online';
         if (isWorkOn) {
           ref.read(locationTrackerProvider).startTracking();
         } else {
@@ -212,21 +218,29 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
             },
             child: Stack(
               children: [
-                if (isWide) _buildWideLayout(context) else widget.navigationShell,
+                if (isWide)
+                  _buildWideLayout(context)
+                else
+                  widget.navigationShell,
                 ValueListenableBuilder<GlobalMediaState>(
                   valueListenable: globalMediaPlayerController.state,
                   builder: (context, mediaState, _) {
-                    final bool hasMedia = mediaState.isPlaying || mediaState.title.isNotEmpty;
+                    final bool hasMedia =
+                        mediaState.isPlaying || mediaState.title.isNotEmpty;
                     return AnimatedPositioned(
                       duration: const Duration(milliseconds: 300),
                       curve: Curves.easeInOut,
                       left: isWide ? 80 : 0,
                       right: 0,
-                      bottom: isVisible ? 0 : -80, // Animate out with the nav bar
+                      bottom: isVisible
+                          ? 0
+                          : -80, // Animate out with the nav bar
                       child: AnimatedOpacity(
                         duration: const Duration(milliseconds: 200),
                         opacity: hasMedia ? 1.0 : 0.0,
-                        child: hasMedia ? const GlobalMediaPlayer() : const SizedBox.shrink(),
+                        child: hasMedia
+                            ? const GlobalMediaPlayer()
+                            : const SizedBox.shrink(),
                       ),
                     );
                   },
@@ -258,11 +272,31 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
                         child: Row(
                           mainAxisAlignment: MainAxisAlignment.spaceAround,
                           children: [
-                            _buildNavItem(0, LucideIcons.home, context.tr('Home')),
-                            _buildNavItem(1, LucideIcons.video, context.tr('Sermons')),
-                            _buildNavItem(2, LucideIcons.hand, context.tr('Give')),
-                            _buildNavItem(3, LucideIcons.users, context.tr('Connect')),
-                            _buildNavItem(4, LucideIcons.user, context.tr('Profile')),
+                            _buildNavItem(
+                              0,
+                              LucideIcons.home,
+                              context.tr('Home'),
+                            ),
+                            _buildNavItem(
+                              1,
+                              LucideIcons.video,
+                              context.tr('Sermons'),
+                            ),
+                            _buildNavItem(
+                              2,
+                              LucideIcons.hand,
+                              context.tr('Give'),
+                            ),
+                            _buildNavItem(
+                              3,
+                              LucideIcons.users,
+                              context.tr('Connect'),
+                            ),
+                            _buildNavItem(
+                              4,
+                              LucideIcons.user,
+                              context.tr('Profile'),
+                            ),
                           ],
                         ),
                       ),
@@ -300,7 +334,8 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
                     "assets/app_logo.png",
                     width: 36,
                     height: 36,
-                    errorBuilder: (c, e, s) => const Icon(Icons.church, size: 32),
+                    errorBuilder: (c, e, s) =>
+                        const Icon(Icons.church, size: 32),
                   ),
                 ),
               ),
@@ -309,10 +344,22 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
                   : NavigationRailLabelType.all,
               destinations: [
                 _buildRailDestination(0, LucideIcons.home, context.tr('Home')),
-                _buildRailDestination(1, LucideIcons.video, context.tr('Sermons')),
+                _buildRailDestination(
+                  1,
+                  LucideIcons.video,
+                  context.tr('Sermons'),
+                ),
                 _buildRailDestination(2, LucideIcons.hand, context.tr('Give')),
-                _buildRailDestination(3, LucideIcons.users, context.tr('Connect')),
-                _buildRailDestination(4, LucideIcons.user, context.tr('Profile')),
+                _buildRailDestination(
+                  3,
+                  LucideIcons.users,
+                  context.tr('Connect'),
+                ),
+                _buildRailDestination(
+                  4,
+                  LucideIcons.user,
+                  context.tr('Profile'),
+                ),
               ],
             ),
           ),
@@ -332,7 +379,11 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
     );
   }
 
-  NavigationRailDestination _buildRailDestination(int index, IconData icon, String label) {
+  NavigationRailDestination _buildRailDestination(
+    int index,
+    IconData icon,
+    String label,
+  ) {
     final theme = Theme.of(context);
     return NavigationRailDestination(
       icon: Icon(icon, size: 22),
@@ -345,7 +396,7 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
     final bool isActive = widget.navigationShell.currentIndex == index;
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    
+
     return Expanded(
       child: Semantics(
         label: "$label tab",
@@ -362,14 +413,21 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
               children: [
                 AnimatedContainer(
                   duration: const Duration(milliseconds: 200),
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 4,
+                  ),
                   decoration: BoxDecoration(
-                    color: isActive ? theme.primaryColor.withValues(alpha: 0.15) : Colors.transparent,
+                    color: isActive
+                        ? theme.primaryColor.withValues(alpha: 0.15)
+                        : Colors.transparent,
                     borderRadius: BorderRadius.circular(20),
                   ),
                   child: Icon(
                     icon,
-                    color: isActive ? theme.primaryColor : scheme.onSurface.withValues(alpha: 0.4),
+                    color: isActive
+                        ? theme.primaryColor
+                        : scheme.onSurface.withValues(alpha: 0.4),
                     size: 22,
                   ),
                 ),
@@ -381,7 +439,9 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: isActive ? FontWeight.w900 : FontWeight.w500,
-                    color: isActive ? theme.primaryColor : scheme.onSurface.withValues(alpha: 0.4),
+                    color: isActive
+                        ? theme.primaryColor
+                        : scheme.onSurface.withValues(alpha: 0.4),
                     letterSpacing: 0.2,
                   ),
                 ),

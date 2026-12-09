@@ -20,6 +20,19 @@ class UnifiedStreamService {
 
   UnifiedStreamService(this._client);
 
+  /// True when there is a signed-in session to make RPCs with.
+  ///
+  /// The streaming RPCs are granted to `authenticated` only (anon is revoked on
+  /// purpose — they expose a tenant's plan and usage). Calling them from a
+  /// signed-out browser tab therefore produced a stream of console noise that
+  /// looked like a permissions bug:
+  ///
+  ///   401 / 42501 "permission denied for function get_streaming_entitlement"
+  ///
+  /// It is not a grants problem, it is simply an anonymous caller. Guarding here
+  /// keeps the logs honest and skips a guaranteed-to-fail round trip.
+  bool get _hasSession => _client.auth.currentSession != null;
+
   /// Get streaming config for a church
   Future<StreamingConfig> getStreamingConfig(String tenantId) async {
     final result = await _client
@@ -51,13 +64,15 @@ class UnifiedStreamService {
     // against max_concurrent_streams and every future attempt is blocked with
     // "Maximum concurrent streams reached" — the classic "streaming stopped
     // working out of nowhere" symptom.
-    try {
-      await _client.rpc(
-        'expire_stale_live_streams',
-        params: {'p_church_id': tenantId},
-      );
-    } catch (e) {
-      debugPrint('Stale stream expiry failed (non-fatal): $e');
+    if (_hasSession) {
+      try {
+        await _client.rpc(
+          'expire_stale_live_streams',
+          params: {'p_church_id': tenantId},
+        );
+      } catch (e) {
+        debugPrint('Stale stream expiry failed (non-fatal): $e');
+      }
     }
 
     // Check weekly minutes.
@@ -127,6 +142,9 @@ class UnifiedStreamService {
   /// triggers are the hard gate; a transient network error must never lock a
   /// paying church out of its own studio.
   Future<StreamingEntitlement?> fetchStreamingEntitlement(String tenantId) async {
+    // Signed out → no entitlement can exist. Skip the RPC (it is granted to
+    // `authenticated` only) instead of logging a 42501 permission error.
+    if (!_hasSession) return null;
     try {
       final res = await _client
           .rpc('get_streaming_entitlement', params: {'p_church_id': tenantId});
@@ -157,6 +175,9 @@ class UnifiedStreamService {
 
   /// Get streaming usage for a church (this week)
   Future<StreamingUsage> getStreamingUsage(String tenantId) async {
+    // Signed out → `get_streaming_usage` would 401. Return the neutral value
+    // without a round trip.
+    if (!_hasSession) return StreamingUsage(tenantId: tenantId);
     try {
       final result = await _client
           .rpc('get_streaming_usage', params: {'p_church_id': tenantId});
@@ -293,7 +314,7 @@ class UnifiedStreamService {
           'audio_only': audioOnly ? 'true' : 'false',
         },
       },
-      headers: _cloudflareHeaders(),
+      headers: await _cloudflareHeaders(),
     );
 
     if (response.data == null) {
@@ -312,33 +333,56 @@ class UnifiedStreamService {
     final webRtc = (data['webRTC'] as Map?)?.cast<String, dynamic>() ?? <String, dynamic>{};
     final whipUrl = webRtc['url'] as String?;
 
-    final result = await _client
-        .from('live_streams')
-        .insert({
-          'church_id': config.tenantId,
-          'title': title,
-          'description': description,
-          'status': scheduledAt != null ? 'scheduled' : 'live',
-          'scheduled_at': scheduledAt?.toIso8601String(),
-          'started_at': scheduledAt == null ? DateTime.now().toIso8601String() : null,
-          'streaming_backend': 'cloudflare',
-          'cloudflare_stream_id': streamId,
-          'rtmp_url': rtmpUrl,
-          'stream_key': streamKey,
-          'hls_url': hlsUrl.isEmpty ? null : hlsUrl,
-          'dash_url': dashUrl.isEmpty ? null : dashUrl,
-          'preview_url': previewUrl,
-          'whip_url': whipUrl,
-          'is_audio_only': audioOnly,
-          if (thumbnailUrl != null && thumbnailUrl.isNotEmpty)
-            'thumbnail_url': thumbnailUrl,
-          'created_by': _client.auth.currentUser?.id,
-        })
-        // NOT `.select()` (= RETURNING *): the credentials columns
-        // (stream_key/rtmp_url/whip_url) are deliberately not SELECT-granted, so
-        // a star select fails with 42501. `id` is all we need here.
-        .select('id')
-        .single();
+    late final Map<String, dynamic> result;
+    try {
+      result = await _client
+          .from('live_streams')
+          .insert({
+            'church_id': config.tenantId,
+            'title': title,
+            'description': description,
+            'status': scheduledAt != null ? 'scheduled' : 'live',
+            'scheduled_at': scheduledAt?.toIso8601String(),
+            'started_at': scheduledAt == null ? DateTime.now().toIso8601String() : null,
+            'streaming_backend': 'cloudflare',
+            'cloudflare_stream_id': streamId,
+            'rtmp_url': rtmpUrl,
+            'stream_key': streamKey,
+            'hls_url': hlsUrl.isEmpty ? null : hlsUrl,
+            'dash_url': dashUrl.isEmpty ? null : dashUrl,
+            'preview_url': previewUrl,
+            'whip_url': whipUrl,
+            'is_audio_only': audioOnly,
+            if (thumbnailUrl != null && thumbnailUrl.isNotEmpty)
+              'thumbnail_url': thumbnailUrl,
+            'created_by': _client.auth.currentUser?.id,
+          })
+          // NOT `.select()` (= RETURNING *): the credentials columns
+          // (stream_key/rtmp_url/whip_url) are deliberately not SELECT-granted, so
+          // a star select fails with 42501. `id` is all we need here.
+          .select('id')
+          .single();
+    } catch (e) {
+      final raw = e.toString();
+      if (raw.contains('23505') ||
+          raw.contains('ux_live_streams_one_live_per_church') ||
+          raw.contains('duplicate key')) {
+        // Race: another leader started at the same moment. Best-effort disable
+        // the orphaned CF input we just created, then surface a friendly error.
+        if (streamId.isNotEmpty) {
+          try {
+            await _client.functions.invoke(
+              'cloudflare-stream',
+              body: {'action': 'disable_live_input', 'inputId': streamId},
+              headers: await _cloudflareHeaders(),
+            );
+          } catch (_) {}
+        }
+        throw StreamLimitException(
+            'Another stream is already live for this church. Only one live stream is allowed at a time.');
+      }
+      rethrow;
+    }
 
     return StreamResult(
       streamId: result['id'],
@@ -359,6 +403,7 @@ class UnifiedStreamService {
   /// hitting the unique index.
   Future<Map<String, dynamic>?> findActiveStreamForChurch(String churchId) async {
     if (churchId.isEmpty) return null;
+    if (!_hasSession) return null;
     try {
       final res = await _client.rpc(
         'get_active_stream_for_church',
@@ -410,7 +455,7 @@ class UnifiedStreamService {
         await _client.functions.invoke(
           'cloudflare-stream',
           body: {'action': 'disable_live_input', 'input_id': inputId},
-          headers: _cloudflareHeaders(),
+          headers: await _cloudflareHeaders(),
         );
       } catch (e) {
         debugPrint('[Stream] Failed to disable stopped input (non-fatal): $e');
@@ -430,7 +475,7 @@ class UnifiedStreamService {
         'action': 'archive_recording',
         'stream_id': streamId,
       },
-      headers: _cloudflareHeaders(),
+      headers: await _cloudflareHeaders(),
     );
     final data = response.data;
     if (data is Map) return Map<String, dynamic>.from(data);
@@ -510,7 +555,7 @@ class UnifiedStreamService {
             'action': 'disable_live_input',
             'input_id': stream['cloudflare_stream_id'],
           },
-          headers: _cloudflareHeaders(),
+          headers: await _cloudflareHeaders(),
         );
       } catch (e) {
         debugPrint('[Stream] Failed to disable live input (non-fatal): $e');
@@ -565,7 +610,7 @@ class UnifiedStreamService {
               'stream_id': stream['id']?.toString(),
               'video_id': videoUid,
             },
-            headers: _cloudflareHeaders(),
+            headers: await _cloudflareHeaders(),
           );
         }
 
@@ -677,7 +722,7 @@ class UnifiedStreamService {
             'action': 'get_analytics',
             'input_id': stream['cloudflare_stream_id'],
           },
-          headers: _cloudflareHeaders(),
+          headers: await _cloudflareHeaders(),
         );
 
         if (response.data != null) {
@@ -701,12 +746,26 @@ class UnifiedStreamService {
     );
   }
 
-  /// Belt-and-braces: attach the current access token explicitly. On stale
-  /// sessions functions.invoke may omit the Authorization header and the edge
-  /// function answers 401 → surfaced as an opaque "authentication error".
-  Map<String, String>? _cloudflareHeaders() {
-    final token = _client.auth.currentSession?.accessToken;
-    if (token == null || token.isEmpty) return null;
+  /// Belt-and-braces: attach the current access token explicitly — but only
+  /// after making sure it is FRESH. Reading `currentSession.accessToken`
+  /// synchronously can hand back an expired token (session restored from
+  /// storage, refresh not yet run); the Edge Function's `getUser(token)`
+  /// then 401s and the studio told a fully signed-in broadcaster/viewer to
+  /// "sign in again" (2026-12-09). Refresh first when expired.
+  Future<Map<String, String>?> _cloudflareHeaders() async {
+    var session = _client.auth.currentSession;
+    if (session == null) return null;
+    if (session.isExpired) {
+      try {
+        await _client.auth.refreshSession();
+      } catch (e) {
+        debugPrint('[Stream] session refresh before Edge call failed: $e');
+      }
+      session = _client.auth.currentSession;
+      if (session == null) return null;
+    }
+    final token = session.accessToken;
+    if (token.isEmpty) return null;
     return {'Authorization': 'Bearer $token'};
   }
 }
@@ -981,23 +1040,44 @@ class StreamingEntitlement {
   final bool isPaid;
   final int trialTotal;
   final int trialUsed;
+
+  /// COA-granted top-up minutes on top of the trial grant (20261288).
+  final int bonusMinutes;
   final int weeklyUsed;
   final int weeklyMax;
+
+  /// Server-computed gate when the RPC provides it (mirrors the DB triggers:
+  /// paid → weekly cap, unpaid → trial+bonus remaining). Null = compute locally.
+  final bool? serverCanStream;
 
   StreamingEntitlement({
     required this.configured,
     required this.isPaid,
     required this.trialTotal,
     required this.trialUsed,
+    this.bonusMinutes = 0,
     this.weeklyUsed = 0,
     this.weeklyMax = 0,
+    this.serverCanStream,
   });
 
-  int get trialRemaining =>
-      (trialTotal - trialUsed) > 0 ? (trialTotal - trialUsed) : 0;
+  int get trialTotalEffective => trialTotal + bonusMinutes;
 
-  /// Live streaming: paid, or trial minutes still on the meter.
-  bool get canStream => isPaid || trialRemaining > 0;
+  int get trialRemaining =>
+      (trialTotalEffective - trialUsed) > 0
+          ? (trialTotalEffective - trialUsed)
+          : 0;
+
+  int get weeklyRemaining =>
+      weeklyMax <= 0 ? 0 : (weeklyMax - weeklyUsed > 0 ? weeklyMax - weeklyUsed : 0);
+
+  /// Live streaming: server verdict when present, else paid-with-weekly-cap
+  /// or trial+bonus minutes remaining.
+  bool get canStream =>
+      serverCanStream ??
+      (isPaid
+          ? (weeklyMax <= 0 || weeklyUsed < weeklyMax)
+          : trialRemaining > 0);
 
   /// Uploading a replay: same gate as streaming (owner decision — trial
   /// minutes include uploads; once exhausted, a plan is required).
@@ -1013,8 +1093,10 @@ class StreamingEntitlement {
       isPaid: map['is_paid'] == true,
       trialTotal: asInt(map['trial_total']),
       trialUsed: asInt(map['trial_used']),
+      bonusMinutes: asInt(map['bonus_minutes']),
       weeklyUsed: asInt(map['weekly_used']),
       weeklyMax: asInt(map['weekly_max']),
+      serverCanStream: map['can_stream'] is bool ? map['can_stream'] as bool : null,
     );
   }
 }

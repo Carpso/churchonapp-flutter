@@ -381,7 +381,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    final tenant = ref.watch(currentTenantProvider);
+    // Watch only identity-affecting tenant fields. Watching the whole Tenant
+    // object rebuilt the entire home feed on every fresh instance (e.g.
+    // pull-to-refresh reload()), causing the post-login flicker. The object
+    // itself is read fresh at build time below.
+    ref.watch(
+      currentTenantProvider.select(
+        (t) => (t?.id, t?.type, t?.subscriptionEndsAt?.toIso8601String()),
+      ),
+    );
+    final tenant = ref.read(currentTenantProvider);
     final isExpired = tenant != null && tenant.isSubscriptionExpired;
     // Only the tenancy's OWNER TIER is ever asked to pay. Members and
     // non-owner leaders (assistant pastor/bishop, etc.) never see a paywall.
@@ -429,14 +438,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                             child: const LiveStreamIndicator(),
                           ),
                           const SizedBox(height: 20),
-                          Padding(
-                            key: _sectionKeys['actions'],
-                            padding: EdgeInsets.zero,
-                            child: const HomeQuickActions(),
-                          ),
-                          const SizedBox(height: 30),
+
+                          // Personalised welcome first, then today's Word, then
+                          // the church/streak cards, then the action grid.
+                          // (The greeting used to sit BELOW the action grid,
+                          // which made the top of Home feel anonymous.)
                           const HomeGreetingHeader(),
-                          const SizedBox(height: 20),
+                          const SizedBox(height: 18),
                           const HomeDailyVerse(),
                           const SizedBox(height: 20),
                           const HomeHeroCarousel(),
@@ -447,6 +455,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                           const SizedBox(height: 20),
                           if (tenant == null) const HomeSmartReminder(),
                           const SizedBox(height: 20),
+                          Padding(
+                            key: _sectionKeys['actions'],
+                            padding: EdgeInsets.zero,
+                            child: const HomeQuickActions(),
+                          ),
+                          const SizedBox(height: 30),
 
                           // Service priority per user feedback: latest sermon
                           // + events sit directly under quick actions.

@@ -282,7 +282,8 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
             .fold(0.0, (sum, item) => sum + (item.product.price * item.quantity));
         if (vendorItemTotal <= 0) continue;
 
-        final payoutRef = paymentReference ?? 'MKT-${DateTime.now().millisecondsSinceEpoch}-$vendorId';
+        final baseRef = paymentReference ?? 'MKT-${DateTime.now().millisecondsSinceEpoch}';
+        final payoutRef = '$baseRef-$vendorId';
         // ── Server-side settlement ──────────────────────────────────────
         // Enqueue a payout task anchored to the confirmed Lipila collection.
         // The settlement engine (webhook/cron) pays the seller's profile phone
@@ -307,7 +308,40 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     }
   }
 
+  Future<void> _preflightItems(List<CartItem> items) async {
+    final ids = items.map((e) => e.product.id).where((id) => id.isNotEmpty).toList();
+    if (ids.isEmpty) throw Exception('Your cart is empty.');
+    final rows = await Supabase.instance.client
+        .from('marketplace_items')
+        .select('id, name, price, status, stock, download_url')
+        .inFilter('id', ids);
+    final byId = <String, Map<String, dynamic>>{};
+    for (final row in (rows as List)) {
+      final m = Map<String, dynamic>.from(row as Map);
+      byId[m['id'].toString()] = m;
+    }
+    for (final item in items) {
+      final p = byId[item.product.id];
+      if (p == null) throw Exception('${item.product.name} is no longer available.');
+      final status = (p['status'] ?? 'active').toString();
+      if (status != 'active') throw Exception('${item.product.name} is no longer available.');
+      final stock = (p['stock'] as num?)?.toInt();
+      final isDigital = (p['download_url']?.toString().isNotEmpty ?? false);
+      if (!isDigital && stock != null && stock <= 0) {
+        throw Exception('${item.product.name} is out of stock.');
+      }
+      if (!isDigital && stock != null && item.quantity > stock) {
+        throw Exception('Only $stock left for ${item.product.name}.');
+      }
+      final currentPrice = (p['price'] as num?)?.toDouble();
+      if (currentPrice != null && currentPrice != item.product.price) {
+        throw Exception('Price changed for ${item.product.name}. Please review your cart.');
+      }
+    }
+  }
+
   Future<void> _placeOrder() async {
+    if (_isProcessing) return;
     final items = ref.read(cartProvider);
     if (items.isEmpty) return;
 
@@ -353,16 +387,22 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     try {
       final subtotal = ref.read(cartProvider.notifier).total;
       final fee = _platformFee;
-      final total = subtotal + fee;
+      final total = subtotal + fee + _deliveryFee;
 
       if (_paymentMethod == "card") {
         final supabase = Supabase.instance.client;
         final referenceId = const Uuid().v4();
 
-        setState(() {
-          _paymentPhase = _PaymentPhase.initiating;
-          _paymentStatusMessage = "Connecting to card payment gateway...";
-        });
+      setState(() {
+        _paymentPhase = _PaymentPhase.initiating;
+        _paymentStatusMessage = "Checking item availability...";
+      });
+      await _preflightItems(items);
+
+      setState(() {
+        _paymentPhase = _PaymentPhase.initiating;
+        _paymentStatusMessage = "Connecting to card payment gateway...";
+      });
 
         final response = await supabase.functions.invoke('lipila-card-collect', body: {
           "amount": total,
@@ -384,11 +424,16 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
             : {};
         final cardUrl = data['url'] as String?;
 
-        if (cardUrl != null && cardUrl.isNotEmpty) {
-          final uri = Uri.parse(cardUrl);
-          if (await canLaunchUrl(uri)) {
-            await launchUrl(uri, mode: LaunchMode.inAppWebView);
-          }
+        if (cardUrl == null || cardUrl.isEmpty) {
+          throw Exception('Card payment link was not returned. Please try again.');
+        }
+
+        final uri = Uri.parse(cardUrl);
+        final launched = await canLaunchUrl(uri)
+            ? await launchUrl(uri, mode: LaunchMode.inAppWebView)
+            : false;
+        if (!launched) {
+          throw Exception('Could not open secure card payment page. Please try again.');
         }
 
         setState(() {
@@ -408,7 +453,13 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
 
       setState(() {
         _paymentPhase = _PaymentPhase.initiating;
-        _paymentStatusMessage = "Connecting to Lipila Gateway...";
+        _paymentStatusMessage = "Checking item availability...";
+      });
+      await _preflightItems(items);
+
+      setState(() {
+        _paymentPhase = _PaymentPhase.initiating;
+        _paymentStatusMessage = "Connecting to Lenco Gateway...";
       });
 
       final response = await supabase.functions.invoke('lenco-collect', body: {
@@ -496,12 +547,15 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
         debugPrint('Checkout: Error parsing payment status: $e');
       }
 
-      // Check Lipila API status
+      // Check provider status (correct endpoint per payment method).
       try {
-        final statusResponse = await supabase.functions.invoke('lenco-collect', body: {
-          "action": "status",
-          "reference": referenceId,
-        });
+        final statusResponse = await supabase.functions.invoke(
+          isCard ? 'lipila-card-collect' : 'lenco-collect',
+          body: {
+            "action": "status",
+            "reference": referenceId,
+          },
+        );
 
         if (statusResponse.data != null) {
           final statusData = statusResponse.data is Map
@@ -589,26 +643,39 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     try {
       final orderService = ref.read(orderServiceProvider);
 
-      final orderId = await orderService.createOrder(
-        items: items.map((item) => {
-          'item_id': item.product.id,
-          'item_name': item.product.name,
-          'quantity': item.quantity,
-          'unit_price': item.product.price,
-          'total_price': item.product.price * item.quantity,
-          'vendor_id': item.product.vendorId,
-        }).toList(),
-        totalAmount: subtotal,
-        deliveryFee: _deliveryFee,
-        platformFee: fee,
-        paymentReference: paymentReference,
-        tenantId: tenantId,
-        shippingAddress: _deliveryMethod == 'carpso' ? _carpsoAddressCtrl.text.trim() : null,
-        contactPhone: _phoneCtrl.text.trim().isNotEmpty ? _phoneCtrl.text.trim() : null,
-        notes: _deliveryMethod == 'carpso'
-            ? 'Carpso Delivery to: ${_carpsoAddressCtrl.text.trim()}'
-            : null,
-      );
+      String? orderId;
+      Object? lastError;
+      for (var attempt = 0; attempt < 3; attempt++) {
+        try {
+          orderId = await orderService.createOrder(
+            items: items.map((item) => {
+              'item_id': item.product.id,
+              'item_name': item.product.name,
+              'quantity': item.quantity,
+              'unit_price': item.product.price,
+              'total_price': item.product.price * item.quantity,
+              'vendor_id': item.product.vendorId,
+            }).toList(),
+            totalAmount: subtotal,
+            deliveryFee: _deliveryFee,
+            platformFee: fee,
+            paymentReference: paymentReference,
+            tenantId: tenantId,
+            shippingAddress: _deliveryMethod == 'carpso' ? _carpsoAddressCtrl.text.trim() : null,
+            contactPhone: _phoneCtrl.text.trim().isNotEmpty ? _phoneCtrl.text.trim() : null,
+            notes: _deliveryMethod == 'carpso'
+                ? 'Carpso Delivery to: ${_carpsoAddressCtrl.text.trim()}'
+                : null,
+          );
+          break;
+        } catch (e) {
+          lastError = e;
+          if (attempt < 2) {
+            await Future.delayed(Duration(milliseconds: 700 * (attempt + 1)));
+          }
+        }
+      }
+      if (orderId == null) throw lastError ?? Exception('Order creation failed');
 
       // Disburse to seller only AFTER order is confirmed — for BOTH methods.
       // The old guard skipped this entirely for card payments, so sellers were
@@ -631,10 +698,14 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       }
     } catch (e) {
       if (mounted) {
+        final refText = (paymentReference != null && paymentReference.isNotEmpty)
+            ? ' Payment reference: $paymentReference. Keep this reference; support can reconcile it.'
+            : '';
         setState(() {
           _isProcessing = false;
           _isError = true;
-          _errorMessage = "Order creation failed: ${e.toString().replaceFirst('Exception: ', '')}";
+          _errorMessage =
+              "Payment was received but order recording failed: ${e.toString().replaceFirst('Exception: ', '')}.$refText";
         });
       }
     }

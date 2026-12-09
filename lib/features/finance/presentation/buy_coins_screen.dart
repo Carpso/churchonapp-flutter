@@ -248,21 +248,25 @@ class _BuyCoinsScreenState extends ConsumerState<BuyCoinsScreen> {
         recipientAccount: recipientAccount,
         onComplete: (success, txId) async {
           Navigator.pop(sheetCtx);
-          if (success && txId != null) {
+          if (!success || txId == null) return;
+          try {
             final service = ref.read(coinPurchaseServiceProvider);
             final result = await service.purchaseCoins(
               package: pkg,
               paymentRef: txId,
               paymentMethod: 'mobile_money',
             );
+            if (!mounted) return;
+            if (result.success) {
+              ref.invalidate(profileProvider);
+              PremiumToast.showSuccess(context, "${pkg.coins} Church Coins added to your balance!");
+              Navigator.pop(context);
+            } else {
+              PremiumToast.showError(context, "Payment succeeded but coins failed to credit: ${result.error}. Ref: $txId");
+            }
+          } catch (e) {
             if (mounted) {
-              if (result.success) {
-                ref.invalidate(profileProvider);
-                PremiumToast.showSuccess(context, "${pkg.coins} Church Coins added to your balance!");
-                Navigator.pop(context);
-              } else {
-                PremiumToast.showError(context, "Payment succeeded but coins failed to credit: ${result.error}");
-              }
+              PremiumToast.showError(context, "Payment received but coin credit failed. Ref: $txId");
             }
           }
         },

@@ -21,6 +21,7 @@ class RadioScreen extends ConsumerStatefulWidget {
 class _RadioScreenState extends ConsumerState<RadioScreen> with SingleTickerProviderStateMixin {
   late AnimationController _visualizerController;
   String _selectedStationName = "Radio Christian Voice";
+  String? _selectedStationId;
   List<RadioStation> _directory = const [];
   int _directoryIndex = 0;
 
@@ -438,10 +439,7 @@ class _RadioScreenState extends ConsumerState<RadioScreen> with SingleTickerProv
     );
   }
 
-  String _globalLabel() {
-    final stations = _directory;
-    return stations.isEmpty ? 'worldwide' : '${stations.length} stations';
-  }
+  String _globalLabel() => 'public directory';
 
   /// Stations whose stream failed to open this session. They are shown as
   /// "COMING SOON" instead of letting the user tap into a dead player.
@@ -460,12 +458,16 @@ class _RadioScreenState extends ConsumerState<RadioScreen> with SingleTickerProv
     if (!listEquals(playable.map((s) => s.id).toList(),
         _directory.map((s) => s.id).toList())) {
       _directory = playable;
-      var idx = _directory.indexWhere((s) => s.name == _selectedStationName);
+      var idx = _directory.indexWhere((s) => s.id == _selectedStationId || (_selectedStationId == null && s.name == _selectedStationName));
       if (idx < 0 && _directory.isNotEmpty) {
         _selectedStationName = _directory.first.name;
+        _selectedStationId = _directory.first.id;
         idx = 0;
       }
       _directoryIndex = math.max(0, math.min(idx, _directory.length - 1));
+      if (_directory.isNotEmpty) {
+        _selectedStationId ??= _directory[_directoryIndex].id;
+      }
     }
   }
 
@@ -487,7 +489,7 @@ class _RadioScreenState extends ConsumerState<RadioScreen> with SingleTickerProv
         _unavailable.contains(start.id) ? candidates.first : start;
     var attempts = 0;
     while (attempts < 3 && attempts < candidates.length) {
-      if (mounted) setState(() => _selectedStationName = current.name);
+      if (mounted) setState(() { _selectedStationName = current.name; _selectedStationId = current.id; });
       try {
         await service.playStation(current);
         if (mounted) setState(() => _unavailable.remove(current.id));
@@ -499,8 +501,8 @@ class _RadioScreenState extends ConsumerState<RadioScreen> with SingleTickerProv
         final next = candidates[(idx + 1) % candidates.length];
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content:
-                Text(' is unavailable - trying ...'),
+            content: Text(
+                '${current.name} is unavailable - trying ${next.name}...'),
             duration: const Duration(seconds: 2),
           ));
         }
@@ -548,7 +550,7 @@ class _RadioScreenState extends ConsumerState<RadioScreen> with SingleTickerProv
       itemCount: stations.length,
       itemBuilder: (context, index) {
         final station = stations[index];
-        final isCurrent = selectedName == station.name;
+        final isCurrent = (_selectedStationId != null && _selectedStationId == station.id) || (_selectedStationId == null && selectedName == station.name);
         final isSelectedPlaying = isCurrent && playing;
         final isSelectedConnecting = isCurrent &&
             !playing &&
@@ -569,7 +571,10 @@ class _RadioScreenState extends ConsumerState<RadioScreen> with SingleTickerProv
               );
               return;
             }
-            setState(() => _selectedStationName = station.name);
+            setState(() {
+              _selectedStationName = station.name;
+              _selectedStationId = station.id;
+            });
             try {
               await service.playStation(station);
             } catch (e) {

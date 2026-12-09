@@ -8,6 +8,7 @@ import 'package:church_on_app/core/providers/profile_provider.dart';
 import 'package:church_on_app/core/widgets/shimmer_loader.dart';
 import 'package:church_on_app/core/widgets/app_error_view.dart';
 import 'package:church_on_app/core/widgets/error_boundary.dart';
+import 'package:church_on_app/core/widgets/premium_ui.dart';
 import 'package:church_on_app/core/widgets/pro_charts.dart';
 import 'package:church_on_app/core/utils/safe_json.dart';
 import 'package:church_on_app/features/admin/data/organization_service.dart';
@@ -36,6 +37,12 @@ class _BishopDashboardScreenState extends ConsumerState<BishopDashboardScreen> {
   String? _orgId;
   String? _orgName;
 
+  /// Every organisation this user leads or belongs to. Bishops/apostles can
+  /// lead SEVERAL organisations (multi-org edge case, 2026-12-09): the header
+  /// switcher lets them pick which org every rollup on this screen scopes to
+  /// instead of silently pinning the first one.
+  List<Map<String, dynamic>> _myOrgs = [];
+
   Map<String, dynamic> _stats = const {};
   Map<String, dynamic> _service = const {};
   List<Map<String, dynamic>> _memberCounts = [];
@@ -61,7 +68,7 @@ class _BishopDashboardScreenState extends ConsumerState<BishopDashboardScreen> {
     _loadDashboard();
   }
 
-  Future<void> _loadDashboard() async {
+  Future<void> _loadDashboard({String? selectOrgId}) async {
     setState(() => _isLoading = true);
     final profile = ref.read(profileProvider).value;
     if (profile == null) {
@@ -86,10 +93,18 @@ class _BishopDashboardScreenState extends ConsumerState<BishopDashboardScreen> {
         }
         return;
       }
-      final primary = myOrgs.firstWhere(
-        (o) => o['led'] == true,
-        orElse: () => myOrgs.first,
-      );
+      final primary = selectOrgId != null
+          ? myOrgs.firstWhere(
+              (o) => o['id']?.toString() == selectOrgId,
+              orElse: () => myOrgs.firstWhere(
+                (o) => o['led'] == true,
+                orElse: () => myOrgs.first,
+              ),
+            )
+          : myOrgs.firstWhere(
+              (o) => o['led'] == true,
+              orElse: () => myOrgs.first,
+            );
       final orgId = primary['id']?.toString();
       final orgName = primary['name']?.toString();
       if (orgId == null || orgId.isEmpty) {
@@ -127,11 +142,12 @@ class _BishopDashboardScreenState extends ConsumerState<BishopDashboardScreen> {
             .map((e) => Map<String, dynamic>.from(e as Map))
             .toList();
       } catch (e) {
-        debugPrint('get_org_care_signals failed (non-fatal): ');
+        debugPrint('get_org_care_signals failed (non-fatal): $e');
       }
 
       if (mounted) {
         setState(() {
+          _myOrgs = myOrgs;
           _orgId = orgId;
           _orgName = orgName;
           _stats = stats;
@@ -444,6 +460,52 @@ class _BishopDashboardScreenState extends ConsumerState<BishopDashboardScreen> {
                 style: TextStyle(color: Colors.white.withValues(alpha: 0.7), fontSize: 12)),
           ]),
         ),
+        if (_myOrgs.length > 1) ...[
+          const SizedBox(width: 10),
+          PopupMenuButton<String>(
+            tooltip: 'Switch organisation',
+            color: theme.colorScheme.surface,
+            icon: Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.18),
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: const Icon(LucideIcons.repeat, color: Colors.white, size: 18),
+            ),
+            onSelected: (id) {
+              if (id != _orgId) _loadDashboard(selectOrgId: id);
+            },
+            itemBuilder: (ctx) => _myOrgs
+                .map(
+                  (o) => PopupMenuItem<String>(
+                    value: o['id']?.toString() ?? '',
+                    child: Row(
+                      children: [
+                        if (o['id']?.toString() == _orgId)
+                          const Icon(LucideIcons.check, size: 16)
+                        else
+                          const SizedBox(width: 16),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            o['name']?.toString() ?? 'Organisation',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        if (o['led'] == true)
+                          const Padding(
+                            padding: EdgeInsets.only(left: 8),
+                            child: Icon(LucideIcons.crown, size: 13),
+                          ),
+                      ],
+                    ),
+                  ),
+                )
+                .toList(),
+          ),
+        ],
       ]),
     );
   }
@@ -716,32 +778,17 @@ class _BishopDashboardScreenState extends ConsumerState<BishopDashboardScreen> {
 
   Widget _buildBranches(ThemeData theme) {
     if (_branches.isEmpty) {
-      return Container(
-        width: double.infinity,
-        padding: const EdgeInsets.all(20),
-        decoration: BoxDecoration(
-          color: Colors.amber.withValues(alpha: 0.08),
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: Colors.amber.withValues(alpha: 0.25)),
+      return PremiumCard(
+        padding: EdgeInsets.zero,
+        child: PremiumEmpty(
+          dense: true,
+          icon: LucideIcons.building,
+          title: 'No branches linked yet',
+          subtitle:
+              'Your organisation has no churches attached. Link a verified church to start seeing its members, giving and attendance roll up here.',
+          actionLabel: 'LINK A CHURCH',
+          onAction: _showLinkChurchSheet,
         ),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [
-            const Icon(LucideIcons.building, color: Colors.amber, size: 18),
-            const SizedBox(width: 10),
-            const Expanded(child: Text('No branches linked yet', style: TextStyle(fontWeight: FontWeight.bold))),
-          ]),
-          const SizedBox(height: 8),
-          Text(
-            'Your organisation has no churches attached. Link a verified church to start seeing its members, giving and attendance roll up here.',
-            style: TextStyle(color: theme.colorScheme.onSurface.withValues(alpha: 0.6), fontSize: 12, height: 1.4),
-          ),
-          const SizedBox(height: 14),
-          FilledButton.icon(
-            onPressed: _showLinkChurchSheet,
-            icon: const Icon(LucideIcons.link, size: 16),
-            label: const Text('LINK A CHURCH'),
-          ),
-        ]),
       );
     }
     return Column(children: _branches.map((b) => _buildBranchRow(theme, b)).toList());
@@ -756,17 +803,12 @@ class _BishopDashboardScreenState extends ConsumerState<BishopDashboardScreen> {
     final giving = asDouble(snapshot?['tithes_mtd']);
     final health = _branchHealth(branch);
 
-    return GestureDetector(
+    return PremiumCard(
+      radius: 20,
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(16),
       onTap: () => _showBranchSheet(branch, snapshot),
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 10),
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: theme.colorScheme.surface,
-          borderRadius: BorderRadius.circular(20),
-          boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.03), blurRadius: 10, offset: const Offset(0, 3))],
-        ),
-        child: Row(children: [
+      child: Row(children: [
           Container(
             padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(color: theme.primaryColor.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(12)),
@@ -786,7 +828,7 @@ class _BishopDashboardScreenState extends ConsumerState<BishopDashboardScreen> {
               ]),
               const SizedBox(height: 6),
               Wrap(spacing: 12, runSpacing: 4, children: [
-                _branchChip(Icons.people_outline, '$members members', theme.colorScheme.onSurface.withValues(alpha: 0.6)),
+                _branchChip(LucideIcons.users, '$members members', theme.colorScheme.onSurface.withValues(alpha: 0.6)),
                 _branchChip(LucideIcons.calendarCheck, '$attendance attend', theme.colorScheme.onSurface.withValues(alpha: 0.6)),
                 _branchChip(LucideIcons.church, 'K${NumberFormat.compact().format(giving)} MTD', Colors.green.shade700),
               ]),
@@ -794,7 +836,6 @@ class _BishopDashboardScreenState extends ConsumerState<BishopDashboardScreen> {
           ),
           Icon(LucideIcons.chevronRight, size: 16, color: theme.colorScheme.onSurface.withValues(alpha: 0.3)),
         ]),
-      ),
     );
   }
 
@@ -810,11 +851,7 @@ class _BishopDashboardScreenState extends ConsumerState<BishopDashboardScreen> {
   }
 
   Widget _healthBadge(String label, Color color) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(color: color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(8)),
-      child: Text(label, style: TextStyle(color: color, fontSize: 9, fontWeight: FontWeight.w900)),
-    );
+    return PremiumPill(label: label, color: color, dense: true);
   }
 
   Widget _branchChip(IconData icon, String label, Color color) {
@@ -857,7 +894,7 @@ class _BishopDashboardScreenState extends ConsumerState<BishopDashboardScreen> {
             ]),
             const SizedBox(height: 18),
             Row(children: [
-              _drillStat(sheetContext, '$members', 'Members', Icons.people_outline),
+              _drillStat(sheetContext, '$members', 'Members', LucideIcons.users),
               _drillStat(sheetContext, '$attendance', 'Attendance', LucideIcons.calendarCheck),
               _drillStat(sheetContext, currency.format(giving), 'Giving MTD', LucideIcons.church),
               _drillStat(sheetContext, '$reports', 'Reports', LucideIcons.fileText),

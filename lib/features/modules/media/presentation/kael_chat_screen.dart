@@ -29,6 +29,7 @@ class _KaelChatScreenState extends ConsumerState<KaelChatScreen> with TickerProv
   bool _isLoading = false;
   bool _isStreaming = false;
   String _streamingBuffer = '';
+  String? _interruptedResponse;
   Stream<List<AiChatMessage>>? _messagesStream;
   StreamSubscription<String>? _streamSubscription;
   Timer? _flushTimer;
@@ -72,32 +73,46 @@ class _KaelChatScreenState extends ConsumerState<KaelChatScreen> with TickerProv
   }
 
   Future<void> _initSession() async {
-    setState(() => _isLoading = true);
+    if (mounted) setState(() => _isLoading = true);
     try {
       final service = ref.read(aiChatServiceProvider);
       final id = await service.createSession("New Chat");
-      _messagesStream = service.getMessagesStream(id);
+      if (!mounted) return;
       setState(() {
+        _messagesStream = service.getMessagesStream(id);
         _sessionId = id;
         _isLoading = false;
+        _initError = null;
       });
     } catch (e) {
-      if (mounted) {
-        setState(() {
-          _isLoading = false;
-          _initError = e.toString();
-        });
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Error: $e")));
-      }
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _initError = e.toString();
+      });
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Error: $e")));
     }
   }
 
   /// Starts a brand-new conversation thread (professional chat hygiene).
   Future<void> _startNewChat() async {
-    _streamSubscription?.cancel();
+    await _streamSubscription?.cancel();
+    _streamSubscription = null;
     _flushTimer?.cancel();
+    _flushTimer = null;
     _pendingChunks.clear();
     _controller.clear();
+    if (mounted) {
+      setState(() {
+        _isStreaming = false;
+        _streamingBuffer = '';
+        _isLoading = false;
+      });
+    } else {
+      _isStreaming = false;
+      _streamingBuffer = '';
+      _isLoading = false;
+    }
     await _initSession();
   }
 
@@ -123,6 +138,7 @@ class _KaelChatScreenState extends ConsumerState<KaelChatScreen> with TickerProv
     setState(() {
       _isStreaming = true;
       _streamingBuffer = '';
+      _interruptedResponse = null;
     });
 
     _scrollToBottom();
@@ -142,26 +158,56 @@ class _KaelChatScreenState extends ConsumerState<KaelChatScreen> with TickerProv
         if (!mounted) return;
         _flushTimer?.cancel();
         _flushTimer = null;
-        _pendingChunks.clear();
+        if (_pendingChunks.isNotEmpty) {
+          _streamingBuffer += _pendingChunks.join();
+          _pendingChunks.clear();
+        }
         setState(() {
           _isStreaming = false;
           _streamingBuffer = '';
+          _interruptedResponse = null;
         });
       },
       onError: (error) {
         if (!mounted) return;
         _flushTimer?.cancel();
         _flushTimer = null;
-        _pendingChunks.clear();
+        if (_pendingChunks.isNotEmpty) {
+          _streamingBuffer += _pendingChunks.join();
+          _pendingChunks.clear();
+        }
+        final partial = _streamingBuffer.trim();
         setState(() {
           _isStreaming = false;
           _streamingBuffer = '';
+          _interruptedResponse = partial.isNotEmpty ? partial : null;
         });
+        final msg = error.toString().contains('could not be saved')
+            ? 'Kael answered, but saving the message failed. ${partial.isNotEmpty ? 'The answer is kept below - please retry to save it.' : 'Please try again.'}'
+            : "Kael couldn't finish that response. ${partial.isNotEmpty ? 'Partial answer kept below.' : 'Please try again.'}";
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text("Stream error: $error")),
+          SnackBar(content: Text(msg)),
         );
       },
     );
+  }
+
+  Future<void> _stopStreaming() async {
+    await _streamSubscription?.cancel();
+    _streamSubscription = null;
+    _flushTimer?.cancel();
+    _flushTimer = null;
+    if (_pendingChunks.isNotEmpty) {
+      _streamingBuffer += _pendingChunks.join();
+      _pendingChunks.clear();
+    }
+    if (!mounted) return;
+    final partial = _streamingBuffer.trim();
+    setState(() {
+      _isStreaming = false;
+      _streamingBuffer = '';
+      _interruptedResponse = partial.isNotEmpty ? partial : null;
+    });
   }
 
   void _regenerate() {
@@ -170,6 +216,7 @@ class _KaelChatScreenState extends ConsumerState<KaelChatScreen> with TickerProv
     setState(() {
       _isStreaming = true;
       _streamingBuffer = '';
+      _interruptedResponse = null;
     });
 
     _scrollToBottom();
@@ -182,27 +229,43 @@ class _KaelChatScreenState extends ConsumerState<KaelChatScreen> with TickerProv
       system: settings.toSystemDirective(),
     );
 
+    _streamSubscription?.cancel();
     _streamSubscription = stream.listen(
-      (chunk) => _onStreamChunk(chunk),
+      _onStreamChunk,
       onDone: () {
         if (!mounted) return;
         _flushTimer?.cancel();
         _flushTimer = null;
-        _pendingChunks.clear();
+        if (_pendingChunks.isNotEmpty) {
+          _streamingBuffer += _pendingChunks.join();
+          _pendingChunks.clear();
+        }
         setState(() {
           _isStreaming = false;
           _streamingBuffer = '';
+          _interruptedResponse = null;
         });
       },
       onError: (error) {
         if (!mounted) return;
         _flushTimer?.cancel();
         _flushTimer = null;
-        _pendingChunks.clear();
+        if (_pendingChunks.isNotEmpty) {
+          _streamingBuffer += _pendingChunks.join();
+          _pendingChunks.clear();
+        }
+        final partial = _streamingBuffer.trim();
         setState(() {
           _isStreaming = false;
           _streamingBuffer = '';
+          _interruptedResponse = partial.isNotEmpty ? partial : null;
         });
+        final msg = error.toString().contains('could not be saved')
+            ? 'Kael answered, but saving the message failed. ${partial.isNotEmpty ? 'The answer is kept below - please retry to save it.' : 'Please try again.'}'
+            : "Kael couldn't finish that response. ${partial.isNotEmpty ? 'Partial answer kept below.' : 'Please try again.'}";
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(msg)),
+        );
       },
     );
   }
@@ -210,8 +273,10 @@ class _KaelChatScreenState extends ConsumerState<KaelChatScreen> with TickerProv
   /// Opens a session chosen from the History list and rebinds the live stream.
   Future<void> _openSession(AiChatSession session) async {
     if (session.id == _sessionId) return;
-    _streamSubscription?.cancel();
+    await _streamSubscription?.cancel();
+    _streamSubscription = null;
     _flushTimer?.cancel();
+    _flushTimer = null;
     _pendingChunks.clear();
 
     final service = ref.read(aiChatServiceProvider);
@@ -220,6 +285,12 @@ class _KaelChatScreenState extends ConsumerState<KaelChatScreen> with TickerProv
       await service.loadSession(session.id);
     } catch (e) {
       debugPrint('[Kael] loadSession failed: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text("Couldn't open that chat. Please try again.")),
+        );
+      }
+      return;
     }
     if (!mounted) return;
     setState(() {
@@ -614,11 +685,13 @@ class _KaelChatScreenState extends ConsumerState<KaelChatScreen> with TickerProv
                       }
                       final messages = snapshot.data ?? const <AiChatMessage>[];
                       final hasStreamingBubble = _isStreaming && _streamingBuffer.isNotEmpty && (messages.isEmpty || messages.last.role == 'user');
+                      final showInterrupted = !_isStreaming && (_interruptedResponse?.isNotEmpty ?? false);
+                      final extra = (hasStreamingBubble ? 1 : 0) + (_isStreaming && !hasStreamingBubble ? 1 : 0) + (showInterrupted ? 1 : 0);
 
                       return ListView.builder(
                         controller: _scrollController,
                         padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
-                        itemCount: messages.length + (hasStreamingBubble ? 1 : 0) + (_isStreaming && !hasStreamingBubble ? 1 : 0),
+                        itemCount: messages.length + extra,
                         itemBuilder: (context, index) {
                           // Typing indicator (before any streaming text appears)
                           if (index == messages.length && _isStreaming && !hasStreamingBubble) {
@@ -627,6 +700,9 @@ class _KaelChatScreenState extends ConsumerState<KaelChatScreen> with TickerProv
                           // Streaming bubble (live text)
                           if (index == messages.length && hasStreamingBubble) {
                             return _buildStreamingBubble();
+                          }
+                          if (index == messages.length && showInterrupted) {
+                            return _buildInterruptedBubble(_interruptedResponse!);
                           }
                           final msg = messages[index];
                           final isUser = msg.role == 'user';
@@ -804,6 +880,43 @@ class _KaelChatScreenState extends ConsumerState<KaelChatScreen> with TickerProv
     );
   }
 
+  Widget _buildInterruptedBubble(String text) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 15),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          _buildAnimatedAvatar(radius: 16),
+          const SizedBox(width: 10),
+          Flexible(
+            child: Container(
+              padding: const EdgeInsets.all(15),
+              constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.7),
+              decoration: BoxDecoration(
+                color: Colors.white.withAlpha(15),
+                borderRadius: const BorderRadius.only(
+                  topLeft: Radius.circular(20),
+                  topRight: Radius.circular(20),
+                  bottomRight: Radius.circular(20),
+                ),
+                border: Border.all(color: Colors.orange.withValues(alpha: 0.4)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(text, style: const TextStyle(color: Colors.white70, fontSize: 15, height: 1.4)),
+                  const SizedBox(height: 8),
+                  const Text('Response interrupted. You can ask Kael to continue.',
+                      style: TextStyle(color: Colors.orangeAccent, fontSize: 11)),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildTypingIndicator() {
     return Padding(
       padding: const EdgeInsets.only(bottom: 15),
@@ -915,7 +1028,7 @@ class _KaelChatScreenState extends ConsumerState<KaelChatScreen> with TickerProv
                 enabled: !_isStreaming,
                 style: const TextStyle(color: Colors.white),
                 decoration: InputDecoration(
-                  hintText: "Ask Kael anything...",
+                  hintText: _isStreaming ? "Kael is responding..." : "Ask Kael anything...",
                   hintStyle: const TextStyle(color: Colors.white38),
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(24),
@@ -930,14 +1043,15 @@ class _KaelChatScreenState extends ConsumerState<KaelChatScreen> with TickerProv
             ),
             const SizedBox(width: 10),
             CircleAvatar(
-              backgroundColor: _isStreaming ? Colors.white.withAlpha(20) : Colors.amber,
+              backgroundColor: _isStreaming ? Colors.redAccent : Colors.amber,
               child: IconButton(
                 icon: Icon(
-                  _isStreaming ? LucideIcons.hourglass : LucideIcons.send,
-                  color: _isStreaming ? Colors.white38 : Colors.white,
+                  _isStreaming ? LucideIcons.square : LucideIcons.send,
+                  color: Colors.white,
                   size: 20,
                 ),
-                onPressed: _isStreaming ? null : _sendMessage,
+                onPressed: _isStreaming ? _stopStreaming : _sendMessage,
+                tooltip: _isStreaming ? 'Stop generating' : 'Send',
               ),
             ),
           ],

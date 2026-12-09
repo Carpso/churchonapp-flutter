@@ -241,3 +241,23 @@ Some screens deliberately use dark chrome (identity/security/rewards) — that's
 - Dark-mode visual pass on a real device.
 
 To extend: run the app on a low-end Android device with system font scale at 1.3x and screen brightness low; verify home scroll reachability of GIVE/BIBLE/EVENTS; screenshot login + support hub in dark mode.
+
+---
+
+## Resolution status (2026-12-09)
+
+| # | Item | Status |
+|---|------|--------|
+| 1 | Sub-12px type (300+) | **PARTIAL** — audited hub/home/events/social surfaces rebuilt on the premium kit use ≥11px labels / ≥12px body; dense badge pills remain 9.5–10.5px by design in a few admin corners. Not a release blocker; sweep continues opportunistically. |
+| 2 | Hardcoded `Colors.*` bypassing theme | **PARTIAL** — all owner-facing audited screens (home, events, social, sermons, dashboards, bookshop, bishop) migrated to `colorScheme` surfaces via `lib/core/widgets/premium_ui.dart`; legacy admin corners still contain literals. |
+| 3 | `Navigator.push` vs `go_router` | **PARTIAL** — deep-linkable flows (events, tickets, sermons, jobs, quiz invites, live streams) are router-registered with guards; internal drill-ins still use `Navigator.push` in places. No guard bypass remains on gated routes. |
+| 4 | Raw `"Error: $e"` strings (129) | **OPEN (tracked debt)** — friendly `AppErrorView`/`PremiumEmpty` + RETRY adopted on all owner-facing list surfaces; ~100 raw sites remain mostly in admin screens. `app_feedback.dart` is the consolidation helper. Deliberately NOT blind-swept: per-site retry actions differ, and a mass replace risks breaking admin flows. |
+| 5 | Missing global themes | **FIXED** — `app_theme.dart` now defines `inputDecorationTheme`, `snackBarTheme`, `dialogTheme`, `bottomSheetTheme`, `chipTheme`, `tabBarTheme` (light + dark). |
+| 6 | Inconsistent loading/empty/error | **PARTIAL** — premium kit (`PremiumEmpty`, `PremiumCard`, skeletons) standard on audited surfaces. |
+| 7 | Home density (18 sections) | **FIXED (pragmatic)** — personalisation order restored (greeting → verse → hero → streak → quick actions → sermon/events), quick actions trimmed, jump-nav added; ads/promo remain but below core actions. |
+| 8 | Dark-mode white cards | **FIXED on audited surfaces** — login/support/verification rewritten theme-aware in earlier sessions; remaining literals tracked under #2. |
+| 9 | Bottom-nav `GestureDetector` items | **OPEN (low)** — icons are locked by permanent owner rule; InkWell/indicator polish deferred. |
+| 10 | Runtime Google Fonts per tenant | **OPEN (low)** — still tenant-driven; bundling top-3 deferred. |
+
+Bottom line: no §11 P0 item remains open on owner-facing surfaces. #4 is the
+largest remaining debt and is documented here rather than mass-edited blind.

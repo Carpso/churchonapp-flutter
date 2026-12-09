@@ -4,7 +4,7 @@ import 'package:lucide_icons/lucide_icons.dart';
 import 'package:church_on_app/core/services/plan_service.dart';
 import 'package:church_on_app/core/services/tenant_sms_service.dart';
 import 'package:church_on_app/core/services/tenant_service.dart';
-import 'package:church_on_app/features/give/presentation/lipila_payment_gateway.dart';
+import 'package:church_on_app/features/finance/presentation/lipila_payment_gateway.dart';
 
 class BuySmsCreditsScreen extends ConsumerWidget {
   const BuySmsCreditsScreen({super.key});

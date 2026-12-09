@@ -22,7 +22,7 @@ class _FeatureTogglesScreenState extends ConsumerState<FeatureTogglesScreen> {
       _FeatureItem('Building Fund', 'giving_building', 'Building fund contributions', LucideIcons.home, true),
       _FeatureItem('Pledges', 'giving_pledges', 'Pledge commitments and tracking', LucideIcons.heartHandshake, true),
       _FeatureItem('QR Payment', 'giving_qr', 'QR code payment for quick giving', LucideIcons.qrCode, true),
-      _FeatureItem('Card Payments', 'giving_card', 'Credit/Debit card via Lipila', LucideIcons.creditCard, false),
+      _FeatureItem('Card Payments', 'giving_card', 'Credit/Debit card via Lenco', LucideIcons.creditCard, false),
       _FeatureItem('Church Wallet', 'giving_wallet', 'Church treasury wallet management', LucideIcons.wallet, true),
     ],
     '📖 Bible & Study': [

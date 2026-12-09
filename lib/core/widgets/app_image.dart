@@ -42,7 +42,7 @@ class _ResolvedR2ImageState extends State<ResolvedR2Image> {
     final url = widget.url.trim();
     if (_inFlight == url) return;
     _inFlight = url;
-    final resolved = await R2Service.resolveReadUrl(url);
+    final resolved = R2Service.resolveReadUrl(url);
     if (!mounted || _inFlight != url) return;
     _inFlight = null;
     if (resolved != _resolved) setState(() => _resolved = resolved);
@@ -92,6 +92,10 @@ class _AppImageState extends State<AppImage> {
   @override
   void initState() {
     super.initState();
+    // Resolve synchronously so the first paint already uses the correct domain
+    // (no flash of a broken image while the async resolve is pending).
+    final resolved = R2Service.resolveReadUrl(widget.url.trim());
+    if (resolved != _displayUrl) _displayUrl = resolved;
     _maybeResolve();
   }
 
@@ -113,7 +117,7 @@ class _AppImageState extends State<AppImage> {
     if (_resolvingUrl == url) return;
     _resolvingUrl = url;
     try {
-      final resolved = await R2Service.resolveReadUrl(url);
+      final resolved = R2Service.resolveReadUrl(url);
       if (!mounted || _resolvingUrl != url) return;
       if (resolved != _displayUrl) {
         setState(() => _displayUrl = resolved);

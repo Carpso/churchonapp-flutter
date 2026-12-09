@@ -20,9 +20,21 @@ class PresenceService {
   }
 
   Future<void> beat() async {
+    final user = _client.auth.currentUser;
+    if (user == null) return;
     try {
       await _client.rpc('heartbeat_presence');
     } catch (e) {
+      final msg = e.toString();
+      // Auth/RLS/session-transition failures are expected during sign-out or
+      // stale sessions; never spam logs or break the UI.
+      if (msg.contains('401') ||
+          msg.contains('403') ||
+          msg.contains('42501') ||
+          msg.toLowerCase().contains('permission denied') ||
+          msg.toLowerCase().contains('jwt')) {
+        return;
+      }
       debugPrint('Presence heartbeat error: $e');
     }
   }
@@ -43,13 +55,13 @@ class PresenceService {
         .eq('id', userId)
         .map((data) => List<Map<String, dynamic>>.from(data))
         .listen((data) {
-      if (data.isEmpty) return;
-      final lastSeenRaw = data.first['last_seen'];
-      final lastSeen = lastSeenRaw is String
-          ? DateTime.tryParse(lastSeenRaw)
-          : null;
-      controller.add(eval(lastSeen));
-    }, onError: (e) => debugPrint('Presence watch error: $e'));
+          if (data.isEmpty) return;
+          final lastSeenRaw = data.first['last_seen'];
+          final lastSeen = lastSeenRaw is String
+              ? DateTime.tryParse(lastSeenRaw)
+              : null;
+          controller.add(eval(lastSeen));
+        }, onError: (e) => debugPrint('Presence watch error: $e'));
 
     return controller.stream.distinct();
   }
@@ -72,8 +84,7 @@ class PresenceService {
             final lastSeen = lastSeenRaw is String
                 ? DateTime.tryParse(lastSeenRaw)
                 : null;
-            return lastSeen != null &&
-                now.difference(lastSeen).inSeconds < 60;
+            return lastSeen != null && now.difference(lastSeen).inSeconds < 60;
           })
           .map((r) => r['id'].toString())
           .toSet();
@@ -107,6 +118,12 @@ class PresenceService {
           controller.add(eval(List<Map<String, dynamic>>.from(data)));
         }
       } catch (e) {
+        final msg = e.toString();
+        if (msg.contains('401') ||
+            msg.contains('403') ||
+            msg.contains('42501')) {
+          return;
+        }
         debugPrint('Presence batch fetch error: $e');
       }
     }

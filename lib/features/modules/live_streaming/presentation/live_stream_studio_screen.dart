@@ -10,6 +10,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:universal_io/io.dart' show File;
 import 'package:qr_flutter/qr_flutter.dart';
@@ -593,7 +594,7 @@ class _LiveStreamStudioScreenState extends ConsumerState<LiveStreamStudioScreen>
                 : 'WAITING FOR OBS');
         _isLoading = false;
       });
-
+      _setWakeLock(true);
       // Take control again: restart the heartbeat (viewer count + liveness) and
       // re-assert the church-visible live flag.
       _startHeartbeat();
@@ -604,8 +605,9 @@ class _LiveStreamStudioScreenState extends ConsumerState<LiveStreamStudioScreen>
             content: Text(
               connected
                   ? 'Re-attached to your live service. It kept streaming while you were away.'
-                  : 'Your service is still set up. Start your encoder to go '
-                      'on air, or press STOP to end it.',
+                  : ingest == 'whip'
+                      ? 'Your service is still set up. Tap Start to reconnect your phone camera, or press STOP to end it.'
+                      : 'Your service is still set up. Start your encoder to go on air, or press STOP to end it.',
             ),
             duration: const Duration(seconds: 6),
           ),
@@ -625,6 +627,8 @@ class _LiveStreamStudioScreenState extends ConsumerState<LiveStreamStudioScreen>
   /// phone) has no meaningful facing mode, and passing both makes Android
   /// ignore the device and silently fall back to the phone's own lens - which is
   /// exactly the bug this picker exists to fix.
+  bool _upgradePromptShown = false;
+
   /// Fetches the church's streaming entitlement (trial minutes / plan gates).
   /// Null on failure = fail-open in the UI; the DB triggers stay the hard gate.
   Future<void> _loadEntitlement() async {
@@ -633,7 +637,51 @@ class _LiveStreamStudioScreenState extends ConsumerState<LiveStreamStudioScreen>
     final ent = await UnifiedStreamService(Supabase.instance.client)
         .fetchStreamingEntitlement(tenantId);
     if (!mounted) return;
-    setState(() => _entitlement = ent);
+    setState(() {
+      _entitlement = ent;
+      // Auto-select mode by entitlement (never override an active/re-attached session).
+      if (_streamId == null && !_isLive) {
+        if (ent != null && !ent.canStream) {
+          _recordOnlyMode = true;
+          _useQuickCamera = false;
+        } else {
+          _recordOnlyMode = false;
+          _useQuickCamera = true;
+        }
+      }
+    });
+    if (ent != null && !ent.canStream && mounted) {
+      _showUpgradePrompt();
+    }
+  }
+
+  void _showUpgradePrompt() {
+    if (_upgradePromptShown || !mounted) return;
+    _upgradePromptShown = true;
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Streaming minutes used up'),
+        content: const Text(
+          'Your church has no streaming minutes left on the current plan. '
+          'You can still record this service on this phone (Record only). '
+          'To go live to your members, upgrade/renew your streaming plan.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('RECORD ONLY'),
+          ),
+          FilledButton(
+            onPressed: () {
+              Navigator.pop(ctx);
+              // Leave them in record-only mode; admin can upgrade from subscription.
+            },
+            child: const Text('OK'),
+          ),
+        ],
+      ),
+    );
   }
 
   Map<String, dynamic> _videoConstraint() {
@@ -662,14 +710,28 @@ class _LiveStreamStudioScreenState extends ConsumerState<LiveStreamStudioScreen>
       try {
         _localStream?.getTracks().forEach((t) => t.stop());
       } catch (_) {}
-      final stream = await webrtc.navigator.mediaDevices.getUserMedia(
-        _audioOnly
-            ? {'audio': true, 'video': false}
-            : {
-                'audio': true,
-                'video': _videoConstraint(),
-              },
-      );
+      webrtc.MediaStream stream;
+      try {
+        stream = await webrtc.navigator.mediaDevices.getUserMedia(
+          _audioOnly
+              ? {'audio': true, 'video': false}
+              : {
+                  'audio': true,
+                  'video': _videoConstraint(),
+                },
+        );
+      } catch (e) {
+        // OverconstrainedError is NOT a permission denial — plenty of phone
+        // cameras reject the exact width/height/facingMode bundle. Retry once
+        // with relaxed constraints (any camera the device offers) before
+        // telling the operator to grant permissions (2026-12-09).
+        debugPrint('Camera init with constraints failed ($e); retrying relaxed');
+        stream = await webrtc.navigator.mediaDevices.getUserMedia(
+          _audioOnly
+              ? {'audio': true, 'video': false}
+              : {'audio': true, 'video': true},
+        );
+      }
       if (!mounted) {
         stream.getTracks().forEach((t) => t.stop());
         return;
@@ -1036,6 +1098,7 @@ class _LiveStreamStudioScreenState extends ConsumerState<LiveStreamStudioScreen>
           _streamStatus = "RECORDING";
           _isLoading = false;
         });
+        _setWakeLock(true);
       }
     } catch (e) {
       debugPrint("Record-only start error: $e");
@@ -1060,6 +1123,16 @@ class _LiveStreamStudioScreenState extends ConsumerState<LiveStreamStudioScreen>
     }
     if (_localStream == null) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Camera not ready")));
+      return;
+    }
+
+    // Enforce plan/minutes: no streaming minutes => record only (free), prompt upgrade.
+    final ent = _entitlement ?? await UnifiedStreamService(Supabase.instance.client).fetchStreamingEntitlement(tenantId);
+    if (!mounted) return;
+    if (ent != null && !ent.canStream) {
+      setState(() { _recordOnlyMode = true; _useQuickCamera = false; _entitlement = ent; });
+      _showUpgradePrompt();
+      await _startRecordOnly();
       return;
     }
 
@@ -1198,6 +1271,7 @@ class _LiveStreamStudioScreenState extends ConsumerState<LiveStreamStudioScreen>
             _isLoading = false;
           });
         }
+        _setWakeLock(true);
       } else {
         // WHIP unavailable / failed — the row is armed for OBS but NOTHING is
         // publishing yet. Never claim "LIVE": the streamer must see at a glance
@@ -1208,10 +1282,15 @@ class _LiveStreamStudioScreenState extends ConsumerState<LiveStreamStudioScreen>
             _isLive = true;
             _streamStatus = _whipError != null
                 ? "PHONE FEED FAILED"
-                : "WAITING FOR OBS";
+                : "WAITING FOR BROADCAST";
             _isLoading = false;
           });
-          _showStreamCredentials();
+          _setWakeLock(true);
+          // Only pop OBS credentials when the leader is on the RTMP path or when
+          // WHIP failed (so they can fall back to an encoder).
+          if (!_useQuickCamera || _whipError != null) {
+            _showStreamCredentials();
+          }
         }
       }
     } catch (e) {
@@ -1229,6 +1308,10 @@ class _LiveStreamStudioScreenState extends ConsumerState<LiveStreamStudioScreen>
 
   String _friendlyStreamError(String raw) {
     final status = RegExp(r'status: (\d+)').firstMatch(raw)?.group(1);
+    if (raw.contains('Another stream is already live') ||
+        raw.contains('ux_live_streams_one_live_per_church')) {
+      return 'Another stream is already live for this church. Stop it first, then start yours.';
+    }
     if (raw.contains('Insufficient role')) {
       return 'Only church leadership (pastor, bishop, admin, COA team) can go live.';
     }
@@ -1312,6 +1395,7 @@ class _LiveStreamStudioScreenState extends ConsumerState<LiveStreamStudioScreen>
           _isLive = true;
           _streamStatus = "LIVE";
         });
+        _setWakeLock(true);
         // Now that real media is flowing, tell members the church is live.
         final tid = _activeTenantId;
         if (tid == null || tid.isEmpty) return;
@@ -1328,7 +1412,7 @@ class _LiveStreamStudioScreenState extends ConsumerState<LiveStreamStudioScreen>
           debugPrint('setLiveStatus after RTMPS connect failed: $e');
         }
       }
-    } else if (_streamStatus == 'OFFLINE') {
+    } else if (mounted && _streamStatus == 'OFFLINE') {
       setState(() => _streamStatus = 'WAITING FOR OBS');
     }
   }
@@ -1339,6 +1423,23 @@ class _LiveStreamStudioScreenState extends ConsumerState<LiveStreamStudioScreen>
   }
 
   String? _whipError;
+
+  /// Keeps the phone awake while it is actually capturing/publishing.
+  ///
+  /// A phone broadcast dies politely: the screen sleeps, Android suspends the
+  /// app, and the WebRTC capture stops mid-service with no error shown. Best
+  /// effort - a device that refuses the wake lock must not break streaming.
+  Future<void> _setWakeLock(bool on) async {
+    try {
+      if (on) {
+        await WakelockPlus.enable();
+      } else {
+        await WakelockPlus.disable();
+      }
+    } catch (e) {
+      debugPrint('wakelock($on) failed (non-fatal): $e');
+    }
+  }
 
   Future<bool> _startWhipIngest(String whipUrl) async {
     _whipError = null;
@@ -1631,6 +1732,8 @@ class _LiveStreamStudioScreenState extends ConsumerState<LiveStreamStudioScreen>
     final recordedPath = await _stopLocalRecording();
     final streamId = _streamId;
     final wasRecordOnly = _recordOnlyActive;
+    final peak = _peakViewers;
+    Object? serverError;
 
     try {
       // Tear down WebRTC ingest first so the input stops receiving media.
@@ -1648,7 +1751,12 @@ class _LiveStreamStudioScreenState extends ConsumerState<LiveStreamStudioScreen>
       if (!wasRecordOnly && _streamId != null) {
         final client = Supabase.instance.client;
         final unifiedService = UnifiedStreamService(client);
-        await unifiedService.endStream(_streamId!);
+        try {
+          await unifiedService.endStream(_streamId!);
+        } catch (e) {
+          serverError = e;
+          debugPrint('Server endStream failed (local teardown continues): $e');
+        }
       }
 
       if (wasRecordOnly) {
@@ -1680,11 +1788,18 @@ class _LiveStreamStudioScreenState extends ConsumerState<LiveStreamStudioScreen>
       // a snackbar, not a spinner; failures are queued and retried the next
       // time the studio opens.
       if (recordedPath != null && streamId != null && streamId.isNotEmpty) {
-        await _beginRecordingUpload(streamId, recordedPath);
+        try {
+          await _beginRecordingUpload(streamId, recordedPath);
+        } catch (e) {
+          debugPrint('Recording upload queue failed (non-fatal): $e');
+        }
       }
-
+    } catch (e) {
+      debugPrint("Stream stop error: $e");
+      serverError ??= e;
+    } finally {
+      // Always tear down local studio state so the leader is never stuck "live".
       if (mounted) {
-        final peak = _peakViewers;
         setState(() {
           _isLive = false;
           _recordOnlyActive = false;
@@ -1697,22 +1812,25 @@ class _LiveStreamStudioScreenState extends ConsumerState<LiveStreamStudioScreen>
           _peakViewers = 0;
           _isLoading = false;
         });
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(peak > 0
-                ? "Stream Ended · Peak $peak viewers"
-                : "Stream Ended."),
-            backgroundColor: Colors.green,
-          ),
-        );
-      }
-    } catch (e) {
-      debugPrint("Stream stop error: $e");
-      if (mounted) {
-        setState(() => _isLoading = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text("Could not end the stream: ${_friendlyEndError(e)}")),
-        );
+        _setWakeLock(false);
+        if (serverError != null) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                  "Stream ended locally. Server update failed: ${_friendlyEndError(serverError)}"),
+              backgroundColor: Colors.orange,
+            ),
+          );
+        } else {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(peak > 0
+                  ? "Stream Ended - Peak $peak viewers"
+                  : "Stream Ended."),
+              backgroundColor: Colors.green,
+            ),
+          );
+        }
       }
     }
   }
@@ -1777,12 +1895,12 @@ class _LiveStreamStudioScreenState extends ConsumerState<LiveStreamStudioScreen>
 
   /// Stops the local recording and returns the MP4 path, or null if nothing
   /// usable was recorded. Safe to call from dispose (no setState when unmounted).
-  Future<String?> _stopLocalRecording() async {
+  Future<String?> _stopLocalRecording({bool notify = true}) async {
     final recorder = _localRecorder;
     final path = _localRecordingPath;
     _localRecorder = null;
     _localRecordingPath = null;
-    if (mounted) setState(() => _localRecording = false);
+    if (notify && mounted) setState(() => _localRecording = false);
     if (recorder == null) return null;
     try {
       final stopped = await recorder.stop();
@@ -2150,7 +2268,7 @@ class _LiveStreamStudioScreenState extends ConsumerState<LiveStreamStudioScreen>
     if (tenant != null && tenant.isNotEmpty) {
       return DeepLinks.tenantLiveStream(tenant);
     }
-    return 'https://churchonapp.pages.dev/live-streaming';
+    return 'https://churchonapp.carpsosolutions.store/live-streaming';
   }
 
   void _showShareQr() {
@@ -2218,6 +2336,8 @@ class _LiveStreamStudioScreenState extends ConsumerState<LiveStreamStudioScreen>
   @override
   void dispose() {
     _stopHeartbeat();
+    // Release the wake lock on every exit path (back, route pop, OS kill).
+    unawaited(_setWakeLock(false));
 
     // DELIBERATELY does NOT end the stream here.
     //
@@ -2246,7 +2366,7 @@ class _LiveStreamStudioScreenState extends ConsumerState<LiveStreamStudioScreen>
     // so it lands before the track stops two lines below. The upload chain
     // runs detached: it touches no widget state, only the static uploader.
     final pendingRecording = _localRecorder != null
-        ? _stopLocalRecording()
+        ? _stopLocalRecording(notify: false)
         : Future<String?>.value();
     final pendingStreamId = _streamId;
     unawaited(pendingRecording.then((path) async {
@@ -2276,6 +2396,7 @@ class _LiveStreamStudioScreenState extends ConsumerState<LiveStreamStudioScreen>
   /// to the congregation. Silently choosing is the bug; choosing out loud with
   /// the consequence stated is the fix.
   Widget _buildIngestChooser(BuildContext context) {
+    final canStream = _entitlement?.canStream ?? true; // fail-open until loaded
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
       child: Column(
@@ -2291,41 +2412,63 @@ class _LiveStreamStudioScreenState extends ConsumerState<LiveStreamStudioScreen>
             ),
           ),
           const SizedBox(height: 8),
+          if (!canStream)
+            Container(
+              margin: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: Colors.orange.withValues(alpha: 0.15),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: Colors.orange.withValues(alpha: 0.5)),
+              ),
+              child: const Text(
+                'No streaming minutes left on this plan. Recording is available now. Upgrade to go live.',
+                style: TextStyle(color: Colors.orange, fontSize: 11, fontWeight: FontWeight.w600),
+              ),
+            ),
           _ingestOption(
             context,
-            icon: LucideIcons.radio,
-            title: 'RTMP encoder  ·  RECOMMENDED',
-            subtitle: _useQuickCamera
-                ? 'Any RTMP app on this phone, or OBS. Recorded + replay.'
-                : 'Tap to stream with OBS / any RTMP app',
-            selected: !_useQuickCamera && !_recordOnlyMode,
-            onTap: () => setState(() {
-              _useQuickCamera = false;
-              _recordOnlyMode = false;
-            }),
+            icon: LucideIcons.camera,
+            title: 'Quick camera - LIVE + REPLAY',
+            subtitle: _useQuickCamera && !_recordOnlyMode
+                ? 'Live from this phone. Also recorded on the phone for replay.'
+                : 'Tap to stream from this phone camera',
+            selected: _useQuickCamera && !_recordOnlyMode,
+            onTap: () {
+              if (_entitlement != null && !_entitlement!.canStream) {
+                _showUpgradePrompt();
+                setState(() { _recordOnlyMode = true; _useQuickCamera = false; });
+                return;
+              }
+              setState(() { _useQuickCamera = true; _recordOnlyMode = false; });
+            },
           ),
           const SizedBox(height: 6),
           _ingestOption(
             context,
-            icon: LucideIcons.camera,
-            title: 'Quick camera  ·  LIVE + REPLAY',
-            subtitle: _useQuickCamera
-                ? 'Live from this phone. Also recorded on the phone for replay.'
-                : 'Tap to stream from this phone camera',
-            selected: _useQuickCamera && !_recordOnlyMode,
-            onTap: () => setState(() {
-              _useQuickCamera = true;
-              _recordOnlyMode = false;
-            }),
+            icon: LucideIcons.radio,
+            title: 'RTMP encoder (OBS / app)',
+            subtitle: !_useQuickCamera && !_recordOnlyMode
+                ? 'Use OBS / any RTMP app. Recorded + replay.'
+                : 'Tap to stream with OBS / any RTMP app',
+            selected: !_useQuickCamera && !_recordOnlyMode,
+            onTap: () {
+              if (_entitlement != null && !_entitlement!.canStream) {
+                _showUpgradePrompt();
+                setState(() { _recordOnlyMode = true; _useQuickCamera = false; });
+                return;
+              }
+              setState(() { _useQuickCamera = false; _recordOnlyMode = false; });
+            },
           ),
           const SizedBox(height: 6),
           _ingestOption(
             context,
             icon: LucideIcons.disc,
-            title: 'Record only  ·  NO LIVE',
+            title: 'Record only - NO LIVE',
             subtitle: _recordOnlyMode
                 ? 'Captures the service to this phone. No viewers, works offline.'
-                : 'Just record the service — no live viewers needed',
+                : 'Just record the service - no live viewers needed',
             selected: _recordOnlyMode,
             onTap: () => setState(() {
               _recordOnlyMode = true;
@@ -2506,7 +2649,8 @@ class _LiveStreamStudioScreenState extends ConsumerState<LiveStreamStudioScreen>
         ? Colors.red
         : _streamStatus == "CONNECTING" ||
                 _streamStatus == "RECONNECTING" ||
-                _streamStatus == "WAITING FOR OBS"
+                _streamStatus == "WAITING FOR OBS" ||
+                _streamStatus == "WAITING FOR BROADCAST"
             ? Colors.amber
             : _streamStatus == "PHONE FEED FAILED"
                 ? Colors.redAccent
@@ -2789,7 +2933,14 @@ class _LiveStreamStudioScreenState extends ConsumerState<LiveStreamStudioScreen>
                       ),
                       IconButton(
                         icon: const Icon(LucideIcons.settings, color: Colors.white),
-                        onPressed: _isLive ? null : _showSetupSheet,
+                        onPressed: (_streamStatus == 'LIVE' ||
+                                _streamStatus == 'LIVE (RE-ATTACHED)' ||
+                                _streamStatus == 'RECORDING' ||
+                                _streamStatus == 'CONNECTING' ||
+                                _streamStatus == 'RECONNECTING')
+                            ? null
+                            : _showSetupSheet,
+                        tooltip: 'Broadcast settings',
                       ),
                     ],
                   ),

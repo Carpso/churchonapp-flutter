@@ -71,4 +71,49 @@ void main() {
       expect(streams.first['viewer_count'], 350);
     });
   });
+
+  group('Replay source selection', () {
+    // A replay must be playable from whatever source exists: the R2 master,
+    // a Cloudflare recording manifest, or (last resort) a live manifest.
+    test('prefers the R2 archive master', () {
+      expect(
+        LiveStreamService.replayUrlFor({
+          'archive_url': 'https://media.example/a.mp4',
+          'recording_hls_url': 'https://cf.example/rec.m3u8',
+          'hls_url': 'https://cf.example/live.m3u8',
+        }),
+        'https://media.example/a.mp4',
+      );
+    });
+
+    test('falls back to the recording manifest', () {
+      expect(
+        LiveStreamService.replayUrlFor({
+          'archive_url': null,
+          'recording_hls_url': 'https://cf.example/rec.m3u8',
+          'hls_url': 'https://cf.example/live.m3u8',
+        }),
+        'https://cf.example/rec.m3u8',
+      );
+    });
+
+    test('rejects empty / null / non-http sources', () {
+      expect(LiveStreamService.replayUrlFor({'archive_url': ''}), isNull);
+      expect(LiveStreamService.replayUrlFor({'archive_url': 'null'}), isNull);
+      expect(
+        LiveStreamService.replayUrlFor({'hls_url': 'https://cf.example/null/x.m3u8'}),
+        isNull,
+      );
+      expect(LiveStreamService.hasPlayableRecording({}), isFalse);
+    });
+
+    test('a record-only service is playable from its R2 archive', () {
+      // cloudflare_stream_id is NULL for record-only sessions.
+      final row = <String, dynamic>{
+        'cloudflare_stream_id': null,
+        'archive_url': 'https://media.example/service.mp4',
+      };
+      expect(LiveStreamService.hasPlayableRecording(row), isTrue);
+    });
+  });
 }

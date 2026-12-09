@@ -396,11 +396,42 @@ class MeetingService {
     return row == null ? null : BusinessMeeting.fromMap(row);
   }
 
+  /// Looks a meeting up by its share code.
+  ///
+  /// This MUST go through `find_business_meeting_by_code`: the SELECT policy on
+  /// `business_meetings` only admits the host, existing participants, invitees
+  /// and the host's own church. A guest from another church — the exact person a
+  /// meeting code is for — matches none of those, so a plain table query
+  /// returned zero rows and the app reported "No meeting found for that code".
+  /// The RPC is keyed on the code alone (the code IS the credential) and is the
+  /// only path that works for an outside invitee; the table query is kept as a
+  /// fallback for environments where the function is not deployed yet.
   Future<BusinessMeeting?> fetchMeetingByCode(String code) async {
+    final normalized = code.trim().toUpperCase();
+    if (normalized.isEmpty) return null;
+
+    try {
+      final res = await _client.rpc(
+        'find_business_meeting_by_code',
+        params: {'p_code': normalized},
+      );
+      if (res is Map) {
+        if (res['cancelled'] == true) {
+          throw MeetingException('This meeting was cancelled.');
+        }
+        return BusinessMeeting.fromMap(Map<String, dynamic>.from(res));
+      }
+      // A JSON `null` means the code does not exist.
+      if (res == null) return null;
+    } catch (e) {
+      if (e is MeetingException) rethrow;
+      debugPrint('find_business_meeting_by_code failed, falling back: $e');
+    }
+
     final row = await _client
         .from('business_meetings')
         .select('*')
-        .eq('meeting_code', code.trim().toUpperCase())
+        .eq('meeting_code', normalized)
         .order('created_at', ascending: false)
         .limit(1)
         .maybeSingle();
@@ -640,13 +671,41 @@ class MeetingService {
   /// The live function returns `{is_pro, plan, expires_at, amount_kwacha}` — no
   /// `success` key — so requiring one reported "Payment not confirmed yet"
   /// immediately after the member had actually paid.
-  Future<bool> activateSubscription(String paymentRef) async {
-    final res = await _client.rpc(
-      'activate_meeting_subscription',
-      params: {'p_payment_ref': paymentRef},
-    );
-    final map = res is Map ? Map<String, dynamic>.from(res) : <String, dynamic>{};
-    return map['success'] == true || map['is_pro'] == true;
+  ///
+  /// Payment confirmation is asynchronous (the gateway webhook settles the
+  /// `coa_payments` row a moment after the PIN prompt returns), so a single
+  /// call right after paying usually lost the race and the user was left on the
+  /// free tier with no explanation. Retrying briefly costs nothing: the RPC is
+  /// idempotent and returns early once the row already exists.
+  Future<bool> activateSubscription(
+    String paymentRef, {
+    int attempts = 4,
+    Duration delay = const Duration(seconds: 2),
+  }) async {
+    for (var i = 0; i < attempts; i++) {
+      try {
+        final res = await _client.rpc(
+          'activate_meeting_subscription',
+          params: {'p_payment_ref': paymentRef},
+        );
+        final map =
+            res is Map ? Map<String, dynamic>.from(res) : <String, dynamic>{};
+        final ok = map['success'] == true || map['is_pro'] == true;
+        if (ok) return true;
+      } catch (e) {
+        // `payment_not_confirmed` is the expected "webhook has not landed yet"
+        // case — keep waiting. Any other error is a real failure.
+        final msg = e.toString();
+        final transient = msg.contains('payment_not_confirmed') ||
+            msg.contains('PGRST') ||
+            msg.contains('timeout') ||
+            msg.contains('SocketException');
+        debugPrint('activate_meeting_subscription attempt ${i + 1}/$attempts: $e');
+        if (!transient) return false;
+      }
+      if (i < attempts - 1) await Future<void>.delayed(delay);
+    }
+    return false;
   }
 
   /// Owner/staff cancel.
@@ -656,7 +715,6 @@ class MeetingService {
       'Contact your church administrator.',
     );
   }
-
   /// Gate EVERY pro action on the server entitlement (fails closed).
   Future<bool> canCreateMeeting(
     String tenantId, {
@@ -685,7 +743,11 @@ class MeetingService {
     }
     final ok = await activateSubscription(paymentRef);
     if (!ok) {
-      throw MeetingException('Payment not confirmed yet. Please try again shortly.');
+      throw MeetingException(
+        'Your mobile money confirmation has not reached us yet. If you were '
+        'charged, tap VERIFY PAYMENT in a moment — Pro unlocks automatically '
+        'as soon as the payment settles.',
+      );
     }
   }
 

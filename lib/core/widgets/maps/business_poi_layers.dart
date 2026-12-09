@@ -10,7 +10,7 @@
 //
 // Icon safety: the label layer is appended AFTER every stock layer, so the
 // existing street/place labels keep their placement priority. The sprite
-// (maps.churchonapp.com/map-assets/sprites/v4/{light,dark}) only contains a
+// (maps.carpsosolutions.store/map-assets/sprites/v4/{light,dark}) only contains a
 // subset of `kind`s; for kinds without a sprite the icon simply does not draw
 // and the text label still renders (the renderer logs a non-fatal warning).
 //

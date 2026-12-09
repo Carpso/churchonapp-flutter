@@ -2,8 +2,8 @@ import 'package:church_on_app/core/widgets/maps/map_sources.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  const base = 'https://maps.churchonapp.com/region-zm-zw-mw-mz.pmtiles';
-  const lusaka = 'https://maps.churchonapp.com/tiles/lusaka-z13-19.pmtiles';
+  const base = 'https://maps.carpsosolutions.store/region-zm-zw-mw-mz.pmtiles';
+  const lusaka = 'https://maps.carpsosolutions.store/tiles/lusaka-z13-19.pmtiles';
 
   const lusakaBbox = '[-15.78,27.66,-15.02,28.62]';
   const extras = '[{"name":"lusaka","bbox":$lusakaBbox,'
@@ -28,10 +28,10 @@ void main() {
     test('a distinct zimbabwe URL is kept', () {
       final t = buildMapSourceTable(
         primaryUrl: base,
-        zimbabweUrl: 'https://maps.churchonapp.com/zimbabwe-old.pmtiles',
+        zimbabweUrl: 'https://maps.carpsosolutions.store/zimbabwe-old.pmtiles',
       );
       expect(t.map((r) => r.name), contains('zimbabwe'));
-      expect(t.map((r) => r.url), contains('https://maps.churchonapp.com/zimbabwe-old.pmtiles'));
+      expect(t.map((r) => r.url), contains('https://maps.carpsosolutions.store/zimbabwe-old.pmtiles'));
     });
 
     test('drops malformed entries instead of throwing', () {

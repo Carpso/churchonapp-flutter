@@ -151,8 +151,16 @@ serve(async (req) => {
   try {
     const { action, ...params } = bodyJson ?? {};
 
-    // Service (cron) may only resolve/archive recordings.
-    if (isService && action !== "archive_recording" && action !== "resolve_recording") {
+    // Service (cron) may only resolve/archive recordings and run broadcast
+    // detection. `detect_broadcast` is a cron action too: without it here the
+    // cron request authenticated correctly and was then rejected with
+    // "Service key may only archive recordings" (403).
+    if (
+      isService &&
+      action !== "archive_recording" &&
+      action !== "resolve_recording" &&
+      action !== "detect_broadcast"
+    ) {
       return new Response(JSON.stringify({ error: "Service key may only archive recordings" }), {
         status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
@@ -287,7 +295,13 @@ serve(async (req) => {
         // Tenant-scoped: return only streams belonging to the caller's church
         // (or all if superadmin/employee). Avoids the unbounded account-wide list.
         const isSuper = ["superadmin", "coa_employee"].includes(profile.role);
-        let query = supabaseAuth.from("live_streams").select("*").order("started_at", { ascending: false });
+        // NEVER `select("*")` here: the ingest credentials (stream_key,
+        // rtmp_url, whip_url, srt_*) are deliberately not SELECT-granted to
+        // clients (migration 20261240). Running this as the service role would
+        // hand them to any leader and bypass that allowlist.
+        const safeColumns =
+          "id,church_id,title,description,status,streaming_backend,scheduled_at,started_at,ended_at,hls_url,recording_hls_url,dash_url,preview_url,viewer_count,created_at,cloudflare_video_id,thumbnail_url,is_audio_only,archive_url,archive_status,archived_at,ingest_mode,broadcast_started_at,last_heartbeat,cloudflare_stream_id,created_by";
+        let query = supabaseAuth.from("live_streams").select(safeColumns).order("started_at", { ascending: false });
         if (!isSuper) query = query.eq("church_id", profile.tenant_id);
         const { data: churchStreams, error: listErr } = await query;
         if (listErr) {
@@ -890,6 +904,8 @@ async function refreshLiveInput(supabase: any, params: any, corsHeaders: Record<
     for (const row of candidates) {
       let connected = false;
       let inputStatus: string | null = null;
+      // Playback URL must stay in scope for the live-status upsert below.
+      let playbackUrl: string | null = null;
       try {
         const res = await fetch(
           `https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/stream/live_inputs/${row.cloudflare_stream_id}`,
@@ -900,6 +916,7 @@ async function refreshLiveInput(supabase: any, params: any, corsHeaders: Record<
           const norm = normaliseLiveInput(payload.result);
           connected = !!norm.connected;
           inputStatus = norm.input_status;
+          playbackUrl = norm.hls ?? norm.whep ?? null;
         } else {
           inputStatus = `http_${res.status}`;
         }
@@ -927,15 +944,15 @@ async function refreshLiveInput(supabase: any, params: any, corsHeaders: Record<
       }
 
       // Flip the member-facing LIVE indicator. `church_live_status.church_id`
-      // is an FK to churches(id) while `live_streams.church_id` may hold a
-      // tenancy id for legacy rows, so an upsert failure here must not lose the
-      // stamp we just wrote.
+      // is keyed by the tenancy id the client reads it with, and `stream_url`
+      // must be a PLAYBACK url (HLS, else WHEP) — never the live-input uid,
+      // which the viewer cannot open.
       try {
         await supabase.from("church_live_status").upsert(
           {
             church_id: row.church_id,
             is_live: true,
-            stream_url: row.cloudflare_stream_id,
+            stream_url: playbackUrl,
             updated_at: now,
           },
           { onConflict: "church_id" },

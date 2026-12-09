@@ -26,6 +26,7 @@ import 'package:flutter/foundation.dart';
 import 'core/widgets/error_boundary.dart';
 import 'core/widgets/notification_overlay.dart';
 import 'core/widgets/notification_permission_dialog.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'core/providers/global_state_provider.dart';
 import 'core/providers/fcm_provider.dart';
 import 'core/routes/app_router.dart';
@@ -108,6 +109,13 @@ void main() async {
         debugPrint('FlutterError: ${details.exception}');
       };
       PlatformDispatcher.instance.onError = (error, stack) {
+        final msg = error.toString().toLowerCase();
+        final staleAuthCallback = msg.contains('code verifier') &&
+            (msg.contains('could not be found') || msg.contains('not found'));
+        if (staleAuthCallback) {
+          debugPrint('Ignored stale web auth callback: $error');
+          return true;
+        }
         FirebaseCrashlytics.instance.recordError(error, stack, fatal: true);
         debugPrint('Global Dispatcher Error: $error');
         debugPrint('Stack: $stack');
@@ -142,7 +150,29 @@ void main() async {
     await SupabaseService.initialize().catchError((e) {
       debugPrint('Supabase init error: $e');
     });
-    
+
+    // Web OAuth callbacks are recovered manually (detectSessionInUri is disabled
+    // on web). This prevents noisy unhandled "Code verifier could not be found in
+    // local storage" exceptions when a stale callback URL is opened/refreshed or
+    // the PKCE verifier was cleared.
+    if (kIsWeb) {
+      final uri = Uri.base;
+      final hasAuthCallback = uri.queryParameters.containsKey('code') ||
+          uri.queryParameters.containsKey('error') ||
+          uri.queryParameters.containsKey('error_description') ||
+          uri.fragment.contains('access_token=') ||
+          uri.fragment.contains('refresh_token=');
+      if (hasAuthCallback) {
+        try {
+          await Supabase.instance.client.auth.getSessionFromUrl(uri);
+        } on AuthException catch (e) {
+          debugPrint('Web auth callback ignored: ${e.message}');
+        } catch (e) {
+          debugPrint('Web auth callback recovery failed: $e');
+        }
+      }
+    }
+
     debugPrint('Services initialized successfully.');
 
     runApp(
@@ -151,6 +181,13 @@ void main() async {
       ),
     );
   }, (error, stack) {
+    final msg = error.toString().toLowerCase();
+    final staleAuthCallback = msg.contains('code verifier') &&
+        (msg.contains('could not be found') || msg.contains('not found'));
+    if (staleAuthCallback) {
+      debugPrint('Ignored stale web auth callback: $error');
+      return;
+    }
     FirebaseCrashlytics.instance.recordError(error, stack, fatal: true);
     debugPrint('Unhandled async error: $error');
     debugPrint('Stack: $stack');
@@ -272,6 +309,9 @@ class _ChurchOnAppState extends ConsumerState<ChurchOnApp> with WidgetsBindingOb
     final router = ref.read(routerProvider);
 
     // Handle Firebase Dynamic Links — extract inner link
+    if (uri.host == 'churchonapp.page.link' || uri.host == 'churchonapp.app.link' || uri.host == 'churchonapp.carpsosolutions.store' || uri.host == 'www.churchonapp.carpsosolutions.store') {
+      // carpsosolutions host is handled as normal web deep link below when no dynamic-link wrapper is present.
+    }
     if (uri.host == 'churchonapp.page.link' || uri.host == 'churchonapp.app.link') {
       final inner = uri.queryParameters['link'];
       if (inner != null && inner.isNotEmpty) {
@@ -428,9 +468,14 @@ class _ChurchOnAppState extends ConsumerState<ChurchOnApp> with WidgetsBindingOb
         debugPrint('FCM init error: $e');
       }
       if (mounted) {
-        // Show permission dialog after FCM init so deny doesn't block token storage.
+        // Show pre-prompt only when device notifications are not already granted.
         try {
-          await showNotificationPermissionDialog(context);
+          final notifStatus = await Permission.notification.status;
+          if (mounted &&
+              !notifStatus.isGranted &&
+              !notifStatus.isPermanentlyDenied) {
+            await showNotificationPermissionDialog(context);
+          }
         } catch (e) {
           debugPrint('Permission dialog error: $e');
         }

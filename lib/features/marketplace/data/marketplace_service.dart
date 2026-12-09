@@ -70,6 +70,26 @@ class MarketProduct {
       pages: (map['pages'] as num?)?.toInt(),
     );
   }
+
+  Map<String, dynamic> toMap() => {
+        'id': id,
+        'name': name,
+        'price': price,
+        'category': category,
+        'image': image,
+        'description': description,
+        'vendor_name': vendorName,
+        'vendor_id': vendorId,
+        'tenant_id': tenantId,
+        'condition': condition,
+        'market_type': marketType,
+        'is_curated': isCurated,
+        'stock': stock,
+        'download_url': downloadUrl,
+        'isbn': isbn,
+        'author': author,
+        'pages': pages,
+      };
 }
 
 class MarketplaceService {
@@ -188,6 +208,22 @@ class MarketplaceService {
 }
 
 final marketplaceServiceProvider = Provider((ref) => MarketplaceService(Supabase.instance.client));
+
+/// Tenant scope for marketplace queries — PERMANENT RULE (see AGENTS.md).
+///
+/// Church members browse the marketplace GLOBALLY: RLS
+/// (`marketplace_items_select_visible`) already enforces visibility (church
+/// items visible to all; bookshop items only when the shop opted into public
+/// listing, is the viewer's own shop, or viewer is staff). Scoping a church
+/// viewer's query to their own tenant made the marketplace permanently empty
+/// for everyone outside the one church that owned the seeded items — the
+/// exact regression reported 2026-12-09. ONLY a bookshop storefront is scoped
+/// to its own catalogue.
+String? marketplaceScopeTenantId({
+  String? tenantId,
+  required bool isBookshop,
+}) =>
+    (tenantId != null && tenantId.isNotEmpty && isBookshop) ? tenantId : null;
 
 /// Filter key for [productsProvider].
 ///

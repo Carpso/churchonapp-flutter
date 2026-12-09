@@ -252,6 +252,21 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> with AutomaticKee
                   ),
                   child: Text(profile.role.toUpperCase(), style: const TextStyle(color: Colors.amber, fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 2)),
                 ),
+                if ((profile.membershipId ?? '').isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  GestureDetector(
+                    onTap: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(builder: (_) => const MembershipCardScreen()),
+                      );
+                    },
+                    child: Text(
+                      profile.membershipId!,
+                      style: const TextStyle(color: Colors.white70, fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 1.2),
+                    ),
+                  ),
+                ],
               ],
             ),
           ],
@@ -300,7 +315,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> with AutomaticKee
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
                   child: QrCodeWithLogo(
-                    data: profile.id,
+                    data: (profile.membershipId != null && profile.membershipId!.isNotEmpty)
+                        ? profile.membershipId!
+                        : profile.id,
                     size: 50,
                     logoSize: 14,
                   ),
@@ -327,7 +344,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> with AutomaticKee
           children: [
             _buildWalletAction(context, LucideIcons.send, "GIVE", () => context.go('/giving')),
             _buildWalletAction(context, LucideIcons.coins, "MY CC", () => context.push('/payout-request')),
-            _buildWalletAction(context, LucideIcons.shieldCheck, "IDENTITY", () => context.push('/kyc-verification')),
+            _buildWalletAction(context, LucideIcons.badgeCheck, "MEMBER CARD", () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const MembershipCardScreen()),
+            )),
           ],
         ),
       ],
@@ -367,12 +387,14 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> with AutomaticKee
   Widget _buildSectionHeader(BuildContext context, String title) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 20.0),
-      child: Row(
-        children: [
-          Text(title, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w900, color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.7), letterSpacing: 2.5)),
-          const Spacer(),
-          Icon(LucideIcons.chevronRight, size: 14, color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.4)),
-        ],
+      child: Text(
+        title,
+        style: TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w900,
+          color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.7),
+          letterSpacing: 2.5,
+        ),
       ),
     );
   }
@@ -380,14 +402,12 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> with AutomaticKee
   Widget _buildMinistryActions(BuildContext context, WidgetRef ref, UserProfile profile, Tenant? tenant) {
     return Column(
       children: [
-        _buildPremiumItem(context, LucideIcons.plusCircle, "Register Your Church", onTap: () => context.push('/register-church')),
         if (profile.role == 'bishop') ...[
           _buildPremiumItem(context, LucideIcons.crown, "Bishop Dashboard", isHighlighted: true, onTap: () => context.push('/bishop-dashboard')),
         ],
         if (profile.role == 'apostle') ...[
           _buildPremiumItem(context, LucideIcons.globe, "Apostle Dashboard", isHighlighted: true, onTap: () => context.push('/apostle-dashboard')),
         ],
-        _buildPremiumItem(context, LucideIcons.calendar, "Yearly Program Planner", onTap: () => context.push('/year-planner')),
         if (profile.isPastor) ...[
           _buildPremiumItem(context, LucideIcons.layoutDashboard, "Pastor Dashboard", isHighlighted: true, onTap: () => context.push('/pastor-dashboard')),
         ],
@@ -395,7 +415,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> with AutomaticKee
           _buildPremiumItem(context, LucideIcons.qrCode, "Scan Attendance", onTap: () => context.push('/attendance-scanner')),
           _buildPremiumItem(context, LucideIcons.wallet, "Finance Dashboard", isHighlighted: true, onTap: () => context.push('/finance-dashboard')),
           // Church Ledger consolidated into Finance Dashboard (single source
-          // for trends, distribution, payouts & HQ remittance) — /ledger
+          // for trends, distribution, payouts & HQ remittance) - /ledger
           // redirects there, so no separate entry here.
         ],
         if (profile.role == 'driver') ...[
@@ -408,22 +428,24 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> with AutomaticKee
           _buildPremiumItem(context, LucideIcons.penTool, "Writer Dashboard", isHighlighted: true, onTap: () => context.push('/writer-dashboard')),
         ],
         if (profile.isAdminOrHigher && !profile.isBishop) ...[
-          _buildPremiumItem(context, LucideIcons.settings, "SYSTEM ADMIN HUB", onTap: () => context.push('/admin-hub')),
+          _buildPremiumItem(context, LucideIcons.settings, "System Admin Hub", onTap: () => context.push('/admin-hub')),
         ],
         if (profile.isEmployee) ...[
-          _buildPremiumItem(context, LucideIcons.briefcase, "COA EMPLOYEE DASHBOARD", isHighlighted: true, onTap: () => context.push('/coa-employee-dashboard')),
+          _buildPremiumItem(context, LucideIcons.briefcase, "COA Employee Dashboard", isHighlighted: true, onTap: () => context.push('/coa-employee-dashboard')),
         ],
         if (profile.isSuperadmin) ...[
-          _buildPremiumItem(context, LucideIcons.zap, "SUPERADMIN CONSOLE", isHighlighted: true, onTap: () => context.push('/superadmin-hub')),
+          _buildPremiumItem(context, LucideIcons.zap, "Superadmin Console", isHighlighted: true, onTap: () => context.push('/superadmin-hub')),
         ],
         if (profile.role == 'vendor' || profile.role == 'merchant') ...[
-          _buildPremiumItem(context, LucideIcons.store, "VENDOR DASHBOARD", isHighlighted: true, onTap: () => context.push('/vendor-dashboard')),
+          _buildPremiumItem(context, LucideIcons.store, "Vendor Dashboard", isHighlighted: true, onTap: () => context.push('/vendor-dashboard')),
         ],
         if (profile.isBookshopStaff) ...[
-          _buildPremiumItem(context, LucideIcons.bookOpen, "BOOKSHOP DASHBOARD", isHighlighted: true, onTap: () => context.push('/bookshop-dashboard')),
+          _buildPremiumItem(context, LucideIcons.bookOpen, "Bookshop Dashboard", isHighlighted: true, onTap: () => context.push('/bookshop-dashboard')),
         ],
         if (profile.role == 'bookshop_owner')
           _buildPremiumItem(context, LucideIcons.store, "Set Up Bookshop", onTap: () => context.push('/bookshop-onboarding')),
+        _buildPremiumItem(context, LucideIcons.calendar, "Yearly Program Planner", onTap: () => context.push('/year-planner')),
+        _buildPremiumItem(context, LucideIcons.plusCircle, "Register Your Church", onTap: () => context.push('/register-church')),
       ],
     );
   }
@@ -434,6 +456,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> with AutomaticKee
       children: [
         _buildGroupHeader(context, "PROFILE & IDENTITY"),
         _buildPremiumItem(context, LucideIcons.user, "Personal Information", onTap: () => context.push('/account-settings')),
+        _buildPremiumItem(context, LucideIcons.badgeCheck, "Member Card & QR", trailing: (profile.membershipId ?? '').isNotEmpty ? "VIEW" : null, onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const MembershipCardScreen()))),
         _buildPremiumItem(context, LucideIcons.shield, "Security & Privacy", onTap: () => _showSecuritySettings(context)),
         _buildPremiumItem(context, LucideIcons.fileCheck, "KYC Verification", trailing: profile.isVerified ? "VERIFIED" : "UNVERIFIED", onTap: () => context.push('/kyc-verification')),
         if (!profile.isVerified)
@@ -450,6 +473,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> with AutomaticKee
         _buildPremiumItem(context, LucideIcons.heart, "COA Missions Donate", onTap: () => context.push('/missions-donate')),
         const SizedBox(height: 8),
         _buildGroupHeader(context, "COMMUNITY & SUPPORT"),
+        _buildPremiumItem(context, LucideIcons.users, "Followers", onTap: () => context.push('/followers/${profile.id}')),
+        _buildPremiumItem(context, LucideIcons.userPlus, "Following", onTap: () => context.push('/followers/${profile.id}?tab=following')),
         _buildPremiumItem(context, LucideIcons.bell, "Notification Preferences", onTap: () => context.push('/notification-preferences')),
         _buildPremiumItem(context, LucideIcons.shieldCheck, "Church Owners", onTap: () => context.push('/church-owners')),
         _buildPremiumItem(context, LucideIcons.lightbulb, "Request a Feature", onTap: () => context.push('/feature-request')),

@@ -87,8 +87,11 @@ String _channelForType(String type) {
       return 'coa_posts_v2';
     case 'payment':
     case 'payment_confirmed':
-    case 'wallet':
     case 'subscription_due':
+    case 'fundraising':
+    case 'group_contribution':
+    case 'pledge_completed':
+    case 'missions_donation':
       return 'coa_payments_v2';
     case 'ride':
     case 'ride_update':
@@ -100,9 +103,11 @@ String _channelForType(String type) {
       return 'coa_orders_v2';
     case 'event':
     case 'event_reminder':
+    case 'meeting':
       return 'coa_events_v2';
     case 'prayer':
     case 'bible_study':
+    case 'baptism':
       return 'coa_prayers_v2';
     case 'testimony':
       return 'coa_testimonies_v2';
@@ -133,6 +138,10 @@ String _channelForType(String type) {
     case 'stream':
       return 'coa_live_stream_v2';
     case 'weather':
+    case 'wallet':
+    case 'sermon':
+    case 'ops_alert':
+    case 'ops_digest':
       return 'coa_announcements_v2';
     default:
       return 'coa_announcements_v2';
@@ -145,6 +154,10 @@ String _channelNameForType(String type) {
     case 'chat_message':
       return 'Chat Messages';
     case 'payment':
+    case 'fundraising':
+    case 'group_contribution':
+    case 'pledge_completed':
+    case 'missions_donation':
       return 'Payments';
     case 'ride':
     case 'ride_update':
@@ -152,8 +165,11 @@ String _channelNameForType(String type) {
     case 'order':
       return 'Bookshop & Store Orders';
     case 'event':
+    case 'meeting':
       return 'Events';
     case 'prayer':
+    case 'baptism':
+    case 'bible_study':
       return 'Prayers';
     case 'testimony':
       return 'Testimonies';

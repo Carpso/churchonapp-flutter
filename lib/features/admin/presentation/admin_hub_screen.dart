@@ -218,6 +218,24 @@ class AdminHubScreen extends ConsumerWidget {
                 Colors.teal,
                 () => context.push('/service-report'),
               ),
+            if (profile.isEmployee)
+              _buildAdminTile(
+                context,
+                LucideIcons.timer,
+                "Streaming Allowances",
+                "Per-church Cloudflare Stream minutes, plans & COA top-ups",
+                Colors.deepOrange,
+                () => context.push('/streaming-admin'),
+              ),
+            if (isLeadership)
+              _buildAdminTile(
+                context,
+                LucideIcons.database,
+                "Migrate Content",
+                "Import sermons from YouTube & products from your online shop",
+                Colors.indigo,
+                () => context.push('/migration-import'),
+              ),
             if (isLeadership && isChurchTenant)
               _buildAdminTile(
                 context,

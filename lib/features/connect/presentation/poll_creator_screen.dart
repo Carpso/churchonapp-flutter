@@ -97,7 +97,7 @@ class _PollCreatorScreenState extends ConsumerState<PollCreatorScreen> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Poll created successfully!'),
+          content: Text('Poll saved on this device.'),
           backgroundColor: Colors.green,
         ),
       );
@@ -121,7 +121,7 @@ class _PollCreatorScreenState extends ConsumerState<PollCreatorScreen> {
     final theme = Theme.of(context);
 
     return Scaffold(
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      backgroundColor: theme.scaffoldBackgroundColor,
       appBar: AppBar(
         title: const Text('Create Poll'),
       ),
@@ -132,9 +132,23 @@ class _PollCreatorScreenState extends ConsumerState<PollCreatorScreen> {
           children: [
             Container(
               width: double.infinity,
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: Colors.amber.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: Colors.amber.withValues(alpha: 0.35)),
+              ),
+              child: const Text(
+                'Polls are saved on this device for now. Shared/community polls will appear here when enabled.',
+                style: TextStyle(fontSize: 12),
+              ),
+            ),
+            const SizedBox(height: 14),
+            Container(
+              width: double.infinity,
               padding: const EdgeInsets.all(20),
               decoration: BoxDecoration(
-                color: Colors.white,
+                color: theme.colorScheme.surface,
                 borderRadius: BorderRadius.circular(20),
                 boxShadow: [
                   BoxShadow(

@@ -40,12 +40,11 @@ class MyJobsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final jobsAsync = ref.watch(myJobPostingsProvider);
+    final theme = Theme.of(context);
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
+      backgroundColor: theme.scaffoldBackgroundColor,
       appBar: AppBar(
         title: const Text("My Job Postings", style: TextStyle(fontWeight: FontWeight.bold)),
-        backgroundColor: Colors.white,
-        foregroundColor: Colors.black,
         elevation: 0,
       ),
       body: RefreshIndicator(
@@ -82,9 +81,9 @@ class MyJobsScreen extends ConsumerWidget {
                 margin: const EdgeInsets.only(bottom: 15),
                 padding: const EdgeInsets.all(20),
                 decoration: BoxDecoration(
-                  color: Colors.white,
+                  color: theme.colorScheme.surface,
                   borderRadius: BorderRadius.circular(20),
-                  boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.02), blurRadius: 10)],
+                  boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.04), blurRadius: 10)],
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -203,9 +202,33 @@ foregroundColor: Theme.of(context).primaryColor,
         loading: () => Shimmer.fromColors(
             baseColor: Colors.grey[300]!,
             highlightColor: Colors.grey[100]!,
-            child: const Center(child: CircularProgressIndicator()),
+            child: ListView.builder(
+              padding: const EdgeInsets.all(20),
+              itemCount: 4,
+              itemBuilder: (_, __) => Container(
+                margin: const EdgeInsets.only(bottom: 15),
+                height: 160,
+                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20)),
+              ),
+            ),
           ),
-        error: (e, _) => Center(child: Text("Error: $e")),
+        error: (e, _) => Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(LucideIcons.alertCircle, size: 42, color: Colors.grey),
+                const SizedBox(height: 12),
+                const Text('Could not load your jobs', style: TextStyle(fontWeight: FontWeight.w700)),
+                const SizedBox(height: 8),
+                Text('$e', textAlign: TextAlign.center, style: TextStyle(color: Colors.grey.shade600, fontSize: 12)),
+                const SizedBox(height: 16),
+                OutlinedButton.icon(onPressed: () => ref.invalidate(myJobPostingsProvider), icon: const Icon(LucideIcons.refreshCw, size: 16), label: const Text('Retry')),
+              ],
+            ),
+          ),
+        ),
         ),
       ),
     );

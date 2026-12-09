@@ -31,7 +31,8 @@ class BookshopUser {
   bool matches(String query) {
     if (query.isEmpty) return true;
     final q = query.toLowerCase();
-    return fullName.toLowerCase().contains(q) || email.toLowerCase().contains(q);
+    return fullName.toLowerCase().contains(q) ||
+        email.toLowerCase().contains(q);
   }
 }
 
@@ -56,7 +57,9 @@ class BookshopService {
     required String? tenantId,
     required bool isPlatformStaff,
   }) async {
-    var query = _client.from('profiles').select('id, full_name, email, role, tenant_id');
+    var query = _client
+        .from('profiles')
+        .select('id, full_name, email, role, tenant_id');
     if (!isPlatformStaff && tenantId != null && tenantId.isNotEmpty) {
       query = query.eq('tenant_id', tenantId);
     }
@@ -101,7 +104,7 @@ class BookshopService {
   }
 
   /// Orders for the shop, newest first. When [search] is set it matches the
-  /// order id, phone, shipping address or notes.
+  /// phone, shipping address or notes.
   Future<List<Map<String, dynamic>>> fetchOrders({
     required String tenantId,
     String search = '',
@@ -118,8 +121,9 @@ class BookshopService {
     final s = search.trim();
     if (s.isNotEmpty) {
       final safe = s.replaceAll(RegExp(r'[,()]'), ' ');
+      // `orders.id` is a uuid: `ilike` on it makes PostgREST error for every
+      // search, so match only the text columns server-side.
       query = query.or(
-        'id.ilike.%$safe%,'
         'shipping_address.ilike.%$safe%,'
         'contact_phone.ilike.%$safe%,'
         'notes.ilike.%$safe%',
@@ -133,17 +137,18 @@ class BookshopService {
 
   /// Validate + apply an order status transition server-side.
   Future<void> setOrderStatus(String orderId, String status) async {
-    await _client.rpc('set_order_status', params: {
-      'p_order_id': orderId,
-      'p_status': status,
-    });
+    await _client.rpc(
+      'set_order_status',
+      params: {'p_order_id': orderId, 'p_status': status},
+    );
   }
 
   /// Real customers: unique buyers of this shop with names + order counts.
   Future<List<Map<String, dynamic>>> fetchCustomers(String tenantId) async {
-    final res = await _client.rpc('get_bookshop_customers', params: {
-      'p_tenant': tenantId,
-    });
+    final res = await _client.rpc(
+      'get_bookshop_customers',
+      params: {'p_tenant': tenantId},
+    );
     return (res as List)
         .map((e) => Map<String, dynamic>.from(e as Map))
         .toList();
@@ -155,11 +160,14 @@ class BookshopService {
     required DateTime from,
     required DateTime to,
   }) async {
-    final res = await _client.rpc('get_bookshop_sales_summary', params: {
-      'p_tenant': tenantId,
-      'p_from': from.toUtc().toIso8601String(),
-      'p_to': to.toUtc().toIso8601String(),
-    });
+    final res = await _client.rpc(
+      'get_bookshop_sales_summary',
+      params: {
+        'p_tenant': tenantId,
+        'p_from': from.toUtc().toIso8601String(),
+        'p_to': to.toUtc().toIso8601String(),
+      },
+    );
     if (res is Map) return Map<String, dynamic>.from(res);
     return const {};
   }
@@ -176,17 +184,19 @@ class BookshopService {
         return '"$s"';
       }
 
-      buffer.writeln([
-        cell(o['id']),
-        cell(o['created_at']),
-        cell(o['status']),
-        cell(o['payment_status']),
-        cell(o['total_amount']),
-        cell('ZMW'),
-        cell(o['contact_phone']),
-        cell(o['shipping_address']),
-        cell(o['notes']),
-      ].join(','));
+      buffer.writeln(
+        [
+          cell(o['id']),
+          cell(o['created_at']),
+          cell(o['status']),
+          cell(o['payment_status']),
+          cell(o['total_amount']),
+          cell('ZMW'),
+          cell(o['contact_phone']),
+          cell(o['shipping_address']),
+          cell(o['notes']),
+        ].join(','),
+      );
     }
     return buffer.toString();
   }

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../core/providers/profile_provider.dart';
 import '../../../core/services/tenant_service.dart';
+import '../../../core/widgets/kael_explain_sheet.dart';
 
 class NewsManagementScreen extends ConsumerStatefulWidget {
   const NewsManagementScreen({super.key});
@@ -162,6 +163,20 @@ class _NewsManagementScreenState extends ConsumerState<NewsManagementScreen> {
                     _buildField(titleCtrl, 'e.g. Sunday Service Announcement'),
                     const SizedBox(height: 18),
                     _buildFieldLabel('CONTENT'),
+                    KaelDraftButton(
+                      label: 'Draft the article',
+                      title: 'Kael AI news article',
+                      prompt:
+                          'Write a church news article'
+                          '${titleCtrl.text.trim().isEmpty ? '' : ' titled "${titleCtrl.text.trim()}"'}'
+                          ' in the $category category. Under 900 characters: an engaging opening line, '
+                          'the key facts, and a clear next step for readers. Plain text paragraphs, '
+                          'no markdown, no preamble, no invented names, dates or statistics.',
+                      onInsert: (text) {
+                        contentCtrl.text = text;
+                        setSheetState(() {});
+                      },
+                    ),
                     _buildField(contentCtrl, 'Article body...', maxLines: 5),
                     const SizedBox(height: 18),
                     _buildFieldLabel('CATEGORY'),

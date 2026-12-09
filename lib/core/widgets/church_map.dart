@@ -1,4 +1,5 @@
 import 'package:church_on_app/core/routes/app_router.dart';
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
@@ -11,6 +12,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:geocoding/geocoding.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:church_on_app/core/utils/location_permission_helper.dart';
 import 'package:church_on_app/core/config/app_constants.dart';
 import 'package:church_on_app/core/config/env.dart';
 import 'package:church_on_app/core/services/geocoding_service.dart';
@@ -32,7 +34,7 @@ import 'app_image.dart';
 /// copy of the v4 layer list (see `maps/protomaps_light_v4_layers.dart`) and
 /// point glyphs/sprites at assets in OUR OWN R2 bucket (the
 /// `church-on-app-maps` bucket's dev domain — the same origin that serves the
-/// PMTiles basemap). The lapsed `maps.churchonapp.com` host is DEAD: with
+/// PMTiles basemap). The lapsed `maps.carpsosolutions.store` host is DEAD: with
 /// glyphs unresolvable the vector layer could not draw labels and the map
 /// appeared to hang on its loading spinner forever.
 final _brandLightMapTheme = ProtomapsThemes(
@@ -70,6 +72,22 @@ class ChurchMap extends ConsumerStatefulWidget {
   final List<LatLng>? path;
   final bool darkMode;
   final String? pmtilesUrl;
+
+  /// True when [path] is only a straight line between two points (the routing
+  /// engine failed), not a real road route. Drawn DASHED so a rider can tell a
+  /// real turn-by-turn route from a "as the crow flies" fallback instead of
+  /// being shown a confident-looking line that ignores the road network.
+  final bool pathIsStraightLine;
+
+  /// Draws chevrons along [path] showing travel direction (rider maps).
+  final bool showRouteArrows;
+
+  /// Colour of the route polyline / arrows. Defaults to the theme's primary.
+  final Color? routeColor;
+
+  /// Shows zoom in / zoom out / fit-route controls down the left edge. Used by
+  /// rider and navigation maps where the user needs one-handed camera control.
+  final bool showRouteControls;
 
   // Pin placement mode
   final bool showPin;
@@ -137,6 +155,10 @@ class ChurchMap extends ConsumerStatefulWidget {
     this.path,
     this.darkMode = false,
     this.pmtilesUrl,
+    this.pathIsStraightLine = false,
+    this.showRouteArrows = false,
+    this.routeColor,
+    this.showRouteControls = false,
     this.showPin = false,
     this.initialPinPosition,
     this.onPinChanged,
@@ -226,6 +248,12 @@ class _ChurchMapState extends ConsumerState<ChurchMap> {
   String? _basemapError;
   // One automatic retry per open cycle (see the onError handler).
   bool _retryAttempted = false;
+
+  /// Pending automatic basemap retry. Held so `dispose()` can cancel it: a
+  /// bare Future.delayed left a live timer after the widget tree was gone
+  /// (widget tests fail with "A Timer is still pending…", and in production it
+  /// could call setState on a disposed map).
+  Timer? _retryTimer;
 
   LatLng? _pinPosition;
   bool _savingPin = false;
@@ -476,6 +504,8 @@ class _ChurchMapState extends ConsumerState<ChurchMap> {
 
   @override
   void dispose() {
+    _retryTimer?.cancel();
+    _retryTimer = null;
     _searchCtrl.dispose();
     super.dispose();
   }
@@ -582,7 +612,8 @@ class _ChurchMapState extends ConsumerState<ChurchMap> {
           // chip (with the OSM fallback behind it).
           if (!_retryAttempted) {
             _retryAttempted = true;
-            Future.delayed(const Duration(milliseconds: 2500), () {
+            _retryTimer?.cancel();
+            _retryTimer = Timer(const Duration(milliseconds: 2500), () {
               if (mounted) _openResolved(forceBaseOnFailure: true);
             });
             return;
@@ -690,6 +721,12 @@ class _ChurchMapState extends ConsumerState<ChurchMap> {
 
   Future<void> _goToCurrentLocation() async {
     try {
+      if (!mounted) return;
+      final allowed = await LocationPermissionHelper.showDisclosureIfNeeded(
+        context,
+        purpose: 'showing your current position on the map',
+      );
+      if (!allowed) return;
       final pos = await Geolocator.getCurrentPosition();
       final point = LatLng(pos.latitude, pos.longitude);
       _controller.move(point, 16);
@@ -732,6 +769,110 @@ class _ChurchMapState extends ConsumerState<ChurchMap> {
   }
 
   static double _round2(double v) => (v * 100).roundToDouble() / 100;
+
+  /// Route colour — brand sunflower by default (this app's theme), overridable
+  /// per screen.
+  Color _routeColor(ThemeData theme) =>
+      widget.routeColor ?? AppConstants.sunflowerYellow;
+
+  /// Chevrons spaced along the route showing the direction of travel.
+  ///
+  /// Spacing is by GROUND distance (so it stays constant while zooming) and the
+  /// count is capped, so a 40 km intercity route does not create hundreds of
+  /// markers.
+  List<Marker> _routeArrowMarkers(List<LatLng> path, Color color) {
+    const spacingMeters = 160.0;
+    const maxArrows = 26;
+    const distance = Distance();
+
+    final arrows = <Marker>[];
+    // Offset the first arrow by half a spacing so it does not sit on the origin.
+    var sinceLast = spacingMeters / 2;
+
+    for (var i = 0; i < path.length - 1; i++) {
+      final a = path[i];
+      final b = path[i + 1];
+      final leg = distance.as(LengthUnit.Meter, a, b);
+      if (!leg.isFinite || leg <= 0) continue;
+
+      var consumed = 0.0;
+      while (sinceLast + (leg - consumed) >= spacingMeters) {
+        final step = spacingMeters - sinceLast;
+        consumed += step;
+        final t = (consumed / leg).clamp(0.0, 1.0);
+        arrows.add(_arrowMarker(
+          LatLng(
+            a.latitude + (b.latitude - a.latitude) * t,
+            a.longitude + (b.longitude - a.longitude) * t,
+          ),
+          a,
+          b,
+          color,
+        ));
+        sinceLast = 0;
+        if (arrows.length >= maxArrows) return arrows;
+      }
+      sinceLast += leg - consumed;
+    }
+    return arrows;
+  }
+
+  /// A chevron pointing along [from] → [to].
+  Marker _arrowMarker(LatLng at, LatLng from, LatLng to, Color color) {
+    // Planar bearing is accurate enough over one short leg and avoids having to
+    // wrap atan2 results into the 0–360° range.
+    final north = to.latitude - from.latitude;
+    final east =
+        (to.longitude - from.longitude) * math.cos(from.latitude * math.pi / 180);
+    final angle = math.atan2(east, north);
+
+    return Marker(
+      point: at,
+      width: 18,
+      height: 18,
+      child: Transform.rotate(
+        angle: angle,
+        child: Icon(
+          LucideIcons.chevronUp,
+          size: 18,
+          color: color,
+          shadows: const [
+            Shadow(color: Colors.black45, blurRadius: 3),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Zooms one step in/out around the current centre.
+  void _zoomBy(double delta) {
+    try {
+      final cam = _controller.camera;
+      final next = (cam.zoom + delta).clamp(3.0, _tableMaxZoom.toDouble());
+      _controller.move(cam.center, next);
+    } catch (e) {
+      // Camera not attached yet — harmless.
+      debugPrint('church_map: zoom failed: $e');
+    }
+  }
+
+  /// Frames the whole route (both ends, with padding for the top search bar and
+  /// bottom sheet) — the standard "fit my trip" action on a rider map.
+  void _fitRoute() {
+    final path = widget.path;
+    if (path == null || path.length < 2) return;
+    try {
+      _controller.fitCamera(
+        CameraFit.bounds(
+          bounds: LatLngBounds.fromPoints(path),
+          padding: const EdgeInsets.fromLTRB(48, 130, 48, 190),
+          maxZoom: 17,
+        ),
+      );
+    } catch (e) {
+      debugPrint('church_map: fit route failed: $e');
+    }
+  }
 
   static Color _trafficColor(TrafficLevel level) {
     switch (level) {
@@ -994,7 +1135,7 @@ class _ChurchMapState extends ConsumerState<ChurchMap> {
                 },
               ),
               children: [
-                // Self-hosted Protomaps vector basemap (maps.churchonapp.com).
+                // Self-hosted Protomaps vector basemap (maps.carpsosolutions.store).
                 // Carries street-name labels (roads/places layers) and needs no
                 // third-party tile service.
                 //
@@ -1081,20 +1222,16 @@ class _ChurchMapState extends ConsumerState<ChurchMap> {
                 //
                 // Raster source priority on web:
                 //  1. `Env.rasterBaseUrl` (self-hosted raster tiles from
-                //     `maps.churchonapp.com` — none exist yet, but the knob is
+                //     `maps.carpsosolutions.store` — none exist yet, but the knob is
                 //     ready for when they do).
-                //  2. CARTO "Voyager" raster basemaps — free, browser-usable
-                //     (no User-Agent policy blocking browser fetches, unlike
-                //     OSM which serves a "403 Access blocked" placeholder tile
-                //     to non-compliant requests), and CORS-open.
+                //  2. OpenStreetMap raster tiles - CORS-open and works in
+                //     browsers (real browser UAs are accepted by OSM).
                 if (_needsRasterBasemap &&
                     (Env.rasterBaseUrl.isNotEmpty || kIsWeb))
                   TileLayer(
                     urlTemplate: Env.rasterBaseUrl.isNotEmpty
                         ? Env.rasterBaseUrl
-                        // CARTO Voyager: roads + labels + landcover, light
-                        // palette that matches the brand's light surfaces.
-                        : 'https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png',
+                        : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
                     userAgentPackageName: 'com.churchonapp.churchonapp',
                     tileDisplay: const TileDisplay.fadeIn(),
                     // Buffer one ring of tiles so panning reveals cached tiles.
@@ -1131,19 +1268,42 @@ class _ChurchMapState extends ConsumerState<ChurchMap> {
                 if (widget.path != null && widget.path!.isNotEmpty)
                   PolylineLayer(
                     polylines: [
-                      Polyline(
-                        points: widget.path!,
-                        color: theme.primaryColor.withValues(alpha: 0.3),
-                        strokeWidth: 8,
-                      ),
-                      Polyline(
-                        points: widget.path!,
-                        color: theme.primaryColor,
-                        strokeWidth: 4,
-                        borderColor: Colors.white,
-                        borderStrokeWidth: 2,
-                      ),
+                      if (widget.pathIsStraightLine)
+                        // Routing failed — this is "as the crow flies", so it is
+                        // DASHED to say so. No casing: a solid white border
+                        // would read as a real road.
+                        Polyline(
+                          points: widget.path!,
+                          color: _routeColor(theme).withValues(alpha: 0.85),
+                          strokeWidth: 4,
+                          pattern: StrokePattern.dashed(segments: [10, 8]),
+                        )
+                      else ...[
+                        // White casing underneath so the route stays legible
+                        // over dark roads, parks and water.
+                        Polyline(
+                          points: widget.path!,
+                          color: Colors.white,
+                          strokeWidth: 9,
+                        ),
+                        Polyline(
+                          points: widget.path!,
+                          color: _routeColor(theme),
+                          strokeWidth: 5,
+                        ),
+                      ],
                     ],
+                  ),
+                // Direction chevrons along the route (rider maps): the way to
+                // tell WHICH way along the line the vehicle is heading.
+                if (widget.showRouteArrows &&
+                    widget.path != null &&
+                    widget.path!.length >= 2)
+                  MarkerLayer(
+                    markers: _routeArrowMarkers(
+                      widget.path!,
+                      _routeColor(theme),
+                    ),
                   ),
                 MarkerLayer(
                   markers: [
@@ -1171,29 +1331,13 @@ class _ChurchMapState extends ConsumerState<ChurchMap> {
 
         // Self-hosted basemap failed: make the fallback explicit instead of
         // silently showing the raster basemap, with a one-tap retry.
+        // Sits ABOVE the left-hand camera controls so the two never overlap.
         if (_basemapFailed)
           Positioned(
             left: 16,
-            bottom: 80,
+            bottom: widget.showRouteControls ? 240 : 80,
             child: _buildBasemapErrorChip(theme),
           ),
-
-        // OSM attribution — required by the raster tile providers.
-        Positioned(
-          left: 12,
-          bottom: 12,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.88),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: const Text(
-              '© OpenStreetMap contributors',
-              style: TextStyle(fontSize: 10, color: Colors.black87),
-            ),
-          ),
-        ),
 
         // OSM attribution — required by the raster tile providers.
         Positioned(
@@ -1247,6 +1391,41 @@ class _ChurchMapState extends ConsumerState<ChurchMap> {
               onTap: _downloading ? () {} : _downloadArea,
             ),
           ),
+
+        // Camera controls down the LEFT edge (rider / navigation maps):
+        // zoom in, zoom out, and frame the whole trip. Kept on the opposite
+        // side from the layer buttons so nothing ever stacks on top of
+        // something else.
+        if (widget.showRouteControls) ...[
+          Positioned(
+            left: 16,
+            bottom: 80,
+            child: _buildFloatingButton(
+              icon: LucideIcons.zoomIn,
+              color: AppConstants.primaryDark,
+              onTap: () => _zoomBy(1),
+            ),
+          ),
+          Positioned(
+            left: 16,
+            bottom: 132,
+            child: _buildFloatingButton(
+              icon: LucideIcons.zoomOut,
+              color: AppConstants.primaryDark,
+              onTap: () => _zoomBy(-1),
+            ),
+          ),
+          if (widget.path != null && widget.path!.length >= 2)
+            Positioned(
+              left: 16,
+              bottom: 184,
+              child: _buildFloatingButton(
+                icon: LucideIcons.maximize2,
+                color: AppConstants.primaryDark,
+                onTap: _fitRoute,
+              ),
+            ),
+        ],
 
         // Nearby & traffic controls — top-right so they stay clear of the
         // bottom controls and any bottom sheet on the host screen.
@@ -1488,8 +1667,11 @@ class _ChurchMapState extends ConsumerState<ChurchMap> {
     return Marker(
       point: LatLng(place.lat, place.lng),
       width: 40,
-      height: 52,
+      height: 44,
+      // Tail tip (the box's bottom edge) on the coordinate.
+      alignment: Alignment.bottomCenter,
       child: GestureDetector(
+        behavior: HitTestBehavior.deferToChild,
         onTap: () {
           setState(() => _nearbySelected = place);
           _controller.move(LatLng(place.lat, place.lng),
@@ -1528,8 +1710,11 @@ class _ChurchMapState extends ConsumerState<ChurchMap> {
     return Marker(
       point: LatLng(place.lat!, place.lng!),
       width: 150,
-      height: 62,
+      height: 38,
+      // Bottom edge (the map-pin icon's tip) on the coordinate.
+      alignment: Alignment.bottomCenter,
       child: GestureDetector(
+        behavior: HitTestBehavior.deferToChild,
         // Tapping a place drops the pin on it (when pin mode is on) so it can be
         // used as the pickup/dropoff, then notifies the caller.
         onTap: () {
@@ -1545,7 +1730,9 @@ class _ChurchMapState extends ConsumerState<ChurchMap> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              height: 20,
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              alignment: Alignment.center,
               decoration: BoxDecoration(
                 color: color,
                 borderRadius: BorderRadius.circular(10),
@@ -1607,7 +1794,10 @@ class _ChurchMapState extends ConsumerState<ChurchMap> {
     return Marker(
       point: point,
       width: 60,
-      height: 60,
+      height: 42,
+      // The marker is the head + tail only; its bottom edge (the tail) must sit
+      // on the dropped coordinate.
+      alignment: Alignment.bottomCenter,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -1638,6 +1828,105 @@ class _ChurchMapState extends ConsumerState<ChurchMap> {
   }
 }
 
+/// Height of the teardrop pin graphic (head + tail). The tail tip is what must
+/// sit on the map coordinate.
+const double _kChurchPinHeight = 70;
+
+/// A tail-anchored, named pin for trip maps (pickup / destination / waypoint).
+///
+/// The marker's BOTTOM edge — the pin tip — is what lands on [point], so the
+/// label can be any width without dragging the tip off the coordinate. Theming
+/// follows the caller's colour (the app's sunflower / brand tones).
+Marker buildTripPinMarker({
+  required LatLng point,
+  required String label,
+  required Color color,
+  IconData glyph = LucideIcons.mapPin,
+  double width = 116,
+}) {
+  return Marker(
+    point: point,
+    width: width,
+    // label (18) + gap (2) + pin (36) — exact, because the MarkerLayer clips
+    // overflow and the tip must be the bottom edge.
+    height: 56,
+    alignment: Alignment.bottomCenter,
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          height: 18,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: color,
+            borderRadius: BorderRadius.circular(9),
+            boxShadow: [
+              BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.25), blurRadius: 4),
+            ],
+          ),
+          child: Text(
+            label,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 9,
+              fontWeight: FontWeight.w900,
+              letterSpacing: 0.4,
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        const SizedBox(height: 2),
+        SizedBox(
+          width: 36,
+          height: 36,
+          child: Stack(
+            alignment: Alignment.topCenter,
+            children: [
+              Icon(LucideIcons.mapPin,
+                  size: 36,
+                  color: color,
+                  shadows: const [Shadow(color: Colors.black38, blurRadius: 4)]),
+              Positioned(
+                top: 7,
+                child: Icon(glyph, size: 12, color: Colors.white),
+              ),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+/// Gap between the pin and its name label.
+const double _kChurchPinLabelGap = 2;
+
+/// Height of the name label chip.
+const double _kChurchPinLabelHeight = 18;
+
+/// Full marker box = pin + gap + label. Kept exact so the alignment below can
+/// place the tail tip — not the box centre — on the coordinate.
+const double _kChurchMarkerHeight =
+    _kChurchPinHeight + _kChurchPinLabelGap + _kChurchPinLabelHeight;
+
+/// Marker alignment that anchors the teardrop TIP on the point.
+///
+/// flutter_map positions a marker with `top = point.y - 0.5*h*(1 + y)`, so a
+/// centred (default) marker puts the point at the middle of the box. The pin
+/// graphic sits at the TOP of this box (the name label is below it), so the tip
+/// is `_kChurchPinHeight` from the box top and solving `top + pinHeight = point`
+/// gives the alignment below.
+///
+/// Note the SIGN: `Alignment.topCenter` (y = −1) puts the box's top edge on the
+/// point (the whole marker hangs BELOW the coordinate) — the opposite of what
+/// flutter_map's own doc comment claims. A pin anchored with topCenter therefore
+/// pointed at the wrong place; only y > 0 lifts the marker above the point.
+const Alignment _kChurchPinAlignment =
+    Alignment(0, (2 * _kChurchPinHeight / _kChurchMarkerHeight) - 1);
+
 Marker buildChurchMarker({
   required LatLng point,
   required String name,
@@ -1645,12 +1934,14 @@ Marker buildChurchMarker({
   String? logoUrl,
   VoidCallback? onTap,
   bool isBookshop = false,
-  bool animated = true,
+  bool animated = false,
 }) {
   return Marker(
     point: point,
     width: 100,
-    height: 120,
+    height: _kChurchMarkerHeight,
+    // Anchor the tail tip, not the box centre (see _kChurchPinAlignment).
+    alignment: _kChurchPinAlignment,
     child: _AnimatedPin(
       name: name,
       // Churches use the brand sunflower; bookshops a dark brand tone so the
@@ -1732,25 +2023,35 @@ class _AnimatedPinState extends State<_AnimatedPin> with SingleTickerProviderSta
 
   @override
   Widget build(BuildContext context) {
-    final bounceOffset = widget.animated ? _bounce.value * 6 : 0.0;
+    // Subtle "breathing" instead of a vertical bounce. A translate moved the
+    // tail tip off its true coordinate every frame AND rebuilt this marker
+    // continuously, which is what made a drag started on a church pin feel like
+    // the map had been grabbed by the pin. Scaling from the BOTTOM CENTRE keeps
+    // the tip perfectly anchored while still drawing the eye.
+    final scale = widget.animated ? (0.94 + (_bounce.value * 0.06)) : 1.0;
 
-    return GestureDetector(
-      onTap: widget.onTap,
-      child: Transform.translate(
-        offset: Offset(0, -bounceOffset),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            // Teardrop pin: a single continuous shape (circular head + tapered
-            // tail) with the entity's LOGO sitting on top of it.
-            SizedBox(
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        // ONLY the pin graphic is tappable. The marker box is 100 wide but the
+        // pin is 54, so keeping the hit area on the artwork (rather than the
+        // whole box) means a drag that starts in the empty space around a
+        // church marker still pans the map instead of being swallowed by the
+        // pin's tap recognizer.
+        GestureDetector(
+          behavior: HitTestBehavior.deferToChild,
+          onTap: widget.onTap,
+          child: Transform.scale(
+            scale: scale,
+            alignment: Alignment.bottomCenter,
+            child: SizedBox(
               width: 54,
-              height: 70,
+              height: _kChurchPinHeight,
               child: Stack(
                 alignment: Alignment.topCenter,
                 children: [
                   CustomPaint(
-                    size: const Size(54, 70),
+                    size: const Size(54, _kChurchPinHeight),
                     painter: _TeardropPinPainter(widget.color),
                   ),
                   // Logo / icon seated inside the circular head.
@@ -1778,19 +2079,21 @@ class _AnimatedPinState extends State<_AnimatedPin> with SingleTickerProviderSta
                 ],
               ),
             ),
-            // Name label
-            Container(
-              margin: const EdgeInsets.only(top: 2),
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-              decoration: BoxDecoration(
-                color: Colors.black.withValues(alpha: 0.75),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Text(widget.name, style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w700), maxLines: 1, overflow: TextOverflow.ellipsis),
-            ),
-          ],
+          ),
         ),
-      ),
+        // Name label (caption only — not part of the tap target).
+        Container(
+          margin: const EdgeInsets.only(top: _kChurchPinLabelGap),
+          height: _kChurchPinLabelHeight,
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: Colors.black.withValues(alpha: 0.75),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Text(widget.name, style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w700), maxLines: 1, overflow: TextOverflow.ellipsis),
+        ),
+      ],
     );
   }
 

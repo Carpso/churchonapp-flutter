@@ -27,7 +27,7 @@ class DevotionDetailScreen extends ConsumerWidget {
               ));
               ScaffoldMessenger.of(context).showSnackBar(
                 const SnackBar(
-                  content: Text('Copied to clipboard — ready to share!'),
+                  content: Text('Copied to clipboard - ready to share!'),
                   backgroundColor: Colors.green,
                   duration: Duration(seconds: 2),
                 ),
@@ -68,10 +68,10 @@ class DevotionDetailScreen extends ConsumerWidget {
             const SizedBox(height: 16),
             Text(
               devotion.title,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 26,
                 fontWeight: FontWeight.bold,
-                color: Color(0xFF2D3436),
+                color: Theme.of(context).colorScheme.onSurface,
               ),
             ),
             const SizedBox(height: 8),
@@ -98,7 +98,7 @@ class DevotionDetailScreen extends ConsumerWidget {
                 width: double.infinity,
                 padding: const EdgeInsets.all(20),
                 decoration: BoxDecoration(
-                  color: Colors.white,
+                  color: Theme.of(context).colorScheme.surface,
                   borderRadius: BorderRadius.circular(16),
                   border: Border.all(color: Colors.amber.withValues(alpha: 0.2)),
                   boxShadow: [
@@ -129,11 +129,11 @@ class DevotionDetailScreen extends ConsumerWidget {
                     const SizedBox(height: 12),
                     Text(
                       devotion.scriptureText,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 17,
                         fontFamily: 'Georgia',
                         height: 1.7,
-                        color: Color(0xFF2D3436),
+                        color: Theme.of(context).colorScheme.onSurface,
                       ),
                     ),
                     const SizedBox(height: 12),
@@ -158,10 +158,10 @@ class DevotionDetailScreen extends ConsumerWidget {
                         LiveScriptureText(
                           reference: devotion.reference,
                           textAlign: TextAlign.left,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 16,
                             height: 1.7,
-                            color: Color(0xFF2D3436),
+                            color: Theme.of(context).colorScheme.onSurface,
                           ),
                         ),
                       ],
@@ -182,10 +182,10 @@ class DevotionDetailScreen extends ConsumerWidget {
             const SizedBox(height: 10),
             Text(
               devotion.reflection,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 15,
                 height: 1.7,
-                color: Color(0xFF636E72),
+                color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.78),
               ),
             ),
             const SizedBox(height: 24),
@@ -217,11 +217,11 @@ class DevotionDetailScreen extends ConsumerWidget {
                   const SizedBox(height: 12),
                   Text(
                     devotion.prayer,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 15,
                       fontStyle: FontStyle.italic,
                       height: 1.7,
-                      color: Color(0xFF2D3436),
+                      color: Theme.of(context).colorScheme.onSurface,
                     ),
                   ),
                 ],

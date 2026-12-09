@@ -247,3 +247,45 @@ Also, the route name `/sermons` is referenced from the notifications redirect ha
 - Asset / image optimization.
 
 To extend this audit: run `flutter analyze`, `flutter test`, and exercise the live-stream end-to-end against a staging Supabase project with a known `live_streams` row.
+
+---
+
+## Resolution status (2026-12-09)
+
+Verified item-by-item against the live code + database on 2026-12-09.
+
+| # | Item | Status |
+|---|------|--------|
+| 1.1 | Provider shadowing in `live_streaming_screen.dart` | **FIXED** — screen uses the service providers from `live_stream_service.dart` (lines 492/497); no local definitions remain. |
+| 1.2 | `stream_chat_messages` written with `tenant_id` instead of `stream_id` | **FIXED** (migration `20261233_stream_chat_isolation` + `live_chat_service.dart` writes/filters `stream_id`, keyed per-stream provider). |
+| 1.3 | Payment retry queue queued with `amount: 0.0` / empty phone | **FIXED 2026-12-09** — `LipilaPaymentNotifier._queueForRetry` recovers amount + phone from the server `coa_payments` anchor row by `payment_ref` (verification-only queue; never re-charges), flags recovery in metadata, and `queuePaymentForRetry` now stamps `user_id`. Gateway note: live money movement is **Lenco** (`lenco-collect`); Lipila functions remain for legacy reconciliation only. |
+| 2.1 | Duplicate `event_service.dart` (media/KingdomEvent) | **FIXED** — file deleted; single `ChurchEvent` model in `features/events/data/`. |
+| 2.2 | Live-stream screens un-routed | **FIXED** — `/live-player`, `/live-studio`, `/church/:churchId/live` registered; viewer branded per broadcasting church. |
+| 2.3 | Lipila 1-line re-export shim | **FIXED 2026-12-09** — gateway moved to `lib/features/finance/presentation/lipila_payment_gateway.dart`; all imports updated; shim deleted. |
+| 3.1 | `.env` in tree | **OPERATIONAL** — `.env` is gitignored/public-values-only by design (Supabase URL + anon key); server secrets live only in Edge Function env. Historical-key rotation remains an owner action (see SECURITY.md). |
+| 3.3 | TURN credentials | **OPERATIONAL** — `turn-credentials` deployed; server vars are owner-managed in Supabase Edge env. |
+| 3.4 | iOS `APPLE_TEAM_ID` | **OPERATIONAL** — owner-managed env var. |
+| 4 | Duplicate `coa_payments` poll block | **FIXED 2026-12-09** — unreachable timeout block removed; final-tick exit lives in the active-reconciliation branch. |
+| 5 | `/sermons` route | **FIXED** — registered (Sermons tab + `/sermon/:id` deep link). |
+| 6 | `PaymentReliabilityService` underused | **PARTIAL** — queued from the (Lenco) payment poller on unconfirmed timeout with recovered server values; queue processing re-checks status via `lenco-collect` and never re-charges. Webhook-side reconciliation is server-side (`lipila-settle` cron + settlement engine), by design. |
+
+### Regression sweep (2026-12-09, owner-reported)
+
+Reported together: social posts showing `user…` instead of usernames, and an
+empty marketplace. Diagnosis (live-verified with an authenticated session):
+
+- **Marketplace (real bug, fixed):** `MarketplaceScreen` tenant-scoped its
+  query to the viewer's church, but all active items belong to Rock Of Ages —
+  every other member saw an empty marketplace. Fix: global church fetch via
+  `marketplaceScopeTenantId` (RLS enforces visibility; only bookshop
+  storefronts scope). Permanent rule + unit guard added (AGENTS.md).
+- **Social names (stale-build symptom, hardened):** data, RLS, and the
+  `get_public_profile_cards` RPC all verified healthy; enrichment in current
+  code resolves real names on both fetch and realtime paths. Hardened with a
+  permanent AGENTS.md rule, an offline name-resolution unit test, and a live
+  production-surface guard test.
+- **Also verified live the same day:** Events (19 rows via hub stream), News
+  (10 published via realtime), Radio (17 playable DB stations), Quiz (239
+  visible questions), Klips author overlay, Prayers/Testimonies snapshots
+  (0 null names), Jobs (unfiltered query; 10 active), Sermons, Ministries,
+  Communities, Notifications — all healthy.

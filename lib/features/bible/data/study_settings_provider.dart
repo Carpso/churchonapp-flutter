@@ -9,6 +9,8 @@ class StudySettings {
   final TimeOfDayPreference reminderTime;
   final bool darkMode;
   final bool dailyReminders;
+  final double fontSize;
+  final bool redLetters;
 
   const StudySettings({
     this.preferredTranslation = 'kjv',
@@ -16,6 +18,8 @@ class StudySettings {
     this.reminderTime = const TimeOfDayPreference(hour: 7, minute: 0),
     this.darkMode = false,
     this.dailyReminders = true,
+    this.fontSize = 18.0,
+    this.redLetters = true,
   });
 
   StudySettings copyWith({
@@ -24,6 +28,8 @@ class StudySettings {
     TimeOfDayPreference? reminderTime,
     bool? darkMode,
     bool? dailyReminders,
+    double? fontSize,
+    bool? redLetters,
   }) {
     return StudySettings(
       preferredTranslation: preferredTranslation ?? this.preferredTranslation,
@@ -31,6 +37,8 @@ class StudySettings {
       reminderTime: reminderTime ?? this.reminderTime,
       darkMode: darkMode ?? this.darkMode,
       dailyReminders: dailyReminders ?? this.dailyReminders,
+      fontSize: fontSize ?? this.fontSize,
+      redLetters: redLetters ?? this.redLetters,
     );
   }
 
@@ -41,6 +49,8 @@ class StudySettings {
     'reminderMinute': reminderTime.minute,
     'darkMode': darkMode,
     'dailyReminders': dailyReminders,
+    'fontSize': fontSize,
+    'redLetters': redLetters,
   };
 
   factory StudySettings.fromJson(Map<String, dynamic> json) {
@@ -53,6 +63,8 @@ class StudySettings {
       ),
       darkMode: json['darkMode'] as bool? ?? false,
       dailyReminders: json['dailyReminders'] as bool? ?? true,
+      fontSize: (json['fontSize'] as num?)?.toDouble() ?? 18.0,
+      redLetters: json['redLetters'] as bool? ?? true,
     );
   }
 }
@@ -126,6 +138,16 @@ class StudySettingsNotifier extends Notifier<StudySettings> {
 
   Future<void> setDailyReminders(bool value) async {
     final updated = state.copyWith(dailyReminders: value);
+    await saveSettings(updated);
+  }
+
+  Future<void> setFontSize(double value) async {
+    final updated = state.copyWith(fontSize: value.clamp(12.0, 32.0));
+    await saveSettings(updated);
+  }
+
+  Future<void> setRedLetters(bool value) async {
+    final updated = state.copyWith(redLetters: value);
     await saveSettings(updated);
   }
 }

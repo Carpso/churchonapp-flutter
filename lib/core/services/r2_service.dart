@@ -23,11 +23,17 @@ class R2Service {
   }
 
   static const Set<String> _allowedExtensions = {
-    '.jpg', '.jpeg', '.png', '.gif', '.webp',
-    '.mp4', '.mov', '.avi', '.mkv', '.webm',
+    '.jpg', '.jpeg', '.png', '.gif', '.webp', '.heic', '.heif',
+    '.mp4', '.mov', '.avi', '.mkv', '.webm', '.m4v',
     '.pdf', '.doc', '.docx', '.xls', '.xlsx',
     '.txt', '.csv', '.md',
     '.mp3', '.wav', '.aac', '.ogg', '.m4a',
+    // Encrypted KYC blobs (KycService) — opaque AES payloads stored as
+    // application/octet-stream in the private choa-kyc-vault bucket. Without
+    // this entry every KYC document/selfie upload failed client-side with
+    // "File type .enc is not allowed" (found 2026-12-09). Server side is
+    // already safe: folder allowlist ('kyc') + bucket allowlist gate it.
+    '.enc',
   };
 
   static String get publicDomain => Env.r2PublicDomain;
@@ -41,23 +47,46 @@ class R2Service {
   ///
   /// The bucket is PUBLIC (no signing, no edge round-trip, no 50-minute
   /// expiry), but many DB rows still store the LAPSED custom domain
-  /// `media.churchonapp.com` — which no longer resolves, so every such image
+  /// `media.carpsosolutions.store` — which no longer resolves, so every such image
   /// rendered broken (avatars in church social + prayer wall broke for ALL
   /// users this way). The read path therefore rewrites legacy hosts to the
   /// current public domain exactly like the write path does.
   ///
   /// Sensitive material must NOT live in this bucket — KYC files are uploaded to
   /// the private `choa-kyc-vault` bucket instead and are referenced as `r2://…`.
-  static Future<String> resolveReadUrl(String url) async {
+  static String resolveReadUrl(String url) {
     var u = url;
     // `r2://bucket/key` references (private buckets) are resolved elsewhere.
-    if (!u.startsWith('r2://') &&
-        (u.contains('media.churchonapp.com') ||
-            u.contains('media.church-on-app.com'))) {
-      final publicDomain = Env.r2PublicDomain;
-      if (publicDomain.isNotEmpty) {
-        u = u.replaceAll('media.churchonapp.com', publicDomain);
-        u = u.replaceAll('media.church-on-app.com', publicDomain);
+    if (u.startsWith('r2://')) return u;
+    final publicDomain = Env.r2PublicDomain;
+    if (publicDomain.isEmpty) return u;
+    // Rewrite any known legacy/lapsed media host to the currently configured
+    // public domain so historical DB rows keep rendering.
+    const legacyHosts = [
+      'media.churchonapp.com',
+      'media.carpsosolutions.store',
+      'media.church-on-app.com',
+    ];
+    var changed = false;
+    for (final host in legacyHosts) {
+      if (u.contains(host) && host != publicDomain) {
+        u = u.replaceAll(host, publicDomain);
+        changed = true;
+      }
+    }
+    // Normalise stale r2.dev public hosts to the configured domain.
+    if (!changed && u.contains('.r2.dev') && !u.contains(publicDomain)) {
+      u = u.replaceFirst(
+          RegExp(r'https?://[a-z0-9\-]+\.r2\.dev'), 'https://$publicDomain');
+    }
+    // Web: serve media from this origin via the `/r2/<key>` Pages Function.
+    // Flutter web draws images cross-origin, so bucket CORS + the browser's
+    // image fetch had to succeed for every product, avatar and post image.
+    // The same-origin proxy removes that dependency. Mobile keeps the direct URL.
+    if (kIsWeb) {
+      final uri = Uri.tryParse(u);
+      if (uri != null && uri.hasScheme && uri.host == publicDomain && uri.path.length > 1) {
+        return '${Uri.base.origin}/r2${uri.path}';
       }
     }
     return u;
@@ -97,7 +126,7 @@ class R2Service {
   }
 
   // NOTE: no silent fallback to another storage system — every media upload
-  // must land in R2 (`media.churchonapp.com`) so URLs are consistent and a
+  // must land in R2 (`media.carpsosolutions.store`) so URLs are consistent and a
   // failure is visible to the caller instead of scattering files elsewhere.
   Future<String?> uploadFile(File file, String path) async {
     lastError = null;
@@ -145,8 +174,8 @@ class R2Service {
           if (url.contains("media.church-on-app.com")) {
             url = url.replaceAll("media.church-on-app.com", publicDomain);
           }
-          if (url.contains("media.churchonapp.com")) {
-            url = url.replaceAll("media.churchonapp.com", publicDomain);
+          if (url.contains("media.carpsosolutions.store")) {
+            url = url.replaceAll("media.carpsosolutions.store", publicDomain);
           }
           return url.isNotEmpty ? url : _fail('Storage returned an empty URL');
         }
@@ -195,8 +224,8 @@ class R2Service {
           if (!url.startsWith('r2://') && url.contains("media.church-on-app.com")) {
             url = url.replaceAll("media.church-on-app.com", publicDomain);
           }
-          if (!url.startsWith('r2://') && url.contains("media.churchonapp.com")) {
-            url = url.replaceAll("media.churchonapp.com", publicDomain);
+          if (!url.startsWith('r2://') && url.contains("media.carpsosolutions.store")) {
+            url = url.replaceAll("media.carpsosolutions.store", publicDomain);
           }
           return url.isNotEmpty ? url : _fail('Storage returned an empty URL');
         }

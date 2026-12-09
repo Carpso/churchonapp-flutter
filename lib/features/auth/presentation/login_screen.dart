@@ -1,9 +1,11 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import '../../../core/providers/auth_provider.dart';
 import '../../../core/widgets/app_feedback.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/responsive.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/widgets/google_g_logo.dart';
@@ -74,6 +76,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         );
       } else if (mounted && authState.requires2FA) {
         context.go('/two-factor-verify');
+      } else if (mounted && authState.requiresMfaSetup) {
+        context.go('/two-factor-setup');
       } else if (mounted && authState.user != null) {
         showAppSnackBar(
           context,
@@ -97,13 +101,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     setState(() => _isGoogleLoading = true);
     try {
       await ref.read(authProvider.notifier).signInWithGoogle();
-      // NOTE: no manual context.go('/') here — the GoRouter redirect reacts
-      // to the authProvider state change and navigates on its own. Calling
-      // context.go('/') concurrently raced the router's own redirect and
-      // threw "GoException: redirect detected" on the login screen.
+      // Web: browser redirects to Google/Supabase callback. Keep loading to avoid
+      // a stuck-looking UI; only clear it if redirect did not happen.
+      if (kIsWeb) return;
     } on GoException {
-      // Redirect-race during post-login navigation — the router wins; this
-      // is not a sign-in failure. Swallow silently.
       debugPrint('GoException during Google sign-in redirect race (benign)');
     } catch (e) {
       if (mounted && ref.read(authProvider).user == null) {
@@ -114,7 +115,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         );
       }
     } finally {
-      if (mounted) setState(() => _isGoogleLoading = false);
+      if (mounted && !kIsWeb) setState(() => _isGoogleLoading = false);
+      if (mounted && kIsWeb && ref.read(authProvider).user == null) {
+        setState(() => _isGoogleLoading = false);
+      }
     }
   }
 
@@ -128,186 +132,202 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     final brightness = Theme.of(context).brightness;
 
     return Theme(
-      data: brightness == Brightness.dark 
-          ? AppTheme.getDarkTheme(null) 
+      data: brightness == Brightness.dark
+          ? AppTheme.getDarkTheme(null)
           : AppTheme.getTheme(null),
       child: Scaffold(
         backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-      body: SingleChildScrollView(
-        child: Column(
-          children: [
-            _buildHeader(),
-            Padding(
-              padding: const EdgeInsets.all(30.0),
-              child: Form(
-                key: _formKey,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      "Welcome Back",
-                      style: TextStyle(
-                        fontSize: 28,
-                        fontWeight: FontWeight.bold,
-                        color: Theme.of(context).colorScheme.secondary,
+        body: SingleChildScrollView(
+          child: Column(
+            children: [
+              _buildHeader(),
+              Responsive.wrap(
+                Form(
+                  key: _formKey,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        "Welcome Back",
+                        style: TextStyle(
+                          fontSize: 28,
+                          fontWeight: FontWeight.bold,
+                          color: Theme.of(context).colorScheme.secondary,
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 10),
-                    Text(
-                      "Sign in to continue your spiritual journey.",
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.neutral,
-                        fontSize: 14,
+                      const SizedBox(height: 10),
+                      Text(
+                        "Sign in to continue your spiritual journey.",
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.neutral,
+                          fontSize: 14,
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 40),
-                    _buildTextField(
-                      controller: _emailController,
-                      label: "Email Address",
-                      icon: LucideIcons.mail,
-                      keyboardType: TextInputType.emailAddress,
-                      autofillHints: const [AutofillHints.email],
-                      validator: (v) {
-                        if (v == null || v.trim().isEmpty) return 'Required';
-                        final emailRegex = RegExp(
-                          r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$',
-                        );
-                        final phoneClean = v.replaceAll(RegExp(r'\D'), '');
-                        final isPhone =
-                            phoneClean.length >= 9 && phoneClean.length <= 12;
-                        if (!emailRegex.hasMatch(v) && !isPhone) {
-                          return 'Enter a valid email or phone';
-                        }
-                        return null;
-                      },
-                    ),
-                    const SizedBox(height: 20),
-                    _buildTextField(
-                      controller: _passwordController,
-                      label: "Password",
-                      icon: LucideIcons.lock,
-                      isPassword: true,
-                      autofillHints: const [AutofillHints.password],
-                      validator: (v) {
-                        if (v == null || v.trim().isEmpty) return 'Required';
-                        if (v.length < 6) return 'Min 6 characters';
-                        return null;
-                      },
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        SizedBox(
-                          height: 24,
-                          width: 24,
-                          child: Checkbox(
-                            value: _rememberMe,
-                            onChanged: (v) =>
-                                setState(() => _rememberMe = v ?? true),
-                            activeColor: Theme.of(context).primaryColor,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(4),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          "Remember me",
-                          style: TextStyle(
-                            color: Theme.of(context).colorScheme.neutral,
-                            fontSize: 13,
-                          ),
-                        ),
-                        const Spacer(),
-                        TextButton(
-                          onPressed: _handleForgotPassword,
-                          child: Text(
-                            "Forgot Password?",
-                            style: TextStyle(
-                              color: Theme.of(context).primaryColor,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 30),
-                    authState.isLoading
-                        ? Center(
-                            child: CircularProgressIndicator(
-                              color: Theme.of(context).primaryColor,
-                            ),
-                          )
-                        : ElevatedButton(
-                            onPressed: _handleLogin,
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: Theme.of(context).primaryColor,
-                              minimumSize: const Size(double.infinity, 60),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(20),
-                              ),
-                            ),
-                            child: const Text(
-                              "SIGN IN",
-                              style: TextStyle(
-                                fontWeight: FontWeight.bold,
-                                fontSize: 16,
-                              ),
-                            ),
-                          ),
-                    const SizedBox(height: 40),
-                    Row(
-                      children: [
-                        const Expanded(child: Divider()),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 15),
-                          child: Text(
-                            "OR",
-                            style: TextStyle(
-                              color: Theme.of(context).colorScheme.neutral,
-                            ),
-                          ),
-                        ),
-                        const Expanded(child: Divider()),
-                      ],
-                    ),
-                    const SizedBox(height: 30),
-                    _buildSocialButton(
-                      "Continue with Google",
-                      _isGoogleLoading,
-                      _handleGoogleSignIn,
-                    ),
-                    const SizedBox(height: 30),
-                    Center(
-                      child: TextButton(
-                        onPressed: () => context.push(
-                          '/signup',
-                        ), // Assuming /signup will be added to router
-                        child: RichText(
-                          text: TextSpan(
-                            text: "New here? ",
-                            style: TextStyle(
-                              color: Theme.of(context).colorScheme.neutral,
-                            ),
+                      const SizedBox(height: 40),
+                      _buildTextField(
+                        controller: _emailController,
+                        label: "Email Address",
+                        icon: LucideIcons.mail,
+                        keyboardType: TextInputType.emailAddress,
+                        autofillHints: const [AutofillHints.email],
+                        validator: (v) {
+                          if (v == null || v.trim().isEmpty) return 'Required';
+                          final emailRegex = RegExp(
+                            r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$',
+                          );
+                          final phoneClean = v.replaceAll(RegExp(r'\D'), '');
+                          final isPhone =
+                              phoneClean.length >= 9 && phoneClean.length <= 12;
+                          if (!emailRegex.hasMatch(v) && !isPhone) {
+                            return 'Enter a valid email or phone';
+                          }
+                          return null;
+                        },
+                      ),
+                      const SizedBox(height: 20),
+                      _buildTextField(
+                        controller: _passwordController,
+                        label: "Password",
+                        icon: LucideIcons.lock,
+                        isPassword: true,
+                        autofillHints: const [AutofillHints.password],
+                        validator: (v) {
+                          if (v == null || v.trim().isEmpty) return 'Required';
+                          if (v.length < 6) return 'Min 6 characters';
+                          return null;
+                        },
+                      ),
+                      const SizedBox(height: 10),
+                      LayoutBuilder(
+                        builder: (context, constraints) {
+                          final remember = Row(
+                            mainAxisSize: MainAxisSize.min,
                             children: [
-                              TextSpan(
-                                text: "Create an account",
+                              SizedBox(
+                                height: 24,
+                                width: 24,
+                                child: Checkbox(
+                                  value: _rememberMe,
+                                  onChanged: (v) =>
+                                      setState(() => _rememberMe = v ?? true),
+                                  activeColor: Theme.of(context).primaryColor,
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(4),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                "Remember me",
                                 style: TextStyle(
-                                  color: Theme.of(context).primaryColor,
-                                  fontWeight: FontWeight.bold,
+                                  color: Theme.of(context).colorScheme.neutral,
+                                  fontSize: 13,
                                 ),
                               ),
                             ],
+                          );
+                          final forgot = TextButton(
+                            onPressed: _handleForgotPassword,
+                            style: TextButton.styleFrom(
+                              foregroundColor: const Color(0xFF7A5C00),
+                              padding: EdgeInsets.zero,
+                              minimumSize: const Size(0, 40),
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            child: const Text(
+                              "Forgot Password?",
+                              style: TextStyle(fontWeight: FontWeight.bold),
+                            ),
+                          );
+                          if (constraints.maxWidth < 340) {
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [remember, forgot],
+                            );
+                          }
+                          return Row(
+                            children: [remember, const Spacer(), forgot],
+                          );
+                        },
+                      ),
+                      const SizedBox(height: 30),
+                      authState.isLoading
+                          ? Center(
+                              child: CircularProgressIndicator(
+                                color: Theme.of(context).primaryColor,
+                              ),
+                            )
+                          : ElevatedButton(
+                              onPressed: _handleLogin,
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: Theme.of(context).primaryColor,
+                                minimumSize: const Size(double.infinity, 60),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(20),
+                                ),
+                              ),
+                              child: const Text(
+                                "SIGN IN",
+                                style: TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 16,
+                                ),
+                              ),
+                            ),
+                      const SizedBox(height: 40),
+                      Row(
+                        children: [
+                          const Expanded(child: Divider()),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 15),
+                            child: Text(
+                              "OR",
+                              style: TextStyle(
+                                color: Theme.of(context).colorScheme.neutral,
+                              ),
+                            ),
+                          ),
+                          const Expanded(child: Divider()),
+                        ],
+                      ),
+                      const SizedBox(height: 30),
+                      _buildSocialButton(
+                        "Continue with Google",
+                        _isGoogleLoading,
+                        _handleGoogleSignIn,
+                      ),
+                      const SizedBox(height: 30),
+                      Center(
+                        child: TextButton(
+                          onPressed: () => context.push('/signup'),
+                          child: RichText(
+                            text: TextSpan(
+                              text: "New here?",
+                              style: TextStyle(
+                                color: Theme.of(context).colorScheme.neutral,
+                              ),
+                              children: const [
+                                WidgetSpan(child: SizedBox(width: 4)),
+                                TextSpan(
+                                  text: "Create an account",
+                                  style: TextStyle(
+                                    color: Color(0xFF7A5C00),
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
+                maxWidth: 560,
+                padding: const EdgeInsets.all(30.0),
               ),
-            ),
-          ],
-        ),
+            ],
+          ),
         ),
       ),
     );
@@ -316,7 +336,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   Widget _buildHeader() {
     final scheme = Theme.of(context).colorScheme;
     return Container(
-      height: 300,
+      height: Responsive.isCompact(context) ? 270 : 300,
       width: double.infinity,
       decoration: BoxDecoration(
         color: Theme.of(context).primaryColor,
@@ -324,36 +344,52 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       ),
       child: Stack(
         children: [
-          Positioned(
-            top: 100,
-            left: 40,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(15),
-                  decoration: BoxDecoration(
-                    color: scheme.surface,
-                    borderRadius: BorderRadius.circular(25),
-                  ),
-                  child: Icon(
-                    LucideIcons.church,
-                    color: Theme.of(context).primaryColor,
-                    size: 40,
-                  ),
+          Positioned.fill(
+            child: Responsive.wrap(
+              SizedBox(
+                width: double.infinity,
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(15),
+                      decoration: BoxDecoration(
+                        color: scheme.surface,
+                        borderRadius: BorderRadius.circular(25),
+                      ),
+                      child: Icon(
+                        LucideIcons.church,
+                        color: Theme.of(context).primaryColor,
+                        size: 40,
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+                    Text(
+                      "Church On App",
+                      style: TextStyle(
+                        color: scheme.secondary,
+                        fontSize: 32,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 20),
-                Text(
-                  "Church On App",
-                  style: TextStyle(
-                    color: scheme.onPrimary,
-                    fontSize: 32,
-                    fontWeight: FontWeight.w900,
-                  ),
-                ),
-              ],
+              ),
+              maxWidth: 560,
+              padding: const EdgeInsets.symmetric(horizontal: 30),
             ),
           ),
+          if (kIsWeb)
+            Positioned(
+              top: 16,
+              left: 16,
+              child: IconButton(
+                tooltip: 'Back to website',
+                onPressed: () => context.go('/landing'),
+                icon: const Icon(LucideIcons.arrowLeft, color: Colors.black87),
+              ),
+            ),
         ],
       ),
     );
@@ -410,11 +446,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     );
   }
 
-  Widget _buildSocialButton(
-    String label,
-    bool isLoading,
-    VoidCallback onTap,
-  ) {
+  Widget _buildSocialButton(String label, bool isLoading, VoidCallback onTap) {
     final scheme = Theme.of(context).colorScheme;
     return ElevatedButton(
       onPressed: isLoading ? null : onTap,

@@ -45,7 +45,7 @@ class LiveStreamService {
     try {
       final result = await _client
           .from('live_streams')
-          .select('$_publicStreamColumns, churches(id, name, logo_url)')
+          .select('$_publicStreamColumns, tenants(id, name)')
           .eq('status', 'live')
           .order('started_at', ascending: false);
 
@@ -77,7 +77,7 @@ class LiveStreamService {
     try {
       final result = await _client
           .from('live_streams')
-          .select('$_publicStreamColumns, churches(id, name, logo_url)')
+          .select('$_publicStreamColumns, tenants(id, name)')
           .eq('status', 'scheduled')
           .gte('scheduled_at', DateTime.now().toIso8601String())
           .order('scheduled_at');
@@ -113,9 +113,14 @@ class LiveStreamService {
     try {
       final result = await _client
           .from('live_streams')
-          .select('$_publicStreamColumns, archive_error, churches(id, name, logo_url)')
+          .select('$_publicStreamColumns, archive_error, tenants(id, name)')
           .inFilter('status', ['ended', 'archived'])
-          .not('cloudflare_stream_id', 'is', null)
+          // A replay does NOT require a Cloudflare live input: a RECORD ONLY
+          // service has cloudflare_stream_id = NULL but its R2 archive (or a
+          // Cloudflare recording manifest) is perfectly playable. Filtering on
+          // the live-input id hid every record-only service forever.
+          .or('cloudflare_stream_id.not.is.null,'
+              'recording_hls_url.not.is.null,archive_url.not.is.null')
           .order('ended_at', ascending: false)
           .limit(limit);
       return List<Map<String, dynamic>>.from(result);
@@ -124,6 +129,57 @@ class LiveStreamService {
       return [];
     }
   }
+
+  /// Replays for ONE church.
+  ///
+  /// The platform-wide [getRecentRecordings] is a shared list with a small
+  /// limit, so filtering it client-side by church (what the per-church share
+  /// link used to do) can miss that church's replay entirely once other
+  /// churches have recorded more recently. This queries the church directly.
+  Future<List<Map<String, dynamic>>> getRecentRecordingsForChurch(
+    String churchId, {
+    int limit = 5,
+  }) async {
+    if (churchId.isEmpty) return [];
+    try {
+      final result = await _client
+          .from('live_streams')
+          .select('$_publicStreamColumns, archive_error')
+          .eq('church_id', churchId)
+          .inFilter('status', ['ended', 'archived'])
+          .or('cloudflare_stream_id.not.is.null,'
+              'recording_hls_url.not.is.null,archive_url.not.is.null')
+          .order('ended_at', ascending: false)
+          .limit(limit);
+      return List<Map<String, dynamic>>.from(result);
+    } catch (e) {
+      debugPrint('[LiveStreamService] church recordings failed: $e');
+      return [];
+    }
+  }
+
+  /// The best playable URL for a finished service, or null.
+  ///
+  /// Order matters: the R2 master is permanent, the Cloudflare recording
+  /// manifest is next, and the live manifest is a last resort (it returns 204
+  /// once a broadcast ends). A row that only ever had a live manifest therefore
+  /// reports "no replay" instead of handing the player a dead URL.
+  static String? replayUrlFor(Map<String, dynamic> row) {
+    String? usable(dynamic v) {
+      final s = v?.toString().trim() ?? '';
+      if (s.isEmpty || s == 'null' || s.contains('/null/')) return null;
+      if (!s.startsWith('http://') && !s.startsWith('https://')) return null;
+      return s;
+    }
+
+    return usable(row['archive_url']) ??
+        usable(row['recording_hls_url']) ??
+        usable(row['hls_url']);
+  }
+
+  /// True when the row has something the player can actually open.
+  static bool hasPlayableRecording(Map<String, dynamic> row) =>
+      replayUrlFor(row) != null;
 
   /// Resolves the R2 archive URL for a stream (used by the viewer as a playback
   /// fallback once the Cloudflare recording expires).
@@ -148,7 +204,7 @@ class LiveStreamService {
   Future<Map<String, dynamic>?> getStream(String streamId) async {
     final result = await _client
         .from('live_streams')
-        .select('$_publicStreamColumns, churches(id, name, logo_url)')
+        .select('$_publicStreamColumns, tenants(id, name)')
         .eq('id', streamId)
         .maybeSingle();
 

@@ -1,7 +1,7 @@
 import 'package:church_on_app/core/config/env.dart';
 /// Chapter-range to R2 audio file mapping for the LibriVox KJV (Complete 2001) recording.
 /// Each entry lists [startChapter, endChapter, fileNumber] triples; audio lives at
-/// https://media.churchonapp.com/bible-audio/kjv-dramatized/bible_NNN.mp3
+/// https://media.carpsosolutions.store/bible-audio/kjv-dramatized/bible_NNN.mp3
 ///
 /// AUDITED 2026-08-14 (word-count ↔ duration math against the source files):
 /// the ranges below match the LibriVox section listing exactly (127/127 files).

@@ -15,10 +15,12 @@ class AnalyticsService {
   }) async {
     try {
       final user = _client.auth.currentUser;
+      // app_events RLS requires an authenticated user; skip silently when signed out.
+      if (user == null) return;
       await _client.from('app_events').insert({
         'event': event,
-        'user_id': user?.id,
-        'tenant_id': tenantId ?? user?.userMetadata?['tenant_id']?.toString(),
+        'user_id': user.id,
+        'tenant_id': tenantId ?? user.userMetadata?['tenant_id']?.toString(),
         'properties': properties,
       });
     } catch (_) {

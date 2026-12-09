@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../config/env.dart';
@@ -7,6 +8,13 @@ class SupabaseService {
     await Supabase.initialize(
       url: Env.supabaseUrl,
       publishableKey: Env.supabaseAnonKey,
+      authOptions: FlutterAuthClientOptions(
+        authFlowType: AuthFlowType.pkce,
+        // On web we handle callback URL recovery manually so a stale/missing PKCE
+        // code verifier (cleared storage, new tab, repeated callback) doesn't throw
+        // unhandled async exceptions during startup.
+        detectSessionInUri: !kIsWeb,
+      ),
     );
   }
 

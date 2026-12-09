@@ -10,19 +10,36 @@ class FollowService {
   Future<bool> isFollowing(String userId) async {
     final me = _client.auth.currentUser?.id;
     if (me == null) return false;
-    final res = await _client.from('user_follows').select('id').eq('follower_id', me).eq('following_id', userId).maybeSingle();
+    final res = await _client
+        .from('user_follows')
+        .select('id')
+        .eq('follower_id', me)
+        .eq('following_id', userId)
+        .maybeSingle();
     return res != null;
   }
 
   Future<bool> toggleFollow(String userId) async {
     final me = _client.auth.currentUser?.id;
     if (me == null) throw Exception("Not authenticated");
-    final existing = await _client.from('user_follows').select('id').eq('follower_id', me).eq('following_id', userId).maybeSingle();
+    final existing = await _client
+        .from('user_follows')
+        .select('id')
+        .eq('follower_id', me)
+        .eq('following_id', userId)
+        .maybeSingle();
     if (existing != null) {
-      await _client.from('user_follows').delete().eq('follower_id', me).eq('following_id', userId);
+      await _client
+          .from('user_follows')
+          .delete()
+          .eq('follower_id', me)
+          .eq('following_id', userId);
       return false;
     } else {
-      await _client.from('user_follows').insert({'follower_id': me, 'following_id': userId});
+      await _client.from('user_follows').insert({
+        'follower_id': me,
+        'following_id': userId,
+      });
       // Notify the followed user (Facebook/TikTok-style "X started following
       // you"). Writes the in-app notification row AND fires a device push.
       _notifyNewFollower(userId);
@@ -35,27 +52,40 @@ class FollowService {
     try {
       final me = _client.auth.currentUser;
       if (me == null || me.id == userId) return;
-      final myName = (me.userMetadata?['full_name'] ??
-              me.userMetadata?['name'] ??
-              me.email ??
-              'Someone')
-          .toString();
-      await _client.functions.invoke('push-notifications', body: {
-        'userId': userId,
-        'title': 'New follower',
-        'body': '$myName started following you',
-        'type': 'follow',
-        'referenceId': me.id,
-      });
+      final myName =
+          (me.userMetadata?['full_name'] ??
+                  me.userMetadata?['name'] ??
+                  me.email ??
+                  'Someone')
+              .toString();
+      await _client.functions.invoke(
+        'push-notifications',
+        body: {
+          'userId': userId,
+          'title': 'New follower',
+          'body': '$myName started following you',
+          'type': 'follow',
+          'referenceId': me.id,
+        },
+      );
     } catch (e) {
       debugPrint('follow notify failed (non-fatal): $e');
     }
   }
 
   Future<Map<String, int>> getFollowCounts(String userId) async {
-    final followers = await _client.from('user_follows').select('id').eq('following_id', userId);
-    final following = await _client.from('user_follows').select('id').eq('follower_id', userId);
-    return {'followers': (followers as List).length, 'following': (following as List).length};
+    final followers = await _client
+        .from('user_follows')
+        .select('id')
+        .eq('following_id', userId);
+    final following = await _client
+        .from('user_follows')
+        .select('id')
+        .eq('follower_id', userId);
+    return {
+      'followers': (followers as List).length,
+      'following': (following as List).length,
+    };
   }
 
   /// People who follow [userId] (with their profile rows).
@@ -65,7 +95,8 @@ class FollowService {
         .select('follower_id')
         .eq('following_id', userId);
     return _profilesFor(
-        (rows as List).map((r) => r['follower_id'].toString()).toList());
+      (rows as List).map((r) => r['follower_id'].toString()).toList(),
+    );
   }
 
   /// People [userId] follows (with their profile rows).
@@ -75,12 +106,24 @@ class FollowService {
         .select('following_id')
         .eq('follower_id', userId);
     return _profilesFor(
-        (rows as List).map((r) => r['following_id'].toString()).toList());
+      (rows as List).map((r) => r['following_id'].toString()).toList(),
+    );
   }
 
   /// Two-step lookup (avoids depending on an FK constraint name).
   Future<List<Map<String, dynamic>>> _profilesFor(List<String> ids) async {
     if (ids.isEmpty) return [];
+    // Prefer public-card RPC (works when direct profile SELECT is restricted).
+    try {
+      final res = await _client.rpc(
+        'get_public_profile_cards',
+        params: {'p_user_ids': ids},
+      );
+      final rows = (res as List).cast<Map<String, dynamic>>();
+      if (rows.isNotEmpty) return rows;
+    } catch (e) {
+      debugPrint('follow profiles RPC fallback: $e');
+    }
     try {
       final rows = await _client
           .from('profiles')

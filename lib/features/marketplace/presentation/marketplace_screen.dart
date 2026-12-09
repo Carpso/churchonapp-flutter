@@ -32,6 +32,7 @@ class _MarketplaceScreenState extends ConsumerState<MarketplaceScreen> {
   Object? _error;
   bool _hasMore = true;
   int _offset = 0;
+  int _requestToken = 0;
   static const int _limit = 30;
 
   @override
@@ -42,6 +43,7 @@ class _MarketplaceScreenState extends ConsumerState<MarketplaceScreen> {
   }
 
   Future<void> _loadProducts() async {
+    final token = ++_requestToken;
     setState(() {
       _isLoading = true;
       _error = null;
@@ -49,55 +51,69 @@ class _MarketplaceScreenState extends ConsumerState<MarketplaceScreen> {
     try {
       final service = ref.read(marketplaceServiceProvider);
       final tenant = ref.read(currentTenantProvider);
+      // NEVER tenant-scope the church marketplace to the viewer's own church:
+      // every seeded/active item belongs to Rock Of Ages, so any other
+      // member saw an empty marketplace ("no marketplace products"). RLS
+      // (`marketplace_items_select_visible`) already enforces visibility —
+      // church items are visible to all, bookshop items only when the shop
+      // opted into public listing — so a church/null tenant fetches globally.
+      // Only a BOOKSHOP storefront stays scoped to its own catalogue.
+      final scopedTenantId = marketplaceScopeTenantId(
+        tenantId: tenant?.id,
+        isBookshop: tenant?.isBookshop ?? false,
+      );
       final batch = await service.fetchProducts(
         category: _selectedCategory,
         marketType: _tabs.firstWhere((t) => t['id'] == _activeTab)['marketType'] as String?,
-        tenantId: tenant?.id,
-        includeCrossListedBookshops: tenant != null && !tenant.isBookshop,
+        tenantId: scopedTenantId,
+        includeCrossListedBookshops: false,
         offset: 0,
         limit: _limit,
       );
-      if (mounted) {
-        setState(() {
-          _products = batch;
-          _hasMore = batch.length >= _limit;
-          _isLoading = false;
-        });
-      }
+      if (!mounted || token != _requestToken) return;
+      setState(() {
+        _products = batch;
+        _hasMore = batch.length >= _limit;
+        _isLoading = false;
+      });
     } catch (e) {
-      if (mounted) {
-        setState(() {
-          _error = e;
-          _isLoading = false;
-        });
-      }
+      if (!mounted || token != _requestToken) return;
+      setState(() {
+        _error = e;
+        _isLoading = false;
+      });
     }
   }
 
   void _loadMore() async {
-    if (_isLoadingMore || !_hasMore) return;
+    if (_isLoadingMore || !_hasMore || _isLoading) return;
+    final token = _requestToken;
     setState(() => _isLoadingMore = true);
     try {
       final service = ref.read(marketplaceServiceProvider);
       final tenant = ref.read(currentTenantProvider);
+      // Same rule as _loadProducts: only bookshop storefronts are scoped.
+      final scopedTenantId = marketplaceScopeTenantId(
+        tenantId: tenant?.id,
+        isBookshop: tenant?.isBookshop ?? false,
+      );
       final more = await service.fetchProducts(
         category: _selectedCategory,
         marketType: _tabs.firstWhere((t) => t['id'] == _activeTab)['marketType'] as String?,
-        tenantId: tenant?.id,
-        includeCrossListedBookshops: tenant != null && !tenant.isBookshop,
+        tenantId: scopedTenantId,
+        includeCrossListedBookshops: false,
         offset: _offset + _limit,
         limit: _limit,
       );
-      if (mounted) {
-        setState(() {
-          _offset += _limit;
-          _products = [..._products, ...more];
-          _hasMore = more.length >= _limit;
-          _isLoadingMore = false;
-        });
-      }
+      if (!mounted || token != _requestToken) return;
+      setState(() {
+        _offset += _limit;
+        _products = [..._products, ...more];
+        _hasMore = more.length >= _limit;
+        _isLoadingMore = false;
+      });
     } catch (e) {
-      if (mounted) setState(() => _isLoadingMore = false);
+      if (mounted && token == _requestToken) setState(() => _isLoadingMore = false);
     }
   }
 

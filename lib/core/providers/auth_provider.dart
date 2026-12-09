@@ -11,15 +11,17 @@ class AuthState {
   final bool isLoading;
   final String? errorMessage;
   final bool requires2FA;
+  final bool requiresMfaSetup;
 
-  AuthState({this.user, this.isLoading = false, this.errorMessage, this.requires2FA = false});
+  AuthState({this.user, this.isLoading = false, this.errorMessage, this.requires2FA = false, this.requiresMfaSetup = false});
 
-  AuthState copyWith({User? user, bool? isLoading, String? errorMessage, bool? requires2FA}) {
+  AuthState copyWith({User? user, bool? isLoading, String? errorMessage, bool? requires2FA, bool? requiresMfaSetup}) {
     return AuthState(
       user: user ?? this.user,
       isLoading: isLoading ?? this.isLoading,
       errorMessage: errorMessage ?? this.errorMessage,
       requires2FA: requires2FA ?? this.requires2FA,
+      requiresMfaSetup: requiresMfaSetup ?? this.requiresMfaSetup,
     );
   }
 }
@@ -27,12 +29,19 @@ class AuthState {
 class AuthNotifier extends Notifier<AuthState> {
   SupabaseClient get _client => Supabase.instance.client;
 
-  /// Redirect target for OAuth flows. On web this is pinned to the live Pages
-  /// host so OAuth never depends on an expired vanity domain or a preview alias.
-  /// On mobile it's the app deep link scheme.
-  static const String _webAuthOrigin = 'https://churchonapp.pages.dev';
-  String get _oauthRedirectTo =>
-      kIsWeb ? _webAuthOrigin : 'io.supabase.churchonapp://login-callback';
+  /// Redirect target for OAuth flows.
+  /// Web uses the current origin so localhost, pages.dev and custom domains
+  /// all round-trip correctly (the origin must be allowed in Supabase Auth).
+  /// Mobile uses the app deep link scheme.
+  static const String _fallbackWebAuthOrigin = 'https://churchonapp.com';
+  String get _oauthRedirectTo {
+    if (!kIsWeb) return 'io.supabase.churchonapp://login-callback';
+    final origin = Uri.base.origin;
+    if (origin.startsWith('http://') || origin.startsWith('https://')) {
+      return origin;
+    }
+    return _fallbackWebAuthOrigin;
+  }
 
   @override
   AuthState build() {
@@ -40,17 +49,46 @@ class AuthNotifier extends Notifier<AuthState> {
       final client = _client;
       client.auth.onAuthStateChange.listen((data) {
         // Preserve 2FA state across token refreshes instead of clobbering it.
+        // On web, ignore null-session events during the initial restore window
+        // so a late-arriving INITIAL_SESSION (with null) doesn't log the user out.
+        if (kIsWeb && data.session == null && state.isLoading) {
+          return;
+        }
         state = state.copyWith(
           user: data.session?.user,
           isLoading: false,
           requires2FA: data.session == null ? false : state.requires2FA,
+          requiresMfaSetup: data.session == null ? false : state.requiresMfaSetup,
         );
       });
-      // Guard against the startup window where the persisted session is still
-      // being restored (web reload / PKCE redirect). Reading `currentUser`
-      // too early made the router believe the user logged out and bounce them
-      // to /login|/landing on every cold start. We hold `isLoading` and
-      // re-check a moment later so the router never sees a false "null user".
+
+      // On web, the persisted session is restored asynchronously from
+      // localStorage. Block briefly so the router never sees a false "null
+      // user" on a page refresh (which logged users out on every reload).
+      if (kIsWeb) {
+        Future(() async {
+          try {
+            // Poll for session restoration from localStorage. The
+            // onAuthStateChange listener above should fire initialSession,
+            // but on web the timing is unreliable, so poll currentUser.
+            for (int i = 0; i < 30; i++) {
+              await Future<void>.delayed(const Duration(milliseconds: 100));
+              final u = client.auth.currentUser;
+              if (u != null) {
+                state = AuthState(user: u, isLoading: false);
+                return;
+              }
+            }
+            state = AuthState(user: null, isLoading: false);
+          } catch (e) {
+            debugPrint('Web session restore failed: $e');
+            state = AuthState(user: null, isLoading: false);
+          }
+        });
+        return AuthState(isLoading: true, user: null);
+      }
+
+      // Mobile: session is synchronous from secure storage.
       if (client.auth.currentUser == null) {
         Future(() async {
           await Future<void>.delayed(const Duration(seconds: 2));
@@ -85,8 +123,9 @@ class AuthNotifier extends Notifier<AuthState> {
         debugPrint('Failed to log login history: $logErr');
       }
 
-      // Check if 2FA is enabled (server-side factor check) — if so, do NOT
+      // Check if 2FA is enabled (server-side factor check) - if so, do NOT
       // set user yet; the session is at AAL1 until the code is verified.
+      // Admin/leader roles must enroll MFA (protected accounts).
       if (authResult.user != null) {
         try {
           final factors = authResult.user?.factors ?? const <Factor>[];
@@ -94,6 +133,18 @@ class AuthNotifier extends Notifier<AuthState> {
               factors.any((f) => f.status == FactorStatus.verified);
           if (requires2fa) {
             state = AuthState(user: null, isLoading: false, requires2FA: true);
+            return;
+          }
+          final uid = authResult.user!.id;
+          final profile = await _client.from('profiles').select('role').eq('id', uid).maybeSingle();
+          final role = (profile?['role'] as String? ?? '').toLowerCase();
+          const protectedRoles = {
+            'superadmin','coa_employee','admin','pastor','bishop','apostle','prophet',
+            'general_secretary','general_treasurer','treasurer','leader','department_leader',
+            'worship_leader','praise_team_leader','assistant_pastor','assistant_bishop'
+          };
+          if (protectedRoles.contains(role)) {
+            state = AuthState(user: authResult.user, isLoading: false, requiresMfaSetup: true);
             return;
           }
         } catch (e) {
@@ -134,10 +185,21 @@ class AuthNotifier extends Notifier<AuthState> {
       // does not reliably return an ID token. Supabase owns the web OAuth
       // redirect and PKCE callback, so use it directly on web.
       if (kIsWeb) {
-        await _client.auth.signInWithOAuth(
+        final started = await _client.auth.signInWithOAuth(
           OAuthProvider.google,
           redirectTo: '$_oauthRedirectTo/auth/callback',
         );
+        if (!started) {
+          state = AuthState(user: state.user, isLoading: false, errorMessage: 'Google sign-in could not be started. Please try again.');
+          return;
+        }
+        // Browser is redirecting to Google. Keep loading state briefly; if the
+        // redirect is blocked, recover loading state so the UI doesn't get stuck.
+        Future<void>.delayed(const Duration(seconds: 4), () {
+          if (state.isLoading && state.user == null) {
+            state = AuthState(user: state.user, isLoading: false);
+          }
+        });
         return;
       }
 
@@ -212,7 +274,7 @@ class AuthNotifier extends Notifier<AuthState> {
         email: email,
         password: password,
         data: {'full_name': name},
-        emailRedirectTo: kIsWeb ? 'https://churchonapp.pages.dev' : null,
+        emailRedirectTo: kIsWeb ? '$_oauthRedirectTo/reset-password' : null,
       );
     } catch (e) {
       state = AuthState(user: state.user, isLoading: false, errorMessage: e.toString());
@@ -259,4 +321,18 @@ class AuthNotifier extends Notifier<AuthState> {
 
 final authProvider = NotifierProvider<AuthNotifier, AuthState>(() {
   return AuthNotifier();
+});
+
+/// True when the signed-in user has at least one verified MFA factor.
+/// Fails open on errors to avoid accidental lockout.
+final mfaEnrolledProvider = FutureProvider<bool>((ref) async {
+  final auth = ref.watch(authProvider);
+  if (auth.user == null) return true;
+  try {
+    final factors = await Supabase.instance.client.auth.mfa.listFactors();
+    return factors.totp.any((f) => f.status == FactorStatus.verified);
+  } catch (e) {
+    debugPrint('mfaEnrolledProvider check failed (fail-open): $e');
+    return true;
+  }
 });

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
+import '../../../core/widgets/premium_toast.dart';
 import '../../../core/providers/profile_provider.dart';
 import '../../../core/services/coins_service.dart';
 import '../../../core/widgets/error_retry_widget.dart';
@@ -59,8 +60,11 @@ class WalletScreen extends ConsumerWidget {
             const SizedBox(height: 30),
             FilledButton(
               onPressed: () {
-                final amt = double.tryParse(amountCtrl.text);
-                if (amt == null || amt <= 0) return;
+                final amt = double.tryParse(amountCtrl.text.trim());
+                if (amt == null || amt <= 0) {
+                  PremiumToast.showError(context, 'Enter a valid amount greater than 0');
+                  return;
+                }
                 Navigator.pop(ctx);
                 showModalBottomSheet(
                   context: context,
@@ -72,8 +76,21 @@ class WalletScreen extends ConsumerWidget {
                     category: 'top_up',
                     onComplete: (success, txId) async {
                       Navigator.pop(sheetCtx);
-                      if (success && context.mounted) {
+                      if (!success) {
+                        if (context.mounted) {
+                          PremiumToast.showInfo(context, 'Wallet top-up was not completed.');
+                        }
+                        return;
+                      }
+                      if (context.mounted) {
                         actionRef.invalidate(profileProvider);
+                        actionRef.invalidate(transactionsStreamProvider);
+                        PremiumToast.showSuccess(
+                          context,
+                          txId != null
+                              ? 'Wallet top-up submitted. Ref: $txId'
+                              : 'Wallet top-up submitted.',
+                        );
                       }
                     },
                   ),

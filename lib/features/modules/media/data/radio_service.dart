@@ -46,7 +46,26 @@ class RadioService {
   Future<List<RadioStation>> fetchStations() async {
     try {
       final data = await _client.from('radio_stations').select().order('name');
-      return data.map<RadioStation>((map) => RadioStation.fromMap(map)).toList();
+      final stations =
+          data.map<RadioStation>((map) => RadioStation.fromMap(map)).toList();
+      // Drop rows that can never play (empty/placeholder URLs).
+      final seenUrls = <String>{};
+      final cleaned = <RadioStation>[];
+      for (final s in stations) {
+        final url = s.streamUrl.trim();
+        final lower = url.toLowerCase();
+        if (lower.isEmpty) continue;
+        if (lower.contains('private-stream.com')) continue;
+        if (!lower.startsWith('http://') && !lower.startsWith('https://')) {
+          continue;
+        }
+        // Dedupe by stream URL so the UI doesn't show multiple rows that play
+        // the exact same feed (which can feel like the same station repeating).
+        if (!seenUrls.add(lower)) continue;
+        cleaned.add(s);
+      }
+      // If DB is empty or only unusable rows, serve verified public fallback.
+      return cleaned.isEmpty ? _fallbackStations() : cleaned;
     } catch (e) {
       debugPrint("Error fetching radio stations: $e");
       return _fallbackStations();
@@ -61,7 +80,7 @@ class RadioService {
         // keep it in sync with the live rows.
         RadioStation(id: '1', name: 'Jesus Is Lord Radio', location: 'Global (Gospel)', streamUrl: 'https://s3.radio.co/s97f38db97/listen'),
         RadioStation(id: '2', name: 'Gospotainment Radio', location: 'Global (Gospel)', streamUrl: 'https://radio.gotright.net/radio/8000/radio.mp3'),
-        RadioStation(id: '3', name: 'Nigerian Gospel Music Radio', location: 'Africa (Gospel)', streamUrl: 'http://stream.zeno.fm/3fmqr74a7f8uv'),
+        RadioStation(id: '3', name: 'Nigerian Gospel Music Radio', location: 'Africa (Gospel)', streamUrl: 'https://stream.zeno.fm/3fmqr74a7f8uv'),
         RadioStation(id: '4', name: 'Christian Power Praise', location: 'Global (Worship)', streamUrl: 'https://listen.christianrock.net/stream/13/'),
         RadioStation(id: '5', name: 'Radio Bautista', location: 'Global (Worship)', streamUrl: 'https://s2.radio.co/s3a7dc3d82/listen'),
         RadioStation(id: '6', name: 'Gospel FM Jamaica', location: 'Global (Gospel)', streamUrl: 'https://stream.zeno.fm/zpksre88rm0uv'),
@@ -97,7 +116,8 @@ class RadioService {
           final name = s['name']?.toString().trim() ?? '';
           final url = s['url_resolved']?.toString().trim() ?? '';
           if (name.isEmpty || url.isEmpty) continue;
-          if (!url.startsWith('http')) continue;
+          // HTTPS works on web + mobile; plain HTTP is blocked as mixed-content on web.
+          if (!url.toLowerCase().startsWith('https://')) continue;
           final lower = name.toLowerCase();
           if (lower.contains('test') || lower.contains('private')) continue;
           if (!seen.add(lower)) continue;
@@ -113,7 +133,7 @@ class RadioService {
         debugPrint('radio-browser fetch failed ($host): $e');
       }
     }
-    return _fallbackStations().skip(6).take(8).toList();
+    return _fallbackStations();
   }
 
   Future<void> addStation({
@@ -157,18 +177,16 @@ class RadioService {
   Future<void> stop() => _handler?.stop() ?? Future.value();
   Future<void> play() => _handler?.play() ?? Future.value();
 
-  /// Now-playing label for a station. HONEST: no station metadata API is
-  /// wired, so this yields the real station identity instead of the old
-  /// rotating fabricated track names ("LIVE: Afternoon Worship Hub" etc.).
+  /// Now-playing label for a station. Honest: no per-station metadata API is
+  /// wired, so this yields a stable station identity instead of fabricated names.
   Stream<String> getMetadataStream(String stationName) async* {
-    // The station list carries the location; surface it once.
-    final station = await fetchStations();
-    final match = station.where((s) => s.name == stationName).toList();
+    final stations = await fetchStations();
+    final match = stations.where((s) => s.name == stationName).toList();
     final location = match.isNotEmpty ? match.first.location : '';
-    yield location.isEmpty ? '$stationName · Live' : '$stationName · $location';
-    // Re-assert every 30s so a rebuilt stream keeps a stable label.
-    yield* Stream<void>.periodic(const Duration(seconds: 30))
-        .map((_) => location.isEmpty ? '$stationName · Live' : '$stationName · $location');
+    final label =
+        location.isEmpty ? '$stationName - Live' : '$stationName - $location';
+    yield label;
+    yield* Stream<void>.periodic(const Duration(seconds: 30)).map((_) => label);
   }
 
   Future<String> fetchLiveMetadata(String stationUrl) async {

@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:church_on_app/core/utils/location_permission_helper.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:lucide_icons/lucide_icons.dart';
@@ -87,12 +88,13 @@ class _ProofOfDeliverySheetState extends State<_ProofOfDeliverySheet> {
         if (mounted) setState(() => _locating = false);
         return;
       }
-      var perm = await Geolocator.checkPermission();
-      if (perm == LocationPermission.denied) {
-        perm = await Geolocator.requestPermission();
-      }
-      if (perm == LocationPermission.denied ||
-          perm == LocationPermission.deniedForever) {
+      // Prominent disclosure before requesting location (Google Play User Data policy).
+      if (!mounted) return;
+      final allowed = await LocationPermissionHelper.showDisclosureIfNeeded(
+        context,
+        purpose: 'recording proof-of-delivery location for this hand-off',
+      );
+      if (!allowed) {
         if (mounted) setState(() => _locating = false);
         return;
       }

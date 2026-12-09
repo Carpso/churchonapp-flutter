@@ -12,6 +12,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:church_on_app/core/providers/profile_provider.dart';
 import 'package:church_on_app/core/widgets/shimmer_loader.dart';
 import 'package:church_on_app/core/widgets/app_error_view.dart';
+import 'package:church_on_app/core/widgets/premium_ui.dart';
 import 'package:church_on_app/features/admin/data/role_hierarchy_service.dart';
 import 'package:church_on_app/features/bookshop/data/bookshop_service.dart';
 import 'package:church_on_app/features/bookshop/presentation/user_picker_sheet.dart';
@@ -477,30 +478,48 @@ class _BookshopDashboardScreenState extends ConsumerState<BookshopDashboardScree
     ]),
   );
 
-  Widget _sectionTitle(ThemeData theme, String title) => Text(
-      title,
-      style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: theme.colorScheme.onSurface));
+  Widget _sectionTitle(ThemeData theme, String title) => PremiumSectionHeader(
+        title: title,
+        padding: EdgeInsets.zero,
+      );
 
   Widget _buildHeader(ThemeData theme) {
     final currency = NumberFormat.currency(symbol: 'K ', decimalDigits: 0);
-    final shopPrimary = theme.primaryColor;
     final rangeRevenue = (_summary['revenue'] as num?)?.toDouble() ?? 0;
-    return Container(
-      width: double.infinity, padding: const EdgeInsets.all(22),
-       decoration: BoxDecoration(
-         gradient: LinearGradient(colors: [shopPrimary, shopPrimary.withValues(alpha: 0.72)], begin: Alignment.topLeft, end: Alignment.bottomRight),
-        borderRadius: BorderRadius.circular(24),
-         boxShadow: [BoxShadow(color: shopPrimary.withValues(alpha: 0.25), blurRadius: 20, offset: const Offset(0, 10))],
+    return PremiumHero(
+      margin: EdgeInsets.zero,
+      badge: 'Bookshop console',
+      title: 'Bookshop Management',
+      subtitle:
+          '$_totalProducts products • ${currency.format(rangeRevenue)} in selected range',
+      leading: Container(
+        width: 48,
+        height: 48,
+        decoration: BoxDecoration(
+          color: Colors.black.withValues(alpha: 0.10),
+          borderRadius: BorderRadius.circular(15),
+        ),
+        child: const Icon(LucideIcons.bookOpen, color: Color(0xFF1F1B00), size: 24),
       ),
-      child: Row(children: [
-        Container(padding: const EdgeInsets.all(10), decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(16)),
-          child: const Icon(LucideIcons.bookOpen, color: Colors.white, size: 28)),
-        const SizedBox(width: 14),
-        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Text("Bookshop Management", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 20)),
-          Text("$_totalProducts products • ${currency.format(rangeRevenue)} in range", style: TextStyle(color: Colors.white.withValues(alpha: 0.7), fontSize: 12)),
-        ])),
-      ]),
+      footer: Row(
+        children: [
+          PremiumHeroStat(
+            value: '$_totalProducts',
+            label: 'Products',
+            icon: LucideIcons.package,
+          ),
+          PremiumHeroStat(
+            value: currency.format(rangeRevenue),
+            label: 'Range revenue',
+            icon: LucideIcons.trendingUp,
+          ),
+          PremiumHeroStat(
+            value: '$_lowStockCount',
+            label: 'Low stock',
+            icon: LucideIcons.alertTriangle,
+          ),
+        ],
+      ),
     );
   }
 
@@ -553,39 +572,11 @@ class _BookshopDashboardScreenState extends ConsumerState<BookshopDashboardScree
   }
 
   Widget _statCard(String label, String value, IconData icon, Color color) {
-    final theme = Theme.of(context);
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surface,
-        borderRadius: BorderRadius.circular(20),
-        boxShadow: [
-          BoxShadow(
-            color: theme.colorScheme.shadow.withValues(alpha: 0.04),
-            blurRadius: 12,
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(icon, color: color, size: 20),
-          const Spacer(),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: Text(value, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
-          ),
-          Text(
-            label,
-            style: TextStyle(
-              color: theme.colorScheme.onSurface.withValues(alpha: 0.5),
-              fontSize: 11,
-            ),
-          ),
-        ],
-      ),
+    return PremiumStatCard(
+      label: label,
+      value: value,
+      icon: icon,
+      color: color,
     );
   }
 
@@ -957,12 +948,12 @@ class _BookshopDashboardScreenState extends ConsumerState<BookshopDashboardScree
     );
   }
 
-  Widget _emptyCard(ThemeData theme, String msg) => Container(
-    width: double.infinity, padding: const EdgeInsets.all(25),
-    decoration: BoxDecoration(
-      color: theme.colorScheme.surface,
-      borderRadius: BorderRadius.circular(20),
-    ),
-    child: Center(child: Text(msg, style: TextStyle(color: theme.colorScheme.onSurface.withValues(alpha: 0.4)))),
-  );
+  Widget _emptyCard(ThemeData theme, String msg) => PremiumCard(
+        padding: EdgeInsets.zero,
+        child: PremiumEmpty(
+          dense: true,
+          icon: LucideIcons.bookOpen,
+          title: msg,
+        ),
+      );
 }

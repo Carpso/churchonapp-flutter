@@ -142,7 +142,7 @@ class OfflineService {
           final uri = Uri.parse(value);
           // Derive the R2 object key. Strip a leading domain if the encoded
           // value carried one, so a full URL can never leak into the key
-          // (which would upload to a "media.churchonapp.com/..." prefix).
+          // (which would upload to a "media.carpsosolutions.store/..." prefix).
           var remotePath = (uri.host + uri.path).replaceFirst(RegExp(r'^/+'), '');
           final firstSeg = remotePath.contains('/') ? remotePath.split('/').first : remotePath;
           if (firstSeg.contains('.') && !firstSeg.contains('-')) {

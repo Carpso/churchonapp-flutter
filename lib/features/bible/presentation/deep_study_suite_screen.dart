@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:church_on_app/core/providers/profile_provider.dart';
+import 'package:church_on_app/core/widgets/premium_ui.dart';
+import 'package:church_on_app/core/config/app_constants.dart';
 import 'package:church_on_app/features/bible/data/study_settings_provider.dart';
 import 'package:church_on_app/features/bible/data/strongs_lexicon.dart';
 import 'package:church_on_app/features/bible/data/bible_translations.dart';
@@ -11,6 +13,7 @@ import 'package:church_on_app/features/bible/data/biblical_atlas_data.dart';
 import 'package:church_on_app/core/services/notification_service.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'bible_screen.dart';
 import 'bible_podcast_screen.dart';
 import 'daily_devotions_screen.dart';
 import 'scripture_memory_screen.dart';
@@ -29,9 +32,6 @@ class _DeepStudySuiteScreenState extends ConsumerState<DeepStudySuiteScreen> {
   void initState() {
     super.initState();
     _cacheStudyDataOffline();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      ref.read(profileProvider.notifier).updateReadingStreak();
-    });
   }
 
   Future<void> _cacheStudyDataOffline() async {
@@ -47,24 +47,39 @@ class _DeepStudySuiteScreenState extends ConsumerState<DeepStudySuiteScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFFAFAFC),
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       body: CustomScrollView(
         slivers: [
           _buildSliverAppBar(context),
           SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.all(25.0),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _buildHeroSection(context),
-                  const SizedBox(height: 30),
-                  _buildToolMatrix(context),
-                  const SizedBox(height: 30),
-                  _buildStreakCard(context),
-                  const SizedBox(height: 100),
-                ],
-              ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
+                  child: _buildHeroSection(context),
+                ),
+                const PremiumSectionHeader(
+                  title: 'Study tools',
+                  subtitle: 'Lexicons, atlas, memorisation and reading plans',
+                  icon: LucideIcons.layers,
+                  padding: EdgeInsets.fromLTRB(20, 24, 20, 12),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  child: _buildToolMatrix(context),
+                ),
+                const PremiumSectionHeader(
+                  title: 'Your momentum',
+                  subtitle: 'Consistency builds depth \u2014 keep the streak alive',
+                  icon: LucideIcons.flame,
+                  padding: EdgeInsets.fromLTRB(20, 26, 20, 12),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 100),
+                  child: _buildStreakCard(context),
+                ),
+              ],
             ),
           ),
         ],
@@ -110,9 +125,9 @@ class _DeepStudySuiteScreenState extends ConsumerState<DeepStudySuiteScreen> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 15),
       decoration: BoxDecoration(
-        color: Colors.grey.shade50,
+        color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.35),
         borderRadius: BorderRadius.circular(15),
-        border: Border.all(color: Colors.grey.shade200),
+        border: Border.all(color: Theme.of(context).colorScheme.outlineVariant.withValues(alpha: 0.4)),
       ),
       child: TextField(
         onSubmitted: (query) {
@@ -122,10 +137,19 @@ class _DeepStudySuiteScreenState extends ConsumerState<DeepStudySuiteScreen> {
             ));
           }
         },
-        decoration: const InputDecoration(
+        style: TextStyle(fontSize: 13, color: Theme.of(context).colorScheme.onSurface),
+        decoration: InputDecoration(
           hintText: "Search scripture, topics, keywords...",
-          hintStyle: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.grey),
-          icon: Icon(LucideIcons.search, size: 18, color: Colors.grey),
+          hintStyle: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
+          icon: Icon(
+            LucideIcons.search,
+            size: 18,
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
           border: InputBorder.none,
         ),
       ),
@@ -134,14 +158,10 @@ class _DeepStudySuiteScreenState extends ConsumerState<DeepStudySuiteScreen> {
 
   Widget _buildHeroSection(BuildContext context) {
     final settings = ref.watch(studySettingsProvider);
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(30),
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(colors: [Color(0xFFFFDA03), Color(0xFFE8A400)], begin: Alignment.topLeft, end: Alignment.bottomRight),
-        borderRadius: BorderRadius.circular(30),
-        boxShadow: [BoxShadow(color: Theme.of(context).primaryColor.withValues(alpha: 0.3), blurRadius: 20, offset: const Offset(0, 10))],
-      ),
+    final theme = Theme.of(context);
+    return PremiumCard(
+      padding: const EdgeInsets.all(18),
+      accent: AppConstants.sunflowerYellow,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -149,28 +169,85 @@ class _DeepStudySuiteScreenState extends ConsumerState<DeepStudySuiteScreen> {
             children: [
               Container(
                 padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(12)),
-                child: const Icon(LucideIcons.bookOpen, color: Colors.black, size: 24),
+                decoration: BoxDecoration(
+                  color: AppConstants.sunflowerYellow.withValues(alpha: 0.22),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: const Icon(
+                  LucideIcons.bookOpen,
+                  size: 21,
+                  color: Color(0xFF1F1B00),
+                ),
               ),
-              const SizedBox(width: 15),
+              const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text("Bible Reader", style: TextStyle(color: Colors.black, fontSize: 18, fontWeight: FontWeight.bold)),
-                    Text(_translationLabel(settings.preferredTranslation), style: const TextStyle(color: Colors.black87, fontSize: 11, fontWeight: FontWeight.w900, letterSpacing: 2), maxLines: 1, overflow: TextOverflow.ellipsis),
+                    Text(
+                      'Continue your reading',
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w800,
+                        color: theme.colorScheme.onSurface,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    PremiumPill(
+                      label: _translationLabel(settings.preferredTranslation),
+                      icon: LucideIcons.languages,
+                      color: theme.colorScheme.primary,
+                      dense: true,
+                    ),
                   ],
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 25),
-          const Text(
-            "\"I have hidden your word in my heart that I might not sin against you.\"",
-            style: TextStyle(color: Colors.black, fontSize: 18, fontStyle: FontStyle.italic, fontWeight: FontWeight.w600),
+          const SizedBox(height: 16),
+          Text(
+            '"I have hidden your word in my heart that I might not sin against you."',
+            style: theme.textTheme.bodyMedium?.copyWith(
+              fontSize: 14.5,
+              height: 1.5,
+              fontStyle: FontStyle.italic,
+              color: theme.colorScheme.onSurface.withValues(alpha: 0.85),
+            ),
           ),
-          const SizedBox(height: 10),
-          const Text("— PSALM 119:11", style: TextStyle(color: Colors.black87, fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 2)),
+          const SizedBox(height: 8),
+          Text(
+            'PSALM 119:11',
+            style: theme.textTheme.bodySmall?.copyWith(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w900,
+              letterSpacing: 1.6,
+              color: theme.colorScheme.primary,
+            ),
+          ),
+          const SizedBox(height: 16),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.icon(
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const BibleScreen()),
+              ),
+              icon: const Icon(LucideIcons.bookOpen, size: 16),
+              label: const Text('OPEN BIBLE READER'),
+              style: FilledButton.styleFrom(
+                backgroundColor: AppConstants.sunflowerYellow,
+                foregroundColor: Colors.black,
+                padding: const EdgeInsets.symmetric(vertical: 13),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                textStyle: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 0.6,
+                ),
+              ),
+            ),
+          ),
         ],
       ),
     );
@@ -222,26 +299,44 @@ class _DeepStudySuiteScreenState extends ConsumerState<DeepStudySuiteScreen> {
   }
 
   Widget _buildToolCard(IconData icon, String title, String sub, Color color) {
-    return Container(
+    final theme = Theme.of(context);
+    return PremiumCard(
       padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(20),
-        boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.02), blurRadius: 10)],
-      ),
+      radius: 18,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
           Container(
             padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(color: color.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(10)),
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(10),
+            ),
             child: Icon(icon, color: color, size: 18),
           ),
           const SizedBox(height: 8),
-          Text(title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12), maxLines: 1, overflow: TextOverflow.ellipsis),
+          Text(
+            title,
+            style: theme.textTheme.bodySmall?.copyWith(
+              fontWeight: FontWeight.w800,
+              fontSize: 12,
+              color: theme.colorScheme.onSurface,
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
           const SizedBox(height: 2),
-          Text(sub, style: const TextStyle(color: Colors.grey, fontSize: 11, fontWeight: FontWeight.bold), maxLines: 1, overflow: TextOverflow.ellipsis),
+          Text(
+            sub,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+              fontSize: 10.5,
+              fontWeight: FontWeight.w600,
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
         ],
       ),
     );
@@ -600,10 +695,12 @@ class _ExegesisScreenState extends ConsumerState<_ExegesisScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF8F9FA),
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       appBar: AppBar(
         title: Text("Exegesis", style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.bold)),
-        backgroundColor: Colors.white, foregroundColor: Colors.black, elevation: 0,
+        backgroundColor: Theme.of(context).colorScheme.surface,
+        foregroundColor: Theme.of(context).colorScheme.onSurface,
+        elevation: 0,
       ),
       body: Consumer(
         builder: (context, ref, _) {
@@ -632,7 +729,13 @@ class _ExegesisScreenState extends ConsumerState<_ExegesisScreen> {
               const SizedBox(height: 15),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 15),
-                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20), border: Border.all(color: Colors.grey.shade200)),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.surface,
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(
+                    color: Theme.of(context).colorScheme.outlineVariant.withValues(alpha: 0.6),
+                  ),
+                ),
                 child: TextField(
                   controller: _wordController,
                   onChanged: _runSearch,
@@ -655,7 +758,15 @@ class _ExegesisScreenState extends ConsumerState<_ExegesisScreen> {
               ),
               const SizedBox(height: 20),
               if (_query.isEmpty) ...[
-                Text("POPULAR STUDIES", style: GoogleFonts.plusJakartaSans(fontSize: 11, fontWeight: FontWeight.w900, letterSpacing: 2, color: Colors.grey)),
+                Text(
+                  "POPULAR STUDIES",
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 2,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
                 const SizedBox(height: 10),
                 Wrap(
                   spacing: 8, runSpacing: 8,
@@ -671,7 +782,18 @@ class _ExegesisScreenState extends ConsumerState<_ExegesisScreen> {
               ],
               resultsAsync.when(
                 data: (words) => words.isEmpty
-                    ? const Center(child: Padding(padding: EdgeInsets.all(30), child: Text("No entries found. Try \"love\", \"grace\" or a Strong's number.", style: TextStyle(color: Colors.grey))))
+                    ? Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(30),
+                          child: Text(
+                            'No entries found. Try "love", "grace" or a Strong\'s number.',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: Theme.of(context).colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                      )
                     : Column(
                         children: [
                           for (final w in words) _LexiconCard(entry: w),
@@ -695,16 +817,30 @@ class _PopularChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: Colors.grey.shade300),
+    final theme = Theme.of(context);
+    return Material(
+      color: theme.colorScheme.surface,
+      borderRadius: BorderRadius.circular(20),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(20),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(
+              color: theme.colorScheme.outlineVariant.withValues(alpha: 0.6),
+            ),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: theme.colorScheme.onSurface,
+            ),
+          ),
         ),
-        child: Text(label, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.black)),
       ),
     );
   }
@@ -718,60 +854,107 @@ class _LexiconCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final muted = theme.colorScheme.onSurfaceVariant;
     final isGreek = !entry.isHebrew;
     final script = entry.word.isNotEmpty ? entry.word : entry.lemma;
-    return Container(
-      margin: const EdgeInsets.only(bottom: 14),
-      padding: const EdgeInsets.all(22),
-      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(25), boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.05), blurRadius: 15)]),
+    return PremiumCard(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Container(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4), decoration: BoxDecoration(color: isGreek ? Theme.of(context).primaryColor.withValues(alpha: 0.1) : Colors.amber.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(10)),
-                child: Text(isGreek ? "GREEK" : "HEBREW", style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: isGreek ? Theme.of(context).primaryColor : Colors.amber, letterSpacing: 1)),
+              PremiumPill(
+                label: isGreek ? 'GREEK' : 'HEBREW',
+                color: isGreek ? theme.colorScheme.primary : const Color(0xFFD97706),
+                dense: true,
               ),
               const SizedBox(width: 8),
-              Container(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4), decoration: BoxDecoration(color: Colors.grey.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(10)),
-                child: Text(entry.id, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Colors.grey, letterSpacing: 1)),
-              ),
+              PremiumPill(label: entry.id, color: muted, dense: true),
               const Spacer(),
               if (entry.transliteration.isNotEmpty)
-                Text(entry.transliteration, style: const TextStyle(fontStyle: FontStyle.italic, color: Colors.grey)),
+                Flexible(
+                  child: Text(
+                    entry.transliteration,
+                    style: TextStyle(fontStyle: FontStyle.italic, color: muted),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
             ],
           ),
-          const SizedBox(height: 15),
-          Center(child: Text(script, style: const TextStyle(fontSize: 40, fontWeight: FontWeight.bold))),
+          const SizedBox(height: 14),
+          Center(
+            child: Text(
+              script,
+              style: TextStyle(
+                fontSize: 38,
+                fontWeight: FontWeight.w700,
+                color: theme.colorScheme.onSurface,
+              ),
+            ),
+          ),
           if (entry.lemma.isNotEmpty && entry.lemma != script) ...[
             const SizedBox(height: 5),
-            Center(child: Text(entry.lemma, style: const TextStyle(fontSize: 22, color: Colors.grey))),
+            Center(child: Text(entry.lemma, style: TextStyle(fontSize: 20, color: muted))),
           ],
           if (entry.morphLabel.isNotEmpty) ...[
             const SizedBox(height: 5),
-            Center(child: Text(entry.morphLabel, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Colors.grey.shade600))),
+            Center(
+              child: Text(
+                entry.morphLabel,
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: muted),
+              ),
+            ),
           ],
           const Divider(height: 30),
-          const Text("MEANING", style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, letterSpacing: 1, color: Colors.grey)),
+          _lexiconLabel(context, 'MEANING'),
           const SizedBox(height: 8),
-          Text(entry.definition.isNotEmpty ? entry.definition : '(no definition)', style: const TextStyle(fontSize: 15, height: 1.5)),
+          Text(
+            entry.definition.isNotEmpty ? entry.definition : '(no definition)',
+            style: TextStyle(fontSize: 14.5, height: 1.5, color: theme.colorScheme.onSurface),
+          ),
           if (entry.explanation.isNotEmpty) ...[
             const SizedBox(height: 10),
-            Text(entry.explanation, style: const TextStyle(fontSize: 14, height: 1.5, fontStyle: FontStyle.italic, color: Colors.blueGrey)),
+            Text(
+              entry.explanation,
+              style: TextStyle(fontSize: 13.5, height: 1.5, fontStyle: FontStyle.italic, color: muted),
+            ),
           ],
           if (entry.derivation.isNotEmpty) ...[
             const SizedBox(height: 15),
-            const Text("DERIVATION", style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, letterSpacing: 1, color: Colors.grey)),
+            _lexiconLabel(context, 'DERIVATION'),
             const SizedBox(height: 8),
-            Text(entry.derivation, style: const TextStyle(fontSize: 14, height: 1.5)),
+            Text(
+              entry.derivation,
+              style: TextStyle(fontSize: 13.5, height: 1.5, color: theme.colorScheme.onSurface),
+            ),
           ],
           if (entry.kjvRenderings.isNotEmpty) ...[
             const SizedBox(height: 15),
-            const Text("KJV RENDERINGS", style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, letterSpacing: 1, color: Colors.grey)),
+            _lexiconLabel(context, 'KJV RENDERINGS'),
             const SizedBox(height: 8),
-            Text(entry.kjvRenderings, style: TextStyle(fontSize: 14, color: const Color(0xFF7A5C00), fontWeight: FontWeight.w500)),
+            Text(
+              entry.kjvRenderings,
+              style: TextStyle(fontSize: 13.5, height: 1.5, fontWeight: FontWeight.w500, color: theme.colorScheme.primary),
+            ),
           ],
         ],
+      ),
+    );
+  }
+
+  Widget _lexiconLabel(BuildContext context, String text) {
+    return Text(
+      text,
+      style: TextStyle(
+        fontSize: 10.5,
+        fontWeight: FontWeight.w900,
+        letterSpacing: 1.2,
+        color: Theme.of(context).colorScheme.onSurfaceVariant,
       ),
     );
   }
@@ -799,37 +982,40 @@ class _BiblicalAtlasScreen extends StatelessWidget {
         .toList();
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF0F4F8),
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       appBar: AppBar(
         title: Text("Biblical Atlas", style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.bold)),
-        backgroundColor: Colors.white, foregroundColor: Colors.black, elevation: 0,
+        backgroundColor: Theme.of(context).colorScheme.surface,
+        foregroundColor: Theme.of(context).colorScheme.onSurface,
+        elevation: 0,
       ),
       body: ListView(
         padding: const EdgeInsets.all(20),
         children: [
-          Container(
-            padding: const EdgeInsets.all(20),
-            decoration: BoxDecoration(
-              gradient: const LinearGradient(colors: [Color(0xFFFFDA03), Color(0xFFE8A400)]),
-              borderRadius: BorderRadius.circular(25),
-            ),
-            child: const Column(
-              children: [
-                Icon(LucideIcons.globe, color: Colors.black, size: 40),
-                SizedBox(height: 10),
-                Text("Biblical Geography", style: TextStyle(color: Colors.black, fontSize: 20, fontWeight: FontWeight.bold)),
-                SizedBox(height: 5),
-                Text("Explore the lands of the Bible", style: TextStyle(color: Colors.black87, fontSize: 12)),
-              ],
+          const PremiumHero(
+            margin: EdgeInsets.zero,
+            badge: 'Atlas',
+            title: 'Biblical geography',
+            subtitle: 'Explore the lands, cities and journeys of the Bible.',
+            leading: SizedBox(
+              width: 52,
+              height: 52,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: Color(0x40FFFFFF),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(LucideIcons.globe, color: Color(0xFF1F1B00), size: 24),
+              ),
             ),
           ),
           const SizedBox(height: 20),
           ...locations.map((loc) => GestureDetector(
             onTap: () => _showLocationDetails(context, loc),
-            child: Container(
-              margin: const EdgeInsets.only(bottom: 12),
-              padding: const EdgeInsets.all(18),
-              decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20)),
+            child: PremiumCard(
+              margin: const EdgeInsets.only(bottom: 10),
+              padding: const EdgeInsets.all(14),
+              onTap: () => _showLocationDetails(context, loc),
               child: Row(
                 children: [
                   Container(
@@ -844,7 +1030,15 @@ class _BiblicalAtlasScreen extends StatelessWidget {
                       children: [
                         Text(loc['name'] as String, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
                         const SizedBox(height: 3),
-                        Text(loc['desc'] as String, style: const TextStyle(color: Colors.grey, fontSize: 12), maxLines: 2),
+                        Text(
+                          loc['desc'] as String,
+                          style: TextStyle(
+                            color: Theme.of(context).colorScheme.onSurfaceVariant,
+                            fontSize: 12,
+                          ),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ],
                     ),
                   ),
@@ -854,7 +1048,7 @@ class _BiblicalAtlasScreen extends StatelessWidget {
                     child: Text(loc['era'] as String, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.amber)),
                   ),
                   const SizedBox(width: 8),
-                  const Icon(LucideIcons.chevronRight, color: Colors.grey, size: 20),
+                  Icon(LucideIcons.chevronRight, size: 18, color: Theme.of(context).colorScheme.onSurfaceVariant),
                 ],
               ),
             ),
@@ -871,9 +1065,9 @@ class _BiblicalAtlasScreen extends StatelessWidget {
       backgroundColor: Colors.transparent,
       builder: (context) => Container(
         height: MediaQuery.of(context).size.height * 0.6,
-        decoration: const BoxDecoration(
-          color: Color(0xFFF0F4F8),
-          borderRadius: BorderRadius.vertical(top: Radius.circular(30)),
+        decoration: BoxDecoration(
+          color: Theme.of(context).colorScheme.surface,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(30)),
         ),
         padding: const EdgeInsets.all(25),
         child: Column(
@@ -1143,7 +1337,9 @@ class _ScriptureSearchScreenState extends ConsumerState<_ScriptureSearchScreen> 
     return Scaffold(
       appBar: AppBar(
         title: Text("Results for \"${widget.query}\"", style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.bold, fontSize: 14)),
-        backgroundColor: Colors.white, foregroundColor: Colors.black, elevation: 0,
+        backgroundColor: Theme.of(context).colorScheme.surface,
+        foregroundColor: Theme.of(context).colorScheme.onSurface,
+        elevation: 0,
       ),
       body: resultsAsync.when(
         data: (results) {

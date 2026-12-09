@@ -162,6 +162,7 @@ class _ChurchCompetitionLobbyScreenState extends ConsumerState<ChurchCompetition
       context.push('/quiz/arena', extra: {
         'mode': 'Solo',
         'questionCount': _competition!.questionCount,
+        'difficultyFilter': _competition!.difficulty,
       });
   }
 

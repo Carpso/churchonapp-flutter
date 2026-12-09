@@ -186,14 +186,27 @@ class _ParallelBibleScreenState extends ConsumerState<ParallelBibleScreen> {
             child: ref
                 .watch(
                   bibleChapterProvider(
-                    'kjv|${widget.book}|$_chapter',
+                    '${_selectedTranslations.isNotEmpty ? _selectedTranslations.first : 'kjv'}|${widget.book}|$_chapter',
                   ),
                 )
                 .when(
                   data: (baseVerses) {
                     if (baseVerses.isEmpty) {
-                      return const Center(
-                        child: Text('Chapter not found'),
+                      return Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Text('Chapter not found for this translation.'),
+                              const SizedBox(height: 12),
+                              TextButton(
+                                onPressed: () => ref.invalidate(bibleChapterProvider('${_selectedTranslations.isNotEmpty ? _selectedTranslations.first : 'kjv'}|${widget.book}|$_chapter')),
+                                child: const Text('Retry'),
+                              ),
+                            ],
+                          ),
+                        ),
                       );
                     }
                     return ListView.builder(
@@ -216,8 +229,21 @@ class _ParallelBibleScreenState extends ConsumerState<ParallelBibleScreen> {
                   loading: () => const Center(
                     child: CircularProgressIndicator(),
                   ),
-                  error: (_, __) => const Center(
-                    child: Text('Failed to load chapter'),
+                  error: (_, __) => Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Text('Failed to load chapter'),
+                          const SizedBox(height: 12),
+                          TextButton(
+                            onPressed: () => ref.invalidate(bibleChapterProvider('${_selectedTranslations.isNotEmpty ? _selectedTranslations.first : 'kjv'}|${widget.book}|$_chapter')),
+                            child: const Text('Retry'),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
           ),

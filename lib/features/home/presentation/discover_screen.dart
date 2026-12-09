@@ -255,9 +255,17 @@ class DiscoverScreen extends ConsumerWidget {
             SizedBox(
               width: double.infinity,
               child: ElevatedButton.icon(
-                onPressed: () => Navigator.pop(ctx),
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  final id = sermon.id;
+                  if (id.isNotEmpty) {
+                    context.push('/sermon/$id');
+                  } else {
+                    context.push('/sermons');
+                  }
+                },
                 icon: const Icon(LucideIcons.play, size: 18),
-                label: const Text("Play Sermon"),
+                label: const Text("Open Sermon"),
               ),
             ),
             const SizedBox(height: 8),

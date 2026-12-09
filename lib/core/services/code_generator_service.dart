@@ -81,7 +81,8 @@ class CodeGeneratorService {
       'united states': 'US',
       'india': 'IN',
     };
-    return map[country.trim().toLowerCase()] ?? country.substring(0, 2).toUpperCase();
+    return map[country.trim().toLowerCase()] ??
+        country.substring(0, 2).toUpperCase();
   }
 
   // ─── Tenant / Church / Bookshop ─────────────────────────────
@@ -269,8 +270,10 @@ class CodeGeneratorService {
     // always returned null for the invited member and the join link/code showed
     // "Invalid invite code".
     try {
-      final rpc =
-          await _client.rpc('lookup_invite_code', params: {'p_code': code});
+      final rpc = await _client.rpc(
+        'lookup_invite_code',
+        params: {'p_code': code},
+      );
       if (rpc is List && rpc.isNotEmpty) {
         final row = Map<String, dynamic>.from(rpc.first as Map);
         return {
@@ -291,7 +294,9 @@ class CodeGeneratorService {
     try {
       final result = await _client
           .from('generated_codes')
-          .select('code_type, code_value, user_id, country_iso, metadata, created_at')
+          .select(
+            'code_type, code_value, user_id, country_iso, metadata, created_at',
+          )
           .eq('code_value', code)
           .maybeSingle();
       return result;
@@ -318,12 +323,15 @@ class CodeGeneratorService {
 
   Future<String> _nextSequence(String name) async {
     try {
-      final res = await _client.rpc('next_id_sequence', params: {
-        'seq_name': name,
-      });
+      final res = await _client.rpc(
+        'next_id_sequence',
+        params: {'seq_name': name},
+      );
       if (res != null) return res.toString().padLeft(4, '0');
     } catch (e) {
-      debugPrint('CodeGenerator: RPC next_id_sequence failed, using local fallback: $e');
+      debugPrint(
+        'CodeGenerator: RPC next_id_sequence failed, using local fallback: $e',
+      );
     }
     return _localFallback(name);
   }
@@ -331,7 +339,10 @@ class CodeGeneratorService {
   final Map<String, int> _localCounters = {};
 
   String _localFallback(String name) {
-    _localCounters[name] = (_localCounters[name] ?? DateTime.now().millisecondsSinceEpoch % 900000) + 1;
+    _localCounters[name] =
+        (_localCounters[name] ??
+            DateTime.now().millisecondsSinceEpoch % 900000) +
+        1;
     return _localCounters[name]!.toString().padLeft(4, '0');
   }
 

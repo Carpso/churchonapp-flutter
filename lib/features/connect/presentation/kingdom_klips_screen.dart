@@ -4,10 +4,13 @@ import 'package:video_player/video_player.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:church_on_app/core/services/deep_links.dart';
 import 'package:church_on_app/core/widgets/app_image.dart';
 import 'package:church_on_app/core/widgets/branded_stream_poster.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:church_on_app/features/connect/data/klips_feed_signal.dart';
+import 'package:church_on_app/features/connect/data/social_service.dart';
 import 'package:church_on_app/features/finance/presentation/lipila_payment_gateway.dart';
 import 'package:church_on_app/features/finance/data/finance_service.dart';
 
@@ -25,70 +28,122 @@ class KingdomKlipsScreenState extends ConsumerState<KingdomKlipsScreen>
   int _currentPage = 0;
   bool _forYouMode = true;
   String? _fetchError;
+  static const int _pageSize = 20;
+  bool _loadingMore = false;
+  bool _hasMore = true;
+  List<Map<String, dynamic>> _klips = [];
 
   void refresh() {
+    _hasMore = true;
+    _klips = [];
     setState(() {
-      _klipsFuture = _fetchKlips();
+      _klipsFuture = _fetchKlips(reset: true);
     });
   }
 
-  Future<List<Map<String, dynamic>>> _fetchKlips() async {
+  Future<List<Map<String, dynamic>>> _fetchKlips({bool reset = false}) async {
     _fetchError = null;
+    if (reset) {
+      _loadingMore = false;
+      _hasMore = true;
+      _klips = [];
+    }
     try {
       final userId = Supabase.instance.client.auth.currentUser?.id;
-      final data = await Supabase.instance.client
-          .from('klips')
-          .select('id, video_url, user_name, description, user_avatar, amen_count, comments_count, is_audio, created_at, user_id')
-          // `created_at` is nullable; a DESC NULLS FIRST default ordering used to
-          // push freshly-posted rows with a NULL timestamp off the first page.
-          .order('created_at', ascending: false, nullsFirst: false)
-          .limit(50);
+      final from = reset ? 0 : _klips.length;
+      final to = from + _pageSize - 1;
+      final page = List<Map<String, dynamic>>.from(
+        await Supabase.instance.client
+            .from('klips')
+            .select(
+              'id, video_url, user_name, description, user_avatar, amen_count, comments_count, is_audio, created_at, user_id',
+            )
+            // `created_at` is nullable; a DESC NULLS FIRST default ordering used to
+            // push freshly-posted rows with a NULL timestamp off the first page.
+            .order('created_at', ascending: false, nullsFirst: false)
+            .range(from, to),
+      );
 
-      // The feed shows every Klip (RLS: "Anyone can read klips"). The poster's
-      // own row is always kept in view even if it has not collected engagement
-      // yet — this is what makes a just-posted Klip appear immediately.
-      final mine = data.where((k) => k['user_id'] != null && k['user_id'] == userId).toList();
+      _hasMore = page.length == _pageSize;
 
-      // "For You" ranks by engagement; "Latest" keeps the chronological order
-      // returned by the server. The feed used to ignore this toggle entirely.
+      // Klip rows store a name/avatar snapshot from upload time. Overlay the
+      // author's live profile so a renamed member is shown correctly.
+      final authorIds = page
+          .map((k) => k['user_id']?.toString() ?? '')
+          .where((id) => id.isNotEmpty)
+          .toSet();
+      if (authorIds.isNotEmpty) {
+        final cards = await ref
+            .read(socialServiceProvider)
+            .fetchProfileCards(authorIds);
+        for (final k in page) {
+          final card = cards[k['user_id']?.toString() ?? ''];
+          if (card == null) continue;
+          final name = card['full_name']?.toString().trim() ?? '';
+          if (name.isNotEmpty) k['user_name'] = name;
+          final avatar = card['avatar_url']?.toString() ?? '';
+          if (avatar.isNotEmpty) k['user_avatar'] = avatar;
+        }
+      }
+
+      // Merge (dedupe by id) so a refresh/loadMore never shows the same Klip twice.
+      final seen = _klips.map((k) => k['id']).toSet();
+      for (final k in page) {
+        if (seen.add(k['id'])) _klips.add(k);
+      }
+
+      // "For You" ranks by engagement; "Latest" keeps chronological order.
       if (_forYouMode && userId != null) {
         try {
           final likedKlips = await Supabase.instance.client
               .from('klip_likes')
               .select('klip_id')
               .eq('user_id', userId);
-          final likedIds = (likedKlips as List).map((e) => e['klip_id'] as String).toSet();
-
-          for (final k in data) {
-            final engagement = (k['amen_count'] ?? 0) + (k['comments_count'] ?? 0) * 2;
+          final likedIds = (likedKlips as List)
+              .map((e) => e['klip_id'] as String)
+              .toSet();
+          for (final k in _klips) {
+            final engagement =
+                ((k['amen_count'] ?? 0) as num).toInt() +
+                ((k['comments_count'] ?? 0) as num).toInt() * 2;
             final isMine = k['user_id'] != null && k['user_id'] == userId;
             final isLiked = likedIds.contains(k['id']);
-            // Own posts are boosted so a fresh Klip is on the first screen.
-            k['_score'] = engagement + (isMine ? 100000 : 0) - (isLiked ? 1000 : 0);
+            k['_score'] =
+                engagement + (isMine ? 100000 : 0) - (isLiked ? 1000 : 0);
           }
-
-          data.sort((a, b) => (b['_score'] as int).compareTo(a['_score'] as int));
+          _klips.sort(
+            (a, b) => ((b['_score'] ?? 0) as int).compareTo(
+              (a['_score'] ?? 0) as int,
+            ),
+          );
         } catch (e) {
           debugPrint('Recommendation scoring failed, using chronological: $e');
         }
-      } else if (mine.isNotEmpty) {
-        // "Latest": keep own posts pinned to the top of the list.
-        final mineIds = mine.map((k) => k['id']).toSet();
-        data.sort((a, b) {
-          final aMine = mineIds.contains(a['id']);
-          final bMine = mineIds.contains(b['id']);
+      } else if (userId != null) {
+        _klips.sort((a, b) {
+          final aMine = a['user_id'] == userId;
+          final bMine = b['user_id'] == userId;
           if (aMine == bMine) return 0;
           return aMine ? -1 : 1;
         });
       }
 
-      return List<Map<String, dynamic>>.from(data);
+      return List<Map<String, dynamic>>.from(_klips);
     } catch (e) {
-      // Never a silent failure: store the reason so the UI can show it and
-      // offer a retry instead of a misleading "No Klips yet".
       debugPrint('Failed to fetch klips: $e');
       _fetchError = e.toString().replaceFirst('Exception: ', '');
-      return [];
+      return List<Map<String, dynamic>>.from(_klips);
+    }
+  }
+
+  Future<void> _loadMore() async {
+    if (_loadingMore || !_hasMore) return;
+    _loadingMore = true;
+    try {
+      final more = await _fetchKlips(reset: false);
+      if (mounted) setState(() => _klipsFuture = Future.value(more));
+    } finally {
+      _loadingMore = false;
     }
   }
 
@@ -114,7 +169,11 @@ class KingdomKlipsScreenState extends ConsumerState<KingdomKlipsScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _pageController.dispose();
-    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    // The feed hides the system UI while it is open. Restoring edge-to-edge
+    // (the app-wide default) matters: the old code re-applied immersive mode
+    // here, so after leaving Klips the status bar and bottom navigation stayed
+    // hidden on every other screen.
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();
   }
 
@@ -184,8 +243,10 @@ class KingdomKlipsScreenState extends ConsumerState<KingdomKlipsScreen>
                 color: const Color(0xFFFFD700),
                 backgroundColor: Colors.black,
                 onRefresh: () async {
-                  final klips = await _fetchKlips();
-                  if (mounted) setState(() => _klipsFuture = Future.value(klips));
+                  final fresh = await _fetchKlips(reset: true);
+                  if (mounted) {
+                    setState(() => _klipsFuture = Future.value(fresh));
+                  }
                 },
                 child: PageView.builder(
                   physics: const AlwaysScrollableScrollPhysics(),
@@ -194,14 +255,18 @@ class KingdomKlipsScreenState extends ConsumerState<KingdomKlipsScreen>
                   itemCount: klips.length,
                   onPageChanged: (index) {
                     setState(() => _currentPage = index);
+                    if (index >= klips.length - 2) _loadMore();
                   },
                   itemBuilder: (context, index) {
                     final k = klips[index];
+                    final myId = Supabase.instance.client.auth.currentUser?.id;
+                    final owner = myId != null && k['user_id'] == myId;
                     return VideoClipPlayer(
                       key: ValueKey(k['id'] ?? index),
                       videoUrl: k['video_url'] ?? '',
                       author: k['user_name'] ?? '@user',
-                      handle: '@${(k['user_name'] ?? 'user').toString().toLowerCase().replaceAll(' ', '_')}',
+                      handle:
+                          '@${(k['user_name'] ?? 'user').toString().toLowerCase().replaceAll(' ', '_')}',
                       caption: k['description'] ?? '',
                       avatarUrl: k['user_avatar'] ?? '',
                       initialAmenCount: k['amen_count'] ?? 0,
@@ -209,16 +274,55 @@ class KingdomKlipsScreenState extends ConsumerState<KingdomKlipsScreen>
                       klipId: k['id']?.toString(),
                       isAudio: k['is_audio'] == true,
                       isActive: index == _currentPage,
+                      isOwner: owner,
+                      onDeleted: () {
+                        setState(() {
+                          _klips.removeWhere((x) => x['id'] == k['id']);
+                          _klipsFuture = Future.value(
+                            List<Map<String, dynamic>>.from(_klips),
+                          );
+                          if (_currentPage >= _klips.length &&
+                              _currentPage > 0) {
+                            _currentPage = _klips.length - 1;
+                          }
+                        });
+                      },
+                      onEdited: (newCaption) {
+                        setState(() {
+                          k['description'] = newCaption;
+                          _klipsFuture = Future.value(
+                            List<Map<String, dynamic>>.from(_klips),
+                          );
+                        });
+                      },
                     );
                   },
                 ),
               ),
               SafeArea(
                 child: Padding(
-                  padding: const EdgeInsets.only(left: 10, top: 8),
-                  child: IconButton(
-                    icon: const Icon(LucideIcons.arrowLeft, color: Colors.white, size: 28),
-                    onPressed: () => Navigator.pop(context),
+                  padding: const EdgeInsets.only(left: 10, top: 8, right: 10),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      IconButton(
+                        icon: const Icon(
+                          LucideIcons.arrowLeft,
+                          color: Colors.white,
+                          size: 28,
+                        ),
+                        onPressed: () => Navigator.pop(context),
+                      ),
+                      IconButton(
+                        icon: const Icon(
+                          LucideIcons.plusCircle,
+                          color: Colors.white,
+                          size: 28,
+                        ),
+                        tooltip: 'Create Klip',
+                        onPressed: () => context.push('/create-klip'),
+                      ),
+                    ],
                   ),
                 ),
               ),
@@ -233,11 +337,20 @@ class KingdomKlipsScreenState extends ConsumerState<KingdomKlipsScreen>
                         Row(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
-                            const Icon(LucideIcons.flame, color: Color(0xFFFFD700), size: 18),
+                            const Icon(
+                              LucideIcons.flame,
+                              color: Color(0xFFFFD700),
+                              size: 18,
+                            ),
                             const SizedBox(width: 8),
                             const Text(
                               'Klips',
-                              style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 17, letterSpacing: 0.5),
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w900,
+                                fontSize: 17,
+                                letterSpacing: 0.5,
+                              ),
                             ),
                           ],
                         ),
@@ -257,15 +370,22 @@ class KingdomKlipsScreenState extends ConsumerState<KingdomKlipsScreen>
                                   refresh();
                                 },
                                 child: Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 16,
+                                    vertical: 6,
+                                  ),
                                   decoration: BoxDecoration(
-                                    color: _forYouMode ? const Color(0xFFFFD700) : Colors.transparent,
+                                    color: _forYouMode
+                                        ? const Color(0xFFFFD700)
+                                        : Colors.transparent,
                                     borderRadius: BorderRadius.circular(16),
                                   ),
                                   child: Text(
                                     'For You',
                                     style: TextStyle(
-                                      color: _forYouMode ? Colors.black : Colors.white70,
+                                      color: _forYouMode
+                                          ? Colors.black
+                                          : Colors.white70,
                                       fontSize: 12,
                                       fontWeight: FontWeight.w700,
                                     ),
@@ -278,15 +398,22 @@ class KingdomKlipsScreenState extends ConsumerState<KingdomKlipsScreen>
                                   refresh();
                                 },
                                 child: Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 16,
+                                    vertical: 6,
+                                  ),
                                   decoration: BoxDecoration(
-                                    color: !_forYouMode ? const Color(0xFFFFD700) : Colors.transparent,
+                                    color: !_forYouMode
+                                        ? const Color(0xFFFFD700)
+                                        : Colors.transparent,
                                     borderRadius: BorderRadius.circular(16),
                                   ),
                                   child: Text(
                                     'Latest',
                                     style: TextStyle(
-                                      color: !_forYouMode ? Colors.black : Colors.white70,
+                                      color: !_forYouMode
+                                          ? Colors.black
+                                          : Colors.white70,
                                       fontSize: 12,
                                       fontWeight: FontWeight.w700,
                                     ),
@@ -320,6 +447,9 @@ class VideoClipPlayer extends StatefulWidget {
   final String? klipId;
   final bool isAudio;
   final bool isActive;
+  final bool isOwner;
+  final VoidCallback? onDeleted;
+  final ValueChanged<String>? onEdited;
 
   const VideoClipPlayer({
     super.key,
@@ -333,20 +463,26 @@ class VideoClipPlayer extends StatefulWidget {
     this.klipId,
     this.isAudio = false,
     this.isActive = true,
+    this.isOwner = false,
+    this.onDeleted,
+    this.onEdited,
   });
 
   @override
   State<VideoClipPlayer> createState() => _VideoClipPlayerState();
 }
 
-class _VideoClipPlayerState extends State<VideoClipPlayer> with TickerProviderStateMixin {
+class _VideoClipPlayerState extends State<VideoClipPlayer>
+    with TickerProviderStateMixin {
   VideoPlayerController? _vc;
   late AnimationController _amenBurstAnim;
   late AnimationController _spinAnim;
 
   bool _isInitialized = false;
+  bool _videoError = false;
   bool _showAmenBurst = false;
   bool _isLiked = false;
+  bool _isMuted = false;
   late int _amenCount;
   late int _commentsCount;
   bool _tabVisible = true;
@@ -363,9 +499,16 @@ class _VideoClipPlayerState extends State<VideoClipPlayer> with TickerProviderSt
     _commentsCount = widget.initialCommentsCount;
     _commentsFuture = _loadComments();
     _loadSavedState();
+    _loadLikedState();
 
-    _amenBurstAnim = AnimationController(vsync: this, duration: const Duration(milliseconds: 500));
-    _spinAnim = AnimationController(vsync: this, duration: const Duration(seconds: 12))..repeat();
+    _amenBurstAnim = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 500),
+    );
+    _spinAnim = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 12),
+    )..repeat();
 
     if (widget.isActive && widget.videoUrl.isNotEmpty) {
       _initPlayer();
@@ -388,7 +531,10 @@ class _VideoClipPlayerState extends State<VideoClipPlayer> with TickerProviderSt
       final visible = _tabController!.index == 0;
       if (visible != _tabVisible) {
         setState(() => _tabVisible = visible);
-        if (visible && widget.isActive && _vc != null && !_vc!.value.isPlaying) {
+        if (visible &&
+            widget.isActive &&
+            _vc != null &&
+            !_vc!.value.isPlaying) {
           _vc!.play();
         } else if (!visible && _vc != null && _vc!.value.isPlaying) {
           _vc!.pause();
@@ -417,15 +563,19 @@ class _VideoClipPlayerState extends State<VideoClipPlayer> with TickerProviderSt
 
   void _initPlayer() {
     _vc = VideoPlayerController.networkUrl(Uri.parse(widget.videoUrl))
-      ..initialize().then((_) {
-        if (mounted) {
-          setState(() => _isInitialized = true);
-          _vc!.play();
-          _vc!.setLooping(true);
-        }
-      }).catchError((_) {
-        if (mounted) setState(() => _isInitialized = false);
-      });
+      ..initialize()
+          .then((_) {
+            if (mounted) {
+              setState(() => _isInitialized = true);
+              _vc!.setVolume(_isMuted ? 0 : 1);
+              _vc!.play();
+              _vc!.setLooping(true);
+            }
+          })
+          .catchError((Object e) {
+            debugPrint('Klip video init failed: $e');
+            if (mounted) setState(() => _videoError = true);
+          });
   }
 
   @override
@@ -459,10 +609,10 @@ class _VideoClipPlayerState extends State<VideoClipPlayer> with TickerProviderSt
       try {
         // Atomic server-side increment: writing the local absolute count
         // lost concurrent Amens and let a stale value overwrite the server.
-        await Supabase.instance.client.rpc('increment_klip_amen', params: {
-          'p_klip_id': widget.klipId,
-          'p_delta': _isLiked ? 1 : -1,
-        });
+        await Supabase.instance.client.rpc(
+          'increment_klip_amen',
+          params: {'p_klip_id': widget.klipId, 'p_delta': _isLiked ? 1 : -1},
+        );
       } catch (e) {
         debugPrint('Failed to sync amen count: $e');
       }
@@ -484,6 +634,175 @@ class _VideoClipPlayerState extends State<VideoClipPlayer> with TickerProviderSt
       } catch (e) {
         debugPrint('Error toggling klip like: $e');
       }
+    }
+  }
+
+  void _showOwnerMenu() {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF111827),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(8, 8, 8, 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 36,
+                height: 4,
+                margin: const EdgeInsets.only(bottom: 8),
+                decoration: BoxDecoration(
+                  color: Colors.white24,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              const ListTile(
+                dense: true,
+                title: Text(
+                  'Manage this Klip',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              ListTile(
+                leading: const Icon(
+                  LucideIcons.pencil,
+                  color: Color(0xFFFFD700),
+                ),
+                title: const Text(
+                  'Edit caption',
+                  style: TextStyle(color: Colors.white),
+                ),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _editCaption();
+                },
+              ),
+              ListTile(
+                leading: const Icon(
+                  LucideIcons.trash2,
+                  color: Colors.redAccent,
+                ),
+                title: const Text(
+                  'Delete Klip',
+                  style: TextStyle(color: Colors.redAccent),
+                ),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _confirmDelete();
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _editCaption() async {
+    final ctrl = TextEditingController(text: widget.caption);
+    final next = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF111827),
+        title: const Text(
+          'Edit caption',
+          style: TextStyle(color: Colors.white),
+        ),
+        content: TextField(
+          controller: ctrl,
+          maxLines: 4,
+          maxLength: 2200,
+          style: const TextStyle(color: Colors.white),
+          decoration: const InputDecoration(
+            hintText: 'Caption',
+            hintStyle: TextStyle(color: Colors.white38),
+            enabledBorder: UnderlineInputBorder(
+              borderSide: BorderSide(color: Colors.white24),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (next == null || next == widget.caption || widget.klipId == null) return;
+    try {
+      await Supabase.instance.client
+          .from('klips')
+          .update({'description': next})
+          .eq('id', widget.klipId!)
+          .eq('user_id', Supabase.instance.client.auth.currentUser?.id ?? '');
+      if (!mounted) return;
+      widget.onEdited?.call(next);
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Klip updated.')));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Could not update Klip: $e')));
+    }
+  }
+
+  Future<void> _confirmDelete() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF111827),
+        title: const Text(
+          'Delete this Klip?',
+          style: TextStyle(color: Colors.white),
+        ),
+        content: const Text(
+          'This removes the Klip for everyone. This cannot be undone.',
+          style: TextStyle(color: Colors.white70),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || widget.klipId == null) return;
+    try {
+      await Supabase.instance.client
+          .from('klips')
+          .delete()
+          .eq('id', widget.klipId!)
+          .eq('user_id', Supabase.instance.client.auth.currentUser?.id ?? '');
+      if (!mounted) return;
+      widget.onDeleted?.call();
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Klip deleted.')));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Could not delete Klip: $e')));
     }
   }
 
@@ -510,11 +829,32 @@ class _VideoClipPlayerState extends State<VideoClipPlayer> with TickerProviderSt
     }
   }
 
+  Future<void> _loadLikedState() async {
+    final userId = Supabase.instance.client.auth.currentUser?.id;
+    if (widget.klipId == null || userId == null) return;
+    try {
+      final row = await Supabase.instance.client
+          .from('klip_likes')
+          .select('id')
+          .eq('user_id', userId)
+          .eq('klip_id', widget.klipId!)
+          .maybeSingle();
+      // Without this the first Amen tap on an already-liked Klip incremented
+      // the counter again instead of removing the like.
+      if (mounted && row != null) setState(() => _isLiked = true);
+    } catch (e) {
+      debugPrint('Failed to load klip like state: $e');
+    }
+  }
+
   Future<void> _toggleSave() async {
     final userId = Supabase.instance.client.auth.currentUser?.id;
     if (widget.klipId == null || userId == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Sign in to save Klips.'), backgroundColor: Colors.orange),
+        const SnackBar(
+          content: Text('Sign in to save Klips.'),
+          backgroundColor: Colors.orange,
+        ),
       );
       return;
     }
@@ -536,7 +876,11 @@ class _VideoClipPlayerState extends State<VideoClipPlayer> with TickerProviderSt
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(next ? 'Klip saved to your library!' : 'Klip removed from your library.'),
+          content: Text(
+            next
+                ? 'Klip saved to your library!'
+                : 'Klip removed from your library.',
+          ),
           backgroundColor: Colors.green,
           duration: const Duration(seconds: 2),
         ),
@@ -568,23 +912,45 @@ class _VideoClipPlayerState extends State<VideoClipPlayer> with TickerProviderSt
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.grey.shade900,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
       builder: (_) => StatefulBuilder(
         builder: (ctx, setModal) => Padding(
           padding: EdgeInsets.only(
             bottom: MediaQuery.of(ctx).viewInsets.bottom + 16,
-            left: 20, right: 20, top: 16,
+            left: 20,
+            right: 20,
+            top: 16,
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Container(width: 48, height: 4, decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(4))),
+              Container(
+                width: 48,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: Colors.white24,
+                  borderRadius: BorderRadius.circular(4),
+                ),
+              ),
               const SizedBox(height: 14),
               Row(
                 children: [
-                  const Icon(LucideIcons.messageSquare, color: Colors.white, size: 20),
+                  const Icon(
+                    LucideIcons.messageSquare,
+                    color: Colors.white,
+                    size: 20,
+                  ),
                   const SizedBox(width: 8),
-                  Text('$_commentsCount Comments', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16)),
+                  Text(
+                    '$_commentsCount Comments',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 16,
+                    ),
+                  ),
                 ],
               ),
               const SizedBox(height: 12),
@@ -593,8 +959,11 @@ class _VideoClipPlayerState extends State<VideoClipPlayer> with TickerProviderSt
                 child: FutureBuilder<List<Map<String, dynamic>>>(
                   future: _commentsFuture,
                   builder: (context, snap) {
-                    if (snap.connectionState == ConnectionState.waiting && !snap.hasData) {
-                      return const Center(child: CircularProgressIndicator(strokeWidth: 2));
+                    if (snap.connectionState == ConnectionState.waiting &&
+                        !snap.hasData) {
+                      return const Center(
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      );
                     }
                     final comments = snap.data ?? _klipComments;
                     if (comments.isEmpty) {
@@ -602,11 +971,27 @@ class _VideoClipPlayerState extends State<VideoClipPlayer> with TickerProviderSt
                         child: Column(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
-                            Icon(LucideIcons.messageSquare, size: 40, color: Colors.grey[600]),
+                            Icon(
+                              LucideIcons.messageSquare,
+                              size: 40,
+                              color: Colors.grey[600],
+                            ),
                             const SizedBox(height: 12),
-                            const Text('No comments yet', style: TextStyle(color: Colors.white54, fontSize: 13)),
+                            const Text(
+                              'No comments yet',
+                              style: TextStyle(
+                                color: Colors.white54,
+                                fontSize: 13,
+                              ),
+                            ),
                             const SizedBox(height: 4),
-                            const Text('Be the first to say Amen!', style: TextStyle(color: Colors.white38, fontSize: 11)),
+                            const Text(
+                              'Be the first to say Amen!',
+                              style: TextStyle(
+                                color: Colors.white38,
+                                fontSize: 11,
+                              ),
+                            ),
                           ],
                         ),
                       );
@@ -626,7 +1011,10 @@ class _VideoClipPlayerState extends State<VideoClipPlayer> with TickerProviderSt
                                 (c['user_name']?.toString().isNotEmpty == true
                                     ? c['user_name'].toString()[0].toUpperCase()
                                     : 'U'),
-                                style: const TextStyle(color: Color(0xFFFFD700), fontSize: 12),
+                                style: const TextStyle(
+                                  color: Color(0xFFFFD700),
+                                  fontSize: 12,
+                                ),
                               ),
                             ),
                             const SizedBox(width: 10),
@@ -636,11 +1024,18 @@ class _VideoClipPlayerState extends State<VideoClipPlayer> with TickerProviderSt
                                   children: [
                                     TextSpan(
                                       text: '${c['user_name'] ?? 'User'} ',
-                                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 13),
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 13,
+                                      ),
                                     ),
                                     TextSpan(
                                       text: c['content']?.toString() ?? '',
-                                      style: const TextStyle(color: Colors.white70, fontSize: 13),
+                                      style: const TextStyle(
+                                        color: Colors.white70,
+                                        fontSize: 13,
+                                      ),
                                     ),
                                   ],
                                 ),
@@ -655,7 +1050,10 @@ class _VideoClipPlayerState extends State<VideoClipPlayer> with TickerProviderSt
               ),
               const SizedBox(height: 8),
               Container(
-                decoration: BoxDecoration(color: Colors.white10, borderRadius: BorderRadius.circular(30)),
+                decoration: BoxDecoration(
+                  color: Colors.white10,
+                  borderRadius: BorderRadius.circular(30),
+                ),
                 child: Row(
                   children: [
                     const SizedBox(width: 16),
@@ -663,16 +1061,24 @@ class _VideoClipPlayerState extends State<VideoClipPlayer> with TickerProviderSt
                       child: TextField(
                         controller: _commentCtrl,
                         style: const TextStyle(color: Colors.white),
-                        decoration: const InputDecoration(hintText: 'Add your amen…', hintStyle: TextStyle(color: Colors.white38), border: InputBorder.none),
+                        decoration: const InputDecoration(
+                          hintText: 'Add your amen...',
+                          hintStyle: TextStyle(color: Colors.white38),
+                          border: InputBorder.none,
+                        ),
                       ),
                     ),
                     IconButton(
-                      icon: const Icon(LucideIcons.send, color: Color(0xFFFFD700)),
+                      icon: const Icon(
+                        LucideIcons.send,
+                        color: Color(0xFFFFD700),
+                      ),
                       onPressed: () async {
                         final text = _commentCtrl.text.trim();
                         if (text.isNotEmpty && widget.klipId != null) {
                           try {
-                            final userId = Supabase.instance.client.auth.currentUser?.id;
+                            final userId =
+                                Supabase.instance.client.auth.currentUser?.id;
                             String? userName;
                             if (userId != null) {
                               final profile = await Supabase.instance.client
@@ -681,27 +1087,44 @@ class _VideoClipPlayerState extends State<VideoClipPlayer> with TickerProviderSt
                                   .eq('id', userId)
                                   .maybeSingle();
                               userName = profile != null
-                                  ? (profile['full_name'] ?? profile['username'] ?? 'User')
+                                  ? (profile['full_name'] ??
+                                        profile['username'] ??
+                                        'User')
                                   : 'User';
                             }
-                            await Supabase.instance.client.from('klip_comments').insert({
-                              'klip_id': widget.klipId,
-                              'content': text,
-                              'user_id': userId,
-                              'user_name': userName ?? 'User',
-                            });
+                            await Supabase.instance.client
+                                .from('klip_comments')
+                                .insert({
+                                  'klip_id': widget.klipId,
+                                  'content': text,
+                                  'user_id': userId,
+                                  'user_name': userName ?? 'User',
+                                });
                             setModal(() => _commentsCount++);
                             _commentCtrl.clear();
                             try {
                               await Supabase.instance.client.rpc(
                                 'increment_klip_comments',
-                                params: {'p_klip_id': widget.klipId, 'p_delta': 1},
+                                params: {
+                                  'p_klip_id': widget.klipId,
+                                  'p_delta': 1,
+                                },
                               );
                             } catch (e) {
-                              debugPrint('Failed to sync klip comment count: $e');
+                              debugPrint(
+                                'Failed to sync klip comment count: $e',
+                              );
                             }
                             final fresh = await _loadComments();
-                            setModal(() => _klipComments = fresh);
+                            if (!mounted) return;
+                            setState(() {
+                              _klipComments = fresh;
+                              // The FutureBuilder already resolved the OLD
+                              // future, so updating the list alone would keep
+                              // showing the pre-comment list.
+                              _commentsFuture = Future.value(fresh);
+                            });
+                            setModal(() {});
                           } catch (e) {
                             debugPrint('Failed to post comment: $e');
                           }
@@ -733,14 +1156,28 @@ class _VideoClipPlayerState extends State<VideoClipPlayer> with TickerProviderSt
                 child: RotationTransition(
                   turns: _spinAnim,
                   child: Container(
-                    width: 200, height: 200,
+                    width: 200,
+                    height: 200,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      border: Border.all(color: const Color(0xFFFFD700), width: 4),
-                      boxShadow: [BoxShadow(color: Colors.amber.withValues(alpha: 0.4), blurRadius: 40, spreadRadius: 10)],
+                      border: Border.all(
+                        color: const Color(0xFFFFD700),
+                        width: 4,
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.amber.withValues(alpha: 0.4),
+                          blurRadius: 40,
+                          spreadRadius: 10,
+                        ),
+                      ],
                     ),
                     clipBehavior: Clip.antiAlias,
-                    child: const Icon(LucideIcons.music, color: Colors.white38, size: 60),
+                    child: const Icon(
+                      LucideIcons.music,
+                      color: Colors.white38,
+                      size: 60,
+                    ),
                   ),
                 ),
               ),
@@ -757,14 +1194,45 @@ class _VideoClipPlayerState extends State<VideoClipPlayer> with TickerProviderSt
               ),
             )
           else
-            const Center(child: BrandLogoMark(size: 92, padding: 14)),
+            Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const BrandLogoMark(size: 92, padding: 14),
+                  if (_videoError) ...[
+                    const SizedBox(height: 12),
+                    const Text(
+                      'Video unavailable',
+                      style: TextStyle(color: Colors.white54, fontSize: 13),
+                    ),
+                    TextButton(
+                      onPressed: () {
+                        _vc?.dispose();
+                        _vc = null;
+                        setState(() => _videoError = false);
+                        _initPlayer();
+                      },
+                      child: const Text(
+                        'RETRY',
+                        style: TextStyle(color: Color(0xFFFFD700)),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
 
           Container(
             decoration: BoxDecoration(
               gradient: LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
-                colors: [Colors.black.withValues(alpha: 0.25), Colors.transparent, Colors.transparent, Colors.black.withValues(alpha: 0.8)],
+                colors: [
+                  Colors.black.withValues(alpha: 0.25),
+                  Colors.transparent,
+                  Colors.transparent,
+                  Colors.black.withValues(alpha: 0.8),
+                ],
               ),
             ),
           ),
@@ -772,17 +1240,80 @@ class _VideoClipPlayerState extends State<VideoClipPlayer> with TickerProviderSt
           if (_showAmenBurst)
             Center(
               child: ScaleTransition(
-                scale: CurvedAnimation(parent: _amenBurstAnim, curve: Curves.elasticOut),
-                child: const Icon(LucideIcons.flame, color: Color(0xFFFFD700), size: 110),
+                scale: CurvedAnimation(
+                  parent: _amenBurstAnim,
+                  curve: Curves.elasticOut,
+                ),
+                child: const Icon(
+                  LucideIcons.flame,
+                  color: Color(0xFFFFD700),
+                  size: 110,
+                ),
               ),
             ),
 
-          if (_isInitialized && _vc != null && !_vc!.value.isPlaying && !_showAmenBurst)
+          if (_isInitialized &&
+              _vc != null &&
+              !_vc!.value.isPlaying &&
+              !_showAmenBurst)
             Center(
               child: Container(
                 padding: const EdgeInsets.all(20),
-                decoration: const BoxDecoration(color: Colors.black38, shape: BoxShape.circle),
-                child: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 56),
+                decoration: const BoxDecoration(
+                  color: Colors.black38,
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.play_arrow_rounded,
+                  color: Colors.white,
+                  size: 56,
+                ),
+              ),
+            ),
+
+          // Klip brand stamp (TikTok-style watermark).
+          Positioned(
+            right: 18,
+            bottom: 300,
+            child: IgnorePointer(
+              child: Opacity(
+                opacity: 0.22,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: const [
+                    Icon(LucideIcons.flame, color: Colors.white, size: 30),
+                    SizedBox(height: 2),
+                    Text(
+                      'KLIP',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 10,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 2.2,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+
+          if (widget.isOwner)
+            Positioned(
+              top: MediaQuery.of(context).padding.top + 52,
+              right: 12,
+              child: Material(
+                color: Colors.black38,
+                shape: const CircleBorder(),
+                child: IconButton(
+                  tooltip: 'Manage Klip',
+                  icon: const Icon(
+                    LucideIcons.moreVertical,
+                    color: Colors.white,
+                    size: 22,
+                  ),
+                  onPressed: _showOwnerMenu,
+                ),
               ),
             ),
 
@@ -799,30 +1330,79 @@ class _VideoClipPlayerState extends State<VideoClipPlayer> with TickerProviderSt
                       radius: 18,
                       backgroundColor: const Color(0xFF0F172A),
                       child: widget.avatarUrl.isNotEmpty
-                          ? ClipOval(child: AppImage(widget.avatarUrl, width: 36, height: 36, fit: BoxFit.cover))
+                          ? ClipOval(
+                              child: AppImage(
+                                widget.avatarUrl,
+                                width: 36,
+                                height: 36,
+                                fit: BoxFit.cover,
+                              ),
+                            )
                           : Text(
-                              (widget.author.isNotEmpty ? widget.author[0] : 'K').toUpperCase(),
-                              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+                              (widget.author.isNotEmpty
+                                      ? widget.author[0]
+                                      : 'K')
+                                  .toUpperCase(),
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.bold,
+                              ),
                             ),
                     ),
                     const SizedBox(width: 10),
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(widget.author, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 14)),
-                        Text(widget.handle, style: TextStyle(color: Colors.white.withValues(alpha: 0.65), fontSize: 12)),
+                        Text(
+                          widget.author,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w900,
+                            fontSize: 14,
+                          ),
+                        ),
+                        Text(
+                          widget.handle,
+                          style: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.65),
+                            fontSize: 12,
+                          ),
+                        ),
                       ],
                     ),
                     const SizedBox(width: 10),
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                      decoration: BoxDecoration(color: const Color(0xFFFFD700), borderRadius: BorderRadius.circular(4)),
-                      child: const Text('KLIP', style: TextStyle(color: Colors.black, fontSize: 11, fontWeight: FontWeight.w900, letterSpacing: 0.5)),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFFD700),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: const Text(
+                        'KLIP',
+                        style: TextStyle(
+                          color: Colors.black,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: 0.5,
+                        ),
+                      ),
                     ),
                   ],
                 ),
                 const SizedBox(height: 10),
-                Text(widget.caption, style: const TextStyle(color: Colors.white, fontSize: 14, height: 1.45), maxLines: 3, overflow: TextOverflow.ellipsis),
+                Text(
+                  widget.caption,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 14,
+                    height: 1.45,
+                  ),
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ],
             ),
           ),
@@ -849,7 +1429,9 @@ class _VideoClipPlayerState extends State<VideoClipPlayer> with TickerProviderSt
                   icon: LucideIcons.share2,
                   label: 'Share',
                   onTap: () {
-                    final shareText = '🔥 Watch this Klip on Church On App!\n${widget.caption}\n\nhttps://churchonapp.pages.dev/klips/${widget.klipId ?? 'demo'}';
+                    final shareText =
+                        'Watch this Klip on Church On App!\n${widget.caption}\n\n'
+                        '${widget.klipId != null ? DeepLinks.klip(widget.klipId!) : DeepLinks.klips()}';
                     SharePlus.instance.share(ShareParams(text: shareText));
                   },
                 ),
@@ -859,6 +1441,16 @@ class _VideoClipPlayerState extends State<VideoClipPlayer> with TickerProviderSt
                   label: _isSaved ? 'Saved' : 'Save',
                   color: _isSaved ? const Color(0xFFFFD700) : Colors.white,
                   onTap: _toggleSave,
+                ),
+                const SizedBox(height: 18),
+                _ActionBtn(
+                  icon: _isMuted ? LucideIcons.volumeX : LucideIcons.volume2,
+                  label: _isMuted ? 'Unmute' : 'Mute',
+                  onTap: () {
+                    final next = !_isMuted;
+                    setState(() => _isMuted = next);
+                    _vc?.setVolume(next ? 0 : 1);
+                  },
                 ),
                 const SizedBox(height: 18),
                 _ActionBtn(
@@ -874,7 +1466,9 @@ class _VideoClipPlayerState extends State<VideoClipPlayer> with TickerProviderSt
                         height: MediaQuery.of(ctx).size.height * 0.85,
                         decoration: BoxDecoration(
                           color: Theme.of(context).scaffoldBackgroundColor,
-                          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+                          borderRadius: BorderRadius.vertical(
+                            top: Radius.circular(24),
+                          ),
                         ),
                         child: LipilaPaymentGateway(
                           amount: 50.0,
@@ -891,8 +1485,9 @@ class _VideoClipPlayerState extends State<VideoClipPlayer> with TickerProviderSt
                               // logged the offering anywhere.
                               try {
                                 if (txId != null) {
-                                  await FinanceService(Supabase.instance.client)
-                                      .logTransaction(
+                                  await FinanceService(
+                                    Supabase.instance.client,
+                                  ).logTransaction(
                                     50.0,
                                     'offering',
                                     txId,
@@ -900,11 +1495,15 @@ class _VideoClipPlayerState extends State<VideoClipPlayer> with TickerProviderSt
                                   );
                                 }
                               } catch (e) {
-                                debugPrint('klip offering logTransaction failed: $e');
+                                debugPrint(
+                                  'klip offering logTransaction failed: $e',
+                                );
                               }
                               messenger.showSnackBar(
                                 const SnackBar(
-                                  content: Text("Offering received! God bless your generous giving."),
+                                  content: Text(
+                                    "Offering received! God bless your generous giving.",
+                                  ),
                                   backgroundColor: Colors.green,
                                 ),
                               );
@@ -951,7 +1550,12 @@ class _ActionBtn extends StatelessWidget {
   final Color color;
   final VoidCallback? onTap;
 
-  const _ActionBtn({required this.icon, required this.label, this.color = Colors.white, this.onTap});
+  const _ActionBtn({
+    required this.icon,
+    required this.label,
+    this.color = Colors.white,
+    this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -961,11 +1565,21 @@ class _ActionBtn extends StatelessWidget {
         children: [
           Container(
             padding: const EdgeInsets.all(10),
-            decoration: const BoxDecoration(color: Colors.black45, shape: BoxShape.circle),
+            decoration: const BoxDecoration(
+              color: Colors.black45,
+              shape: BoxShape.circle,
+            ),
             child: Icon(icon, color: color, size: 27),
           ),
           const SizedBox(height: 5),
-          Text(label, style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
+          Text(
+            label,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 11,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
         ],
       ),
     );

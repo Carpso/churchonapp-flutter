@@ -47,6 +47,22 @@ class MockMaybeSingleBuilder extends Mock
   }
 }
 
+/// A `SupabaseClient.rpc()` result. The real return type is
+/// `PostgrestFilterBuilder<dynamic>` (a Future), so an RPC stub must be
+/// awaitable to an arbitrary value (e.g. a jsonb map from a Postgres function).
+// ignore: must_be_immutable
+class MockRpcBuilder extends Mock implements PostgrestFilterBuilder<dynamic> {
+  MockRpcBuilder(this.result);
+
+  final dynamic result;
+
+  @override
+  Future<R> then<R>(FutureOr<R> Function(dynamic) onValue,
+      {Function? onError}) {
+    return Future.value(result).then(onValue, onError: onError);
+  }
+}
+
 class MockSupabaseStreamBuilder extends Mock
     implements SupabaseStreamFilterBuilder {
   Stream<List<Map<String, dynamic>>> streamResult = const Stream.empty();

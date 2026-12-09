@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import '../../../core/widgets/app_image.dart';
 import '../../../core/providers/profile_provider.dart';
+import '../../../core/widgets/kael_explain_sheet.dart';
 import '../data/network_service.dart';
 
 class PastorsCornerScreen extends ConsumerStatefulWidget {
@@ -96,7 +97,7 @@ class _PastorsCornerScreenState extends ConsumerState<PastorsCornerScreen> {
     return Container(
       margin: const EdgeInsets.only(bottom: 16),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: Theme.of(context).colorScheme.surface,
         borderRadius: BorderRadius.circular(20),
         boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.05), blurRadius: 10)],
       ),
@@ -211,6 +212,17 @@ class _PastorsCornerScreenState extends ConsumerState<PastorsCornerScreen> {
                       labelText: 'Title', border: OutlineInputBorder()),
                 ),
                 const SizedBox(height: 12),
+                KaelDraftButton(
+                  label: 'Draft the message',
+                  title: 'Kael AI pastoral message',
+                  prompt:
+                      'Write a warm pastoral message from a church leader to the congregation'
+                      '${titleCtrl.text.trim().isEmpty ? '' : ' on "${titleCtrl.text.trim()}"'}. '
+                      'Under 700 characters, encouraging and scripturally grounded, in a shepherd\'s '
+                      'voice. Plain text with short paragraphs, no markdown, no preamble, '
+                      'no invented events or dates.',
+                  onInsert: (text) => setLocal(() => contentCtrl.text = text),
+                ),
                 TextField(
                   controller: contentCtrl,
                   maxLines: 6,

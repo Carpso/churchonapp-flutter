@@ -255,6 +255,7 @@ class _PlanDetailSheetState extends ConsumerState<_PlanDetailSheet> {
     final double progress = total == 0 ? 0 : doneCount / total;
 
     return Container(
+      constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.88),
       decoration: BoxDecoration(
         color: Theme.of(context).scaffoldBackgroundColor,
         borderRadius: const BorderRadius.vertical(top: Radius.circular(30)),
@@ -264,6 +265,14 @@ class _PlanDetailSheetState extends ConsumerState<_PlanDetailSheet> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          Center(
+            child: Container(
+              width: 40,
+              height: 4,
+              margin: const EdgeInsets.only(bottom: 16),
+              decoration: BoxDecoration(color: Colors.grey.shade300, borderRadius: BorderRadius.circular(2)),
+            ),
+          ),
           Text(_plan.title, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
           const SizedBox(height: 5),
           Text(_plan.description, style: const TextStyle(color: Colors.grey, fontSize: 13)),
@@ -312,7 +321,6 @@ class _PlanDetailSheetState extends ConsumerState<_PlanDetailSheet> {
     if (hasEntries) {
       final firstOpen = entries.indexWhere((e) => !done.contains(e.id));
       return ListView.builder(
-        physics: const NeverScrollableScrollPhysics(),
         itemCount: entries.length,
         itemBuilder: (context, idx) {
           final entry = entries[idx];
@@ -333,7 +341,7 @@ class _PlanDetailSheetState extends ConsumerState<_PlanDetailSheet> {
           child: Center(
             child: Text(
               entriesLoading
-                  ? "Loading plan…"
+              ? "Loading plan..."
                   : "This plan has no reading entries yet.",
               style: const TextStyle(color: Colors.grey),
             ),
@@ -343,7 +351,6 @@ class _PlanDetailSheetState extends ConsumerState<_PlanDetailSheet> {
     }
 
     return ListView.builder(
-      physics: const NeverScrollableScrollPhysics(),
       itemCount: days.length,
       itemBuilder: (context, idx) {
         final isDone = idx < _plan.completedDays;

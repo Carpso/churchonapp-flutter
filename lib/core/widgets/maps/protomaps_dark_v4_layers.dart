@@ -6,7 +6,7 @@
 // Why a local copy: ProtomapsThemes.darkV4() hardcodes its glyph URL to
 // protomaps.github.io and the package does NOT expose it. Keeping our own copy
 // lets us point glyphs/sprites at our SELF-HOSTED assets on R2
-// (maps.churchonapp.com/map-assets/...) so dark mode has no third-party
+// (maps.carpsosolutions.store/map-assets/...) so dark mode has no third-party
 // dependency and works offline once cached.
 //
 // To regenerate: copy the themeDark array from

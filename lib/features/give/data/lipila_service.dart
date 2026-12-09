@@ -142,7 +142,7 @@ class LipilaPaymentNotifier extends AsyncNotifier<LipilaPaymentState> {
     state = AsyncData(
       const LipilaPaymentState().copyWith(
         status: PaymentStatus.initiating,
-        statusMessage: "Connecting to Lipila Gateway...",
+        statusMessage: "Connecting to payment gateway...",
       ),
     );
 
@@ -231,47 +231,16 @@ class LipilaPaymentNotifier extends AsyncNotifier<LipilaPaymentState> {
     try {
       final String referenceId = reference ?? const Uuid().v4();
 
-      final response = await client.functions
-          .invoke('lipila-card-collect', body: {
-            "amount": amount,
-            "narration": narration ?? description,
-            "reference": referenceId,
-            "firstName": firstName,
-            "lastName": lastName,
-            "email": email ?? "",
-            "phone": phone ?? "",
-            "metadata": _buildMetadata(
-              referenceId: referenceId,
-              category: category,
-            ),
-          })
-          .timeout(const Duration(seconds: 30));
-
-      if (response.data == null) {
-        throw Exception(response.status != 200
-            ? "Card collection failed (${response.status})"
-            : "No response from gateway");
-      }
-
-      final data = response.data is Map
-          ? Map<String, dynamic>.from(response.data as Map)
-          : {};
-
-      final cardUrl = data['url'] as String?;
-      if (cardUrl == null || cardUrl.isEmpty) {
-        throw Exception("No card payment URL returned");
-      }
-
-      state = AsyncData(
-        (state.value ?? const LipilaPaymentState()).copyWith(
-          status: PaymentStatus.cardRedirect,
-          statusMessage: "Opening card payment page...",
-          referenceId: referenceId,
-          cardUrl: cardUrl,
-        ),
+      // Lipila card collection is disabled — Lenco is the active gateway.
+      // (Re-enable by restoring the lipila-card-collect invoke below once a
+      // Lenco card flow is wired.)
+      // final response = await client.functions
+      //     .invoke('lipila-card-collect', body: { ... });
+      throw Exception(
+        'Card payments are temporarily unavailable. Please use Mobile Money.',
       );
 
-      // Start polling after redirect — user will complete card payment externally
+      // ignore: dead_code
       await _startPolling(referenceId, client, isCard: true);
     } catch (e) {
       _cancelPolling();
@@ -577,13 +546,10 @@ class LipilaPaymentNotifier extends AsyncNotifier<LipilaPaymentState> {
             // well have left their account. Say what is actually true, and give
             // them the reference so support can trace it. This mirrors the
             // wording chisomo uses, which is deliberately reassuring-but-honest.
-            final reliability = PaymentReliabilityService(client);
-            unawaited(reliability.queuePaymentForRetry(
-              referenceId: referenceId,
-              amount: 0.0,
-              recipientPhone: '',
-              method: 'coa_payment',
-              metadata: {'type': 'coa_payment_unconfirmed', 'reference': referenceId},
+            unawaited(_queueForRetry(
+              client,
+              referenceId,
+              type: 'coa_payment_unconfirmed',
             ));
             state = AsyncData(
               (state.value ?? const LipilaPaymentState()).copyWith(
@@ -600,27 +566,11 @@ class LipilaPaymentNotifier extends AsyncNotifier<LipilaPaymentState> {
           }
         }
 
-if (attempts >= maxAttempts) {
-          timer.cancel();
-          final reliability = PaymentReliabilityService(client);
-          unawaited(reliability.queuePaymentForRetry(
-            referenceId: referenceId,
-            amount: 0.0,
-            recipientPhone: '',
-            method: 'coa_payment',
-            metadata: {'type': 'coa_payment_timeout', 'reference': referenceId},
-          ));
-          state = AsyncData(
-            (state.value ?? const LipilaPaymentState()).copyWith(
-              status: PaymentStatus.unconfirmed,
-              errorMessage:
-                  "Payment confirmation is taking longer than usual. Your money "
-                  "has been deducted and will still be recorded. Please do not "
-                  "pay again. Reference: $referenceId",
-              statusMessage: "Still confirming payment. Reference: $referenceId",
-            ),
-          );
-        }
+// NOTE: the attempts>=maxAttempts exit is handled inside the active-
+        // reconciliation branch above, which always returns on the final tick
+        // (settled -> success, otherwise -> unconfirmed + retry queue). The
+        // separate timeout block that used to sit here was unreachable dead
+        // code (AUDIT_REPORT §4) and has been removed.
 
         _isPollingInFlight = false;
     });
@@ -644,6 +594,54 @@ if (attempts >= maxAttempts) {
           'LipilaService: asked server to reconcile $referenceId with Lipila');
     } catch (e) {
       debugPrint('LipilaService: status reconcile call failed (non-fatal): $e');
+    }
+  }
+
+  /// Queue an unconfirmed payment for server-side retry verification.
+  ///
+  /// Amount + phone are recovered from the SERVER's `coa_payments` row (the
+  /// pre-created pending anchor), never re-derived on the client — this
+  /// queue is verification-only (`processRetryQueue` re-asks the gateway for
+  /// status; it never re-charges). The old code queued `amount: 0.0` /
+  /// `recipientPhone: ''`, which made the row useless for support tracing
+  /// (AUDIT_REPORT §1.3). Zero/empty now means "no anchor row found" and is
+  /// flagged in metadata instead of silently pretending to be real.
+  Future<void> _queueForRetry(
+    SupabaseClient client,
+    String referenceId, {
+    required String type,
+  }) async {
+    double amount = 0;
+    String phone = '';
+    var recovered = false;
+    try {
+      final row = await client
+          .from('coa_payments')
+          .select('amount, phone_number')
+          .eq('payment_ref', referenceId)
+          .maybeSingle();
+      if (row != null) {
+        amount = (row['amount'] as num?)?.toDouble() ?? 0;
+        phone = (row['phone_number'] ?? '').toString();
+        recovered = true;
+      }
+    } catch (e) {
+      debugPrint('LipilaService: retry-queue anchor lookup failed: $e');
+    }
+    try {
+      await PaymentReliabilityService(client).queuePaymentForRetry(
+        referenceId: referenceId,
+        amount: amount,
+        recipientPhone: phone,
+        method: 'coa_payment',
+        metadata: {
+          'type': type,
+          'reference': referenceId,
+          'amount_recovered_from_coa_payments': recovered,
+        },
+      );
+    } catch (e) {
+      debugPrint('LipilaService: retry queue insert failed (non-fatal): $e');
     }
   }
 

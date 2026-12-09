@@ -177,6 +177,18 @@ class _SuperadminHubScreenState extends ConsumerState<SuperadminHubScreen> {
   }
 
   Future<void> _approveChurch(Map<String, dynamic> church) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Approve church?'),
+        content: Text('Approve ${church['name'] ?? 'this church'} and start its Silver trial?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Approve')),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
     try {
       final client = Supabase.instance.client;
       // P3-39: Extend subscription from current end date (or now if expired)
@@ -212,9 +224,10 @@ class _SuperadminHubScreenState extends ConsumerState<SuperadminHubScreen> {
       );
 
       if (mounted) {
+                final trialDays = widgetRemoteConfig(ref).trialDurationDays;
         showAppSnackBar(
           context,
-          "Approved ${church['name']}! 30-day Silver trial started ✅",
+          "Approved ${church['name']}! $trialDays-day Silver trial started.",
           status: AppStatus.success,
         );
         _loadStats();
@@ -231,6 +244,22 @@ class _SuperadminHubScreenState extends ConsumerState<SuperadminHubScreen> {
   }
 
   Future<void> _rejectChurch(Map<String, dynamic> church) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Reject church registration?'),
+        content: Text('This will permanently delete ${church['name'] ?? 'this church'} and its registration request.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Reject & Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
     try {
       final client = Supabase.instance.client;
       await client.from('churches').delete().eq('id', church['id']);
@@ -272,7 +301,7 @@ class _SuperadminHubScreenState extends ConsumerState<SuperadminHubScreen> {
         ),
         child: const Center(
           child: Text(
-            "No pending church registrations. ⛪",
+            "No pending church registrations.",
             style: TextStyle(color: Colors.white60, fontSize: 14),
           ),
         ),
@@ -343,6 +372,18 @@ class _SuperadminHubScreenState extends ConsumerState<SuperadminHubScreen> {
   }
 
   Future<void> _approvePayment(Map<String, dynamic> church) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Approve payment?'),
+        content: Text('Confirm onboarding payment for ${church['name'] ?? 'this church'} and activate their subscription?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Approve Payment')),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
     try {
       final client = Supabase.instance.client;
       final rc = widgetRemoteConfig(ref);
@@ -381,7 +422,7 @@ class _SuperadminHubScreenState extends ConsumerState<SuperadminHubScreen> {
       if (mounted) {
         showAppSnackBar(
           context,
-          "Onboarding approved for ${church['name']}! Platinum active until ${platinumUntil.toLocal().toString().split(' ')[0]} 🚀",
+          "Onboarding approved for ${church['name']}! Platinum active until ${platinumUntil.toLocal().toString().split(' ')[0]}.",
           status: AppStatus.success,
         );
         _loadStats();
@@ -398,6 +439,22 @@ class _SuperadminHubScreenState extends ConsumerState<SuperadminHubScreen> {
   }
 
   Future<void> _rejectPayment(Map<String, dynamic> church) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Reject payment?'),
+        content: Text('Clear the submitted payment reference for ${church['name'] ?? 'this church'}? They will need to submit again.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Reject Payment'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
     try {
       final client = Supabase.instance.client;
       await client.from('churches').update({
@@ -442,7 +499,7 @@ class _SuperadminHubScreenState extends ConsumerState<SuperadminHubScreen> {
         ),
         child: const Center(
           child: Text(
-            "No pending subscription payments. 💵",
+            "No pending subscription payments.",
             style: TextStyle(color: Colors.white60, fontSize: 14),
           ),
         ),
@@ -761,6 +818,13 @@ class _SuperadminHubScreenState extends ConsumerState<SuperadminHubScreen> {
         backgroundColor: Colors.transparent,
         elevation: 0,
         iconTheme: const IconThemeData(color: Colors.white),
+        actions: [
+          IconButton(
+            tooltip: 'Refresh',
+            onPressed: _statsLoading ? null : () => _loadStats(),
+            icon: const Icon(LucideIcons.refreshCw, color: Colors.white70),
+          ),
+        ],
       ),
       body: RefreshIndicator(
         onRefresh: () async {
@@ -793,11 +857,21 @@ class _SuperadminHubScreenState extends ConsumerState<SuperadminHubScreen> {
               ],
             ),
             const SizedBox(height: 35),
-            const Text("Pending Church Registrations", style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)),
+            Row(
+              children: [
+                const Expanded(child: Text("Pending Church Registrations", style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold))),
+                _countPill(_pendingChurches.length, Colors.orangeAccent),
+              ],
+            ),
             const SizedBox(height: 15),
             _buildPendingApprovals(),
             const SizedBox(height: 35),
-            const Text("Pending Subscription Payments", style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)),
+            Row(
+              children: [
+                const Expanded(child: Text("Pending Subscription Payments", style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold))),
+                _countPill(_pendingPayments.length, Colors.greenAccent),
+              ],
+            ),
             const SizedBox(height: 15),
             _buildPendingPayments(),
             const SizedBox(height: 35),
@@ -1163,6 +1237,21 @@ class _SuperadminHubScreenState extends ConsumerState<SuperadminHubScreen> {
     Navigator.push(context, MaterialPageRoute(builder: (_) => _AuditLogScreen()));
   }
 
+  Widget _countPill(int count, Color color) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.15),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: color.withValues(alpha: 0.4)),
+      ),
+      child: Text(
+        '$count',
+        style: TextStyle(color: color, fontWeight: FontWeight.w800, fontSize: 12),
+      ),
+    );
+  }
+
   Widget _buildStatCards() {
     if (_statsError != null && !_statsLoading) {
       return Padding(
@@ -1257,13 +1346,13 @@ class _SuperadminHubScreenState extends ConsumerState<SuperadminHubScreen> {
                   children: [
                     _feeBreakdownRow("COA Fee (${(fees.coaFeePercent * 100).toStringAsFixed(1)}%)", "1% of every transaction", Colors.greenAccent),
                     const SizedBox(height: 8),
-                    _feeBreakdownRow("Lipila MoMo (${(fees.momoFeePercent * 100).toStringAsFixed(1)}%)", "Mobile money processing fee", Theme.of(context).primaryColor.withValues(alpha: 0.8)),
+                    _feeBreakdownRow("Lenco MoMo (${(fees.momoFeePercent * 100).toStringAsFixed(1)}%)", "Mobile money processing fee", Theme.of(context).primaryColor.withValues(alpha: 0.8)),
                     const SizedBox(height: 8),
-                    _feeBreakdownRow("Lipila Card (${(fees.cardFeePercent * 100).toStringAsFixed(1)}%)", "Card processing fee", Theme.of(context).primaryColor.withValues(alpha: 0.7)),
+                    _feeBreakdownRow("Lenco Card (${(fees.cardFeePercent * 100).toStringAsFixed(1)}%)", "Card processing fee", Theme.of(context).primaryColor.withValues(alpha: 0.7)),
                     const SizedBox(height: 8),
                     _feeBreakdownRow("Business Cut (${(fees.businessCutPercent * 100).toStringAsFixed(0)}%)", "Deducted from sellers/drivers at settlement", Colors.orangeAccent),
                     const SizedBox(height: 8),
-                    _feeBreakdownRow("Lipila Disbursement (${(fees.lipilaDisbursementFeePercent * 100).toStringAsFixed(1)}%)", "Deducted from every payout (money out)", Theme.of(context).primaryColor.withValues(alpha: 0.55)),
+                    _feeBreakdownRow("Lenco Disbursement (${(fees.lipilaDisbursementFeePercent * 100).toStringAsFixed(1)}%)", "Deducted from every payout (money out)", Theme.of(context).primaryColor.withValues(alpha: 0.55)),
                     const SizedBox(height: 8),
                     _feeBreakdownRow("COA Payout (${(fees.coaPayoutFeePercent * 100).toStringAsFixed(1)}%, min K${fees.minFeeKwacha.toStringAsFixed(0)})", "COA's cut on money out", Colors.amberAccent),
                     const SizedBox(height: 8),

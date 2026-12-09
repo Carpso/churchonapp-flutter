@@ -6,56 +6,115 @@ import '../data/job_model.dart';
 import 'package:church_on_app/core/widgets/shimmer_loader.dart';
 import 'package:go_router/go_router.dart';
 
-class JobsPortalScreen extends ConsumerWidget {
+class JobsPortalScreen extends ConsumerStatefulWidget {
   const JobsPortalScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<JobsPortalScreen> createState() => _JobsPortalScreenState();
+}
+
+class _JobsPortalScreenState extends ConsumerState<JobsPortalScreen> {
+  String _query = '';
+  final _searchCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final jobsAsync = ref.watch(jobsPortalProvider);
+    final theme = Theme.of(context);
     return Scaffold(
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      backgroundColor: theme.scaffoldBackgroundColor,
       appBar: AppBar(
         title: const Text("Jobs & Volunteering", style: TextStyle(fontWeight: FontWeight.bold)),
-        actions: [
-          IconButton(
-            icon: const Icon(LucideIcons.search),
-            onPressed: () {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text("Search jobs feature")),
-              );
-            },
-          ),
-        ],
       ),
       body: RefreshIndicator(
         onRefresh: () async => ref.invalidate(jobsPortalProvider),
         child: jobsAsync.when(
-        data: (jobs) => SingleChildScrollView(
-          padding: const EdgeInsets.all(25),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _buildHeader(context),
-              const SizedBox(height: 40),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          data: (jobs) {
+            final q = _query.trim().toLowerCase();
+            final filtered = q.isEmpty
+                ? jobs
+                : jobs.where((job) {
+                    final hay = '${job.title} ${job.company} ${job.type} ${job.location}'.toLowerCase();
+                    return hay.contains(q);
+                  }).toList();
+            return ListView(
+              padding: const EdgeInsets.all(25),
+              children: [
+                _buildHeader(context),
+                const SizedBox(height: 20),
+                TextField(
+                  controller: _searchCtrl,
+                  onChanged: (v) => setState(() => _query = v),
+                  decoration: InputDecoration(
+                    hintText: 'Search jobs, companies, location...',
+                    prefixIcon: const Icon(LucideIcons.search, size: 18),
+                    suffixIcon: _query.isEmpty
+                        ? null
+                        : IconButton(
+                            icon: const Icon(LucideIcons.x, size: 18),
+                            onPressed: () {
+                              _searchCtrl.clear();
+                              setState(() => _query = '');
+                            },
+                          ),
+                    filled: true,
+                    fillColor: theme.colorScheme.surface,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: BorderSide(color: theme.dividerColor.withValues(alpha: 0.2)),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: BorderSide(color: theme.dividerColor.withValues(alpha: 0.2)),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 24),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text("Latest Openings", style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                    Text(
+                      "${filtered.length} found",
+                      style: TextStyle(color: Colors.grey.shade500, fontSize: 12, fontWeight: FontWeight.bold),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 15),
+                ...filtered.map((job) => _buildJobCard(context, job)),
+                if (filtered.isEmpty)
+                  _buildEmptyState(hasQuery: q.isNotEmpty),
+              ],
+            );
+          },
+          loading: () => const ListSkeleton(),
+          error: (e, st) => Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Text("Latest Openings", style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-                  Text(
-                    "${jobs.length} found", 
-                    style: TextStyle(color: Colors.grey.shade500, fontSize: 12, fontWeight: FontWeight.bold)
+                  const Icon(LucideIcons.alertCircle, size: 42, color: Colors.grey),
+                  const SizedBox(height: 12),
+                  const Text('Could not load jobs', style: TextStyle(fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 8),
+                  Text('$e', textAlign: TextAlign.center, style: TextStyle(color: Colors.grey.shade600, fontSize: 12)),
+                  const SizedBox(height: 16),
+                  OutlinedButton.icon(
+                    onPressed: () => ref.invalidate(jobsPortalProvider),
+                    icon: const Icon(LucideIcons.refreshCw, size: 16),
+                    label: const Text('Retry'),
                   ),
                 ],
               ),
-              const SizedBox(height: 15),
-              ...jobs.map((job) => _buildJobCard(context, job)),
-              if (jobs.isEmpty) 
-                _buildEmptyState(),
-            ],
+            ),
           ),
-        ),
-        loading: () => const ListSkeleton(),
-        error: (e, st) => Center(child: Text("Error: $e")),
         ),
       ),
       floatingActionButton: FloatingActionButton(
@@ -93,16 +152,20 @@ class JobsPortalScreen extends ConsumerWidget {
     );
   }
 
-  Widget _buildEmptyState() {
+  Widget _buildEmptyState({bool hasQuery = false}) {
     return Center(
       child: Column(
         children: [
           const SizedBox(height: 50),
           Icon(LucideIcons.searchX, size: 64, color: Colors.grey.shade300),
           const SizedBox(height: 20),
-          const Text("No openings right now", style: TextStyle(color: Colors.grey, fontWeight: FontWeight.bold, fontSize: 16)),
+          Text(hasQuery ? "No matching jobs" : "No openings right now",
+              style: const TextStyle(color: Colors.grey, fontWeight: FontWeight.bold, fontSize: 16)),
           const SizedBox(height: 8),
-          const Text("Check back later for new opportunities.", style: TextStyle(color: Colors.grey, fontSize: 12)),
+          Text(
+            hasQuery ? "Try a different search." : "Check back later for new opportunities.",
+            style: const TextStyle(color: Colors.grey, fontSize: 12),
+          ),
         ],
       ),
     );
@@ -114,9 +177,9 @@ class JobsPortalScreen extends ConsumerWidget {
       margin: const EdgeInsets.only(bottom: 15),
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: Theme.of(context).colorScheme.surface,
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: Colors.grey.withValues(alpha: 0.1)),
+        border: Border.all(color: Theme.of(context).dividerColor.withValues(alpha: 0.12)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

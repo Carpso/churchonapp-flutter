@@ -5,8 +5,8 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:church_on_app/core/widgets/app_image.dart';
 
 /// Public church website page — rendered for the shared URLs
-/// `https://churchonapp.pages.dev/church/<churchId>` and
-/// `https://churchonapp.pages.dev/site/<tenantId>`.
+/// `https://churchonapp.carpsosolutions.store/church/<churchId>` and
+/// `https://churchonapp.carpsosolutions.store/site/<tenantId>`.
 ///
 /// Works WITHOUT login: the `church_websites` RLS policy exposes rows where
 /// `is_published = true` to the anon role, so anyone with the link can view
@@ -125,7 +125,7 @@ class _PublicChurchWebsiteScreenState
                 backgroundColor: const Color(0xFFFFDA03),
                 foregroundColor: Colors.black,
               ),
-              onPressed: () => _openLink('https://churchonapp.pages.dev'),
+              onPressed: () => _openLink('https://churchonapp.carpsosolutions.store'),
               child: const Text('Visit Church On App'),
             ),
           ],
@@ -363,7 +363,7 @@ class _PublicChurchWebsiteScreenState
                         foregroundColor: Colors.black,
                         side: const BorderSide(color: Colors.black54),
                       ),
-                      onPressed: () => _openLink('https://churchonapp.pages.dev'),
+                      onPressed: () => _openLink('https://churchonapp.carpsosolutions.store'),
                       child: const Text('Download the App'),
                     ),
                   ],

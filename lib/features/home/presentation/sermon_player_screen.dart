@@ -18,6 +18,8 @@ import 'package:church_on_app/core/providers/audio_provider.dart';
 import 'package:church_on_app/core/services/media_player_config.dart';
 import 'package:church_on_app/core/services/r2_service.dart';
 import 'package:church_on_app/core/widgets/shimmer_loader.dart';
+import 'package:church_on_app/core/widgets/premium_ui.dart';
+import 'package:church_on_app/core/config/app_constants.dart';
 import 'package:church_on_app/core/widgets/app_image.dart';
 import 'package:church_on_app/core/widgets/kael_explain_sheet.dart';
 import 'package:church_on_app/features/media/data/transcript_service.dart';
@@ -994,65 +996,200 @@ class _SermonPlayerScreenState extends ConsumerState<SermonPlayerScreen> {
               ),
             ],
           ),
-          Expanded(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(25),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    widget.sermon.title,
-                    style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold, color: Theme.of(context).colorScheme.secondary),
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      CircleAvatar(radius: 12, backgroundColor: Theme.of(context).primaryColor, child: const Icon(LucideIcons.user, size: 14)),
-                      const SizedBox(width: 8),
-                      Text(widget.sermon.preacher, style: TextStyle(fontWeight: FontWeight.bold, color: Theme.of(context).primaryColor)),
-                      const Spacer(),
-                      const Icon(LucideIcons.calendar, size: 14, color: Colors.grey),
-                      const SizedBox(width: 5),
-                      Text(
-                        "${widget.sermon.createdAt.day}/${widget.sermon.createdAt.month}/${widget.sermon.createdAt.year}",
-                        style: const TextStyle(color: Colors.grey, fontSize: 13),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 30),
-                  _buildActionRow(),
-                  const SizedBox(height: 20),
-                  _buildLikeCommentSection(),
-                  if ((widget.sermon.description ?? '').trim().isNotEmpty) ...[
-                    const SizedBox(height: 30),
-                    const Text(
-                      "Description",
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    Text(
-                      widget.sermon.description!,
-                      style: const TextStyle(
-                        color: Colors.grey,
-                        height: 1.6,
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: 30),
-                  _buildApostolicArchive(),
-                  const SizedBox(height: 30),
-                  _buildRecommendedSection(),
-                ],
-              ),
-            ),
-          ),
+          Expanded(child: _buildContentPanel()),
         ],
       ),
       ),
     );
+  }
+
+  Widget _buildContentPanel() {
+    final theme = Theme.of(context);
+    final muted = theme.colorScheme.onSurfaceVariant;
+    final sermon = widget.sermon;
+    final description = (sermon.description ?? '').trim();
+    final initial = sermon.preacher.isNotEmpty
+        ? sermon.preacher[0].toUpperCase()
+        : '?';
+
+    return SingleChildScrollView(
+      padding: EdgeInsets.fromLTRB(
+        20,
+        18,
+        20,
+        28 + MediaQuery.of(context).padding.bottom,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Text(
+                  sermon.title,
+                  style: theme.textTheme.headlineSmall?.copyWith(
+                    fontSize: 21,
+                    fontWeight: FontWeight.w800,
+                    height: 1.28,
+                    color: theme.colorScheme.onSurface,
+                  ),
+                ),
+              ),
+              if (sermon.isLive) ...[
+                const SizedBox(width: 10),
+                Container(
+                  margin: const EdgeInsets.only(top: 4),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 9,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFDC2626),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: const Text(
+                    'LIVE',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 0.6,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              CircleAvatar(
+                radius: 16,
+                backgroundColor:
+                    AppConstants.sunflowerYellow.withValues(alpha: 0.26),
+                child: Text(
+                  initial,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w900,
+                    color: theme.colorScheme.primary,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      sermon.preacher,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w800,
+                        color: theme.colorScheme.onSurface,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      _formatSermonDate(sermon.createdAt),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        fontSize: 11.5,
+                        color: muted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (sermon.category.isNotEmpty && sermon.category != 'General')
+                PremiumPill(
+                  label: sermon.category,
+                  color: theme.colorScheme.primary,
+                  dense: true,
+                ),
+              if (sermon.durationMinutes != null &&
+                  sermon.durationMinutes! > 0)
+                PremiumPill(
+                  label: '${sermon.durationMinutes} min',
+                  icon: LucideIcons.clock,
+                  color: muted,
+                  dense: true,
+                ),
+              if (sermon.isLive && sermon.viewerCount > 0)
+                PremiumPill(
+                  label: '${sermon.viewerCount} watching',
+                  icon: LucideIcons.eye,
+                  color: const Color(0xFFDC2626),
+                  dense: true,
+                ),
+              if (sermon.amenCount > 0)
+                PremiumPill(
+                  label: '${sermon.amenCount}',
+                  icon: LucideIcons.heart,
+                  color: const Color(0xFFE11D48),
+                  dense: true,
+                ),
+            ],
+          ),
+          const SizedBox(height: 18),
+          _buildActionRow(),
+          const SizedBox(height: 16),
+          _buildLikeCommentSection(),
+          if (description.isNotEmpty) ...[
+            const SizedBox(height: 22),
+            const PremiumSectionHeader(
+              title: 'About this message',
+              icon: LucideIcons.fileText,
+              padding: EdgeInsets.only(bottom: 10),
+            ),
+            PremiumCard(
+              padding: const EdgeInsets.all(16),
+              child: Text(
+                description,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: muted,
+                  height: 1.6,
+                  fontSize: 13,
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(height: 22),
+          _buildApostolicArchive(),
+          const SizedBox(height: 22),
+          _buildRecommendedSection(),
+        ],
+      ),
+    );
+  }
+
+  String _formatSermonDate(DateTime date) {
+    const months = [
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
+    ];
+    final local = date.toLocal();
+    return '${local.day} ${months[local.month - 1]} ${local.year}';
   }
 
   Widget _buildPlayer() {
@@ -1475,50 +1612,87 @@ class _SermonPlayerScreenState extends ConsumerState<SermonPlayerScreen> {
   }
 
   Widget _buildActionRow() {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceAround,
-      children: [
-        _buildActionItem(LucideIcons.heart, _isLiked ? "Amen ✓" : "Amen", onTap: _toggleAmen),
-        _buildActionItem(LucideIcons.messageSquare, "Discuss", onTap: () {
-          _showComments();
-        }),
-        _buildActionItem(LucideIcons.share2, "Forward", onTap: () async {
-          try {
-            // Include a real deep link so the recipient opens this sermon in-app
-            // (https://churchonapp.pages.dev/sermon/<id> → /sermon/:sermonId).
-            final link = 'https://churchonapp.pages.dev/sermon/${widget.sermon.id}';
-            await SharePlus.instance.share(ShareParams(
-              text:
-                  'Check out this sermon: ${widget.sermon.title} by ${widget.sermon.preacher}\n$link',
-              title: widget.sermon.title,
-            ));
-            if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Sharing spiritual wisdom...")));
-          } catch (e) {
-            debugPrint("Share error: $e");
-            if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Failed to share: $e"), backgroundColor: Colors.red));
-          }
-        }),
-        _buildActionItem(LucideIcons.bookOpen, "Notes", onTap: () {
-          Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (context) => SermonNotesScreen(sermon: widget.sermon),
-            ),
-          );
-        }),
-        _buildActionItem(LucideIcons.sparkles, "Ask Kael", onTap: () {
-          final description = (widget.sermon.description ?? '').trim();
-          showKaelExplainSheet(
-            context,
-            action: 'summary',
-            title: 'Kael summarizes',
-            prompt:
-                'Summarize this sermon in 3 short, plain-language takeaways for a believer, then one question to reflect on. '
-                'Title: "${widget.sermon.title}" by ${widget.sermon.preacher}.'
-                '${description.isNotEmpty ? ' Description: $description' : ''}',
-          );
-        }),
-      ],
+    return PremiumCard(
+      padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 4),
+      child: Row(
+        children: [
+          _buildActionItem(
+            LucideIcons.heart,
+            _isLiked ? 'Amen' : 'Amen',
+            onTap: _toggleAmen,
+          ),
+          _buildActionItem(
+            LucideIcons.messageSquare,
+            'Discuss',
+            onTap: _showComments,
+          ),
+          _buildActionItem(
+            LucideIcons.share2,
+            'Forward',
+            onTap: () async {
+              try {
+                // Include a real deep link so the recipient opens this sermon
+                // in-app (https://churchonapp.carpsosolutions.store/sermon/<id>
+                // -> /sermon/:sermonId).
+                final link =
+                    'https://churchonapp.carpsosolutions.store/sermon/${widget.sermon.id}';
+                await SharePlus.instance.share(
+                  ShareParams(
+                    text:
+                        'Check out this sermon: ${widget.sermon.title} by ${widget.sermon.preacher}\n$link',
+                    title: widget.sermon.title,
+                  ),
+                );
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Sharing spiritual wisdom...'),
+                    ),
+                  );
+                }
+              } catch (e) {
+                debugPrint('Share error: $e');
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text('Failed to share: $e'),
+                      backgroundColor: Colors.red,
+                    ),
+                  );
+                }
+              }
+            },
+          ),
+          _buildActionItem(
+            LucideIcons.bookOpen,
+            'Notes',
+            onTap: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (context) => SermonNotesScreen(sermon: widget.sermon),
+                ),
+              );
+            },
+          ),
+          _buildActionItem(
+            LucideIcons.sparkles,
+            'Ask Kael',
+            onTap: () {
+              final description = (widget.sermon.description ?? '').trim();
+              showKaelExplainSheet(
+                context,
+                action: 'summary',
+                title: 'Kael summarizes',
+                prompt:
+                    'Summarize this sermon in 3 short, plain-language takeaways for a believer, then one question to reflect on. '
+                    'Title: "${widget.sermon.title}" by ${widget.sermon.preacher}.'
+                    '${description.isNotEmpty ? ' Description: $description' : ''}',
+              );
+            },
+          ),
+        ],
+      ),
     );
   }
 
@@ -1527,252 +1701,434 @@ class _SermonPlayerScreenState extends ConsumerState<SermonPlayerScreen> {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (context) => Consumer(builder: (context, ref, child) {
-        final insightsAsync = ref.watch(sermonInsightsProvider(widget.sermon.id));
-        final commentCtrl = TextEditingController();
-        // Single-send guard: Enter key AND the send icon share this flag so a
-        // keyboard action + tap can never insert the same insight twice.
-        var isSending = false;
-        Future<void> sendInsight() async {
-          final value = commentCtrl.text.trim();
-          if (value.isEmpty || isSending) return;
-          isSending = true;
-          try {
-            await ref
-                .read(sermonServiceProvider)
-                .reactToSermon(widget.sermon.id, 'discuss', content: value);
-            commentCtrl.clear();
-            if (context.mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                  content: Text("Insight shared successfully!"),
-                  backgroundColor: Colors.green));
+      builder: (context) => Consumer(
+        builder: (context, ref, child) {
+          final theme = Theme.of(context);
+          final muted = theme.colorScheme.onSurfaceVariant;
+          final insightsAsync = ref.watch(
+            sermonInsightsProvider(widget.sermon.id),
+          );
+          final commentCtrl = TextEditingController();
+          // Single-send guard: Enter key AND the send icon share this flag so a
+          // keyboard action + tap can never insert the same insight twice.
+          var isSending = false;
+          Future<void> sendInsight() async {
+            final value = commentCtrl.text.trim();
+            if (value.isEmpty || isSending) return;
+            isSending = true;
+            try {
+              await ref
+                  .read(sermonServiceProvider)
+                  .reactToSermon(widget.sermon.id, 'discuss', content: value);
+              commentCtrl.clear();
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Insight shared successfully!'),
+                    backgroundColor: Colors.green,
+                  ),
+                );
+              }
+            } catch (e) {
+              debugPrint('Comment error: $e');
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text('Failed to send: $e'),
+                    backgroundColor: Colors.red,
+                  ),
+                );
+              }
+            } finally {
+              isSending = false;
             }
-          } catch (e) {
-            debugPrint("Comment error: $e");
-            if (context.mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                  content: Text("Failed to send: $e"),
-                  backgroundColor: Colors.red));
-            }
-          } finally {
-            isSending = false;
           }
-        }
 
-        return Container(
-          height: MediaQuery.of(context).size.height * 0.7,
-          decoration: BoxDecoration(color: Theme.of(context).colorScheme.surface, borderRadius: const BorderRadius.vertical(top: Radius.circular(30))),
-          padding: const EdgeInsets.all(25),
-          child: Column(
-            children: [
-              const Text("Communal Insights", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
-              const Divider(height: 40),
-              Expanded(
-                child: insightsAsync.when(skipLoadingOnRefresh: true,
-                  data: (comments) => comments.isEmpty 
-                    ? Center(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(LucideIcons.messageCircle, size: 64, color: Colors.grey.shade300),
-                            const SizedBox(height: 16),
-                            const Text("No insights yet", style: TextStyle(fontWeight: FontWeight.bold, color: Colors.grey, fontSize: 16)),
-                            const SizedBox(height: 8),
-                            const Text("Be the first to share your spiritual insight.", style: TextStyle(color: Colors.grey, fontSize: 12)),
-                          ],
-                        ),
-                      )
-                    : FutureBuilder<Map<String, Map<String, dynamic>>>(
-                        future: ref.read(sermonServiceProvider).fetchInsightAuthors(
-                              comments
-                                  .map((c) => c['user_id']?.toString() ?? '')
-                                  .toList(),
-                            ),
-                        builder: (context, authorsSnap) {
-                          final authors = authorsSnap.data ?? const {};
-                          return ListView.builder(
-                            itemCount: comments.length,
-                            itemBuilder: (context, i) {
-                              final author =
-                                  authors[comments[i]['user_id']?.toString() ?? ''];
-                              final name =
-                                  author?['full_name']?.toString() ?? 'Member';
-                              final avatar = author?['avatar_url']?.toString();
-                              return ListTile(
-                                leading: CircleAvatar(
-                                  child: avatar != null && avatar.isNotEmpty
-                                      ? ClipOval(child: AppImage(avatar, width: 40, height: 40, fit: BoxFit.cover))
-                                      : Text(name.isNotEmpty ? name[0] : '?'),
-                                ),
-                                title: Text(comments[i]['content'] ?? "",
-                                    style: const TextStyle(fontSize: 14)),
-                                subtitle: Text(name,
-                                    style: const TextStyle(fontSize: 11)),
-                              );
-                            },
-                          );
-                        },
-                      ),
-                  loading: () => const ListSkeleton(count: 3),
-                  error: (e, _) => Center(child: Text("Sync Error: $e")),
-                ),
+          return Container(
+            height: MediaQuery.of(context).size.height * 0.7,
+            decoration: BoxDecoration(
+              color: theme.colorScheme.surface,
+              borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(28),
               ),
-              Padding(
-                padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
-                child: TextField(
-                  controller: commentCtrl,
-                  onSubmitted: (_) => sendInsight(),
-                  decoration: InputDecoration(
-                    hintText: "Add your spiritual insight...",
-                    suffixIcon: IconButton(
-                      icon: const Icon(LucideIcons.send),
-                      onPressed: () => sendInsight(),
-                    ),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(15)),
+            ),
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+            child: Column(
+              children: [
+                Container(
+                  width: 40,
+                  height: 5,
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.outlineVariant,
+                    borderRadius: BorderRadius.circular(5),
                   ),
                 ),
-              ),
-            ],
-          ),
-        );
-      }),
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    Icon(
+                      LucideIcons.messagesSquare,
+                      size: 18,
+                      color: theme.colorScheme.primary,
+                    ),
+                    const SizedBox(width: 10),
+                    Text(
+                      'Communal insights',
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                        color: theme.colorScheme.onSurface,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Expanded(
+                  child: insightsAsync.when(
+                    skipLoadingOnRefresh: true,
+                    data: (comments) => comments.isEmpty
+                        ? const Center(
+                            child: PremiumEmpty(
+                              dense: true,
+                              icon: LucideIcons.messageSquare,
+                              title: 'No insights yet',
+                              subtitle:
+                                  'Be the first to share your spiritual insight.',
+                            ),
+                          )
+                        : FutureBuilder<Map<String, Map<String, dynamic>>>(
+                            future: ref
+                                .read(sermonServiceProvider)
+                                .fetchInsightAuthors(
+                                  comments
+                                      .map(
+                                        (c) => c['user_id']?.toString() ?? '',
+                                      )
+                                      .toList(),
+                                ),
+                            builder: (context, authorsSnap) {
+                              final authors = authorsSnap.data ?? const {};
+                              return ListView.builder(
+                                padding: const EdgeInsets.only(bottom: 8),
+                                itemCount: comments.length,
+                                itemBuilder: (context, i) {
+                                  final author =
+                                      authors[comments[i]['user_id']
+                                              ?.toString() ??
+                                          ''];
+                                  final name =
+                                      author?['full_name']?.toString() ??
+                                      'Member';
+                                  final avatar =
+                                      author?['avatar_url']?.toString();
+                                  return PremiumCard(
+                                    padding: const EdgeInsets.all(12),
+                                    radius: 16,
+                                    margin: const EdgeInsets.only(bottom: 10),
+                                    child: Row(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        CircleAvatar(
+                                          radius: 16,
+                                          backgroundColor: AppConstants
+                                              .sunflowerYellow
+                                              .withValues(alpha: 0.22),
+                                          child: avatar != null &&
+                                                  avatar.isNotEmpty
+                                              ? ClipOval(
+                                                  child: AppImage(
+                                                    avatar,
+                                                    width: 32,
+                                                    height: 32,
+                                                    fit: BoxFit.cover,
+                                                  ),
+                                                )
+                                              : Text(
+                                                  name.isNotEmpty ? name[0] : '?',
+                                                  style: TextStyle(
+                                                    fontSize: 12,
+                                                    fontWeight: FontWeight.w800,
+                                                    color: theme
+                                                        .colorScheme.primary,
+                                                  ),
+                                                ),
+                                        ),
+                                        const SizedBox(width: 10),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                name,
+                                                style: theme.textTheme
+                                                    .labelSmall
+                                                    ?.copyWith(
+                                                      fontSize: 11.5,
+                                                      fontWeight:
+                                                          FontWeight.w800,
+                                                      color: theme
+                                                          .colorScheme.primary,
+                                                    ),
+                                              ),
+                                              const SizedBox(height: 3),
+                                              Text(
+                                                comments[i]['content'] ?? '',
+                                                style: theme.textTheme.bodySmall
+                                                    ?.copyWith(
+                                                      fontSize: 13,
+                                                      height: 1.45,
+                                                      color: muted,
+                                                    ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                },
+                              );
+                            },
+                          ),
+                    loading: () => const ListSkeleton(count: 3),
+                    error: (e, _) => Center(
+                      child: Text(
+                        'Sync error: $e',
+                        style: TextStyle(color: muted, fontSize: 12),
+                      ),
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: EdgeInsets.only(
+                    bottom: MediaQuery.of(context).viewInsets.bottom,
+                  ),
+                  child: TextField(
+                    controller: commentCtrl,
+                    onSubmitted: (_) => sendInsight(),
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: theme.colorScheme.onSurface,
+                    ),
+                    decoration: InputDecoration(
+                      hintText: 'Add your spiritual insight...',
+                      hintStyle: TextStyle(fontSize: 13, color: muted),
+                      suffixIcon: IconButton(
+                        icon: Icon(
+                          LucideIcons.send,
+                          size: 18,
+                          color: theme.colorScheme.primary,
+                        ),
+                        onPressed: sendInsight,
+                      ),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(18),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
     );
   }
 
   Widget _buildActionItem(IconData icon, String label, {VoidCallback? onTap}) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Column(
-        children: [
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(color: Theme.of(context).colorScheme.surface, shape: BoxShape.circle, border: Border.all(color: Colors.grey.withValues(alpha: 0.1))),
-            child: Icon(icon, color: Theme.of(context).colorScheme.secondary, size: 22),
+    final theme = Theme.of(context);
+    return Expanded(
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(14),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Column(
+            children: [
+              Container(
+                width: 42,
+                height: 42,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: AppConstants.sunflowerYellow.withValues(alpha: 0.16),
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: theme.colorScheme.outlineVariant.withValues(
+                      alpha: 0.7,
+                    ),
+                  ),
+                ),
+                child: Icon(
+                  icon,
+                  color: theme.colorScheme.secondary,
+                  size: 19,
+                ),
+              ),
+              const SizedBox(height: 7),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: theme.colorScheme.onSurface,
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: 8),
-          Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-        ],
+        ),
       ),
     );
   }
 
   Widget _buildLikeCommentSection() {
+    final theme = Theme.of(context);
+    final muted = theme.colorScheme.onSurfaceVariant;
     final insightsAsync = ref.watch(sermonInsightsProvider(widget.sermon.id));
+    const likedColor = Color(0xFFE11D48);
 
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.03), blurRadius: 8)],
-      ),
+    return PremiumCard(
+      padding: const EdgeInsets.all(15),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              GestureDetector(
+              InkWell(
                 onTap: _toggleAmen,
-                child: Row(
-                  children: [
-                    Icon(
-                      _isLiked ? LucideIcons.heart : LucideIcons.heart,
-                      color: _isLiked ? Colors.red : Colors.grey,
-                      size: 18,
-                      fill: _isLiked ? 1.0 : 0.0,
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      _isLiked ? "Amen!" : "Amen",
-                      style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 13,
-                        color: _isLiked ? Colors.red : Colors.grey,
+                borderRadius: BorderRadius.circular(20),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 2,
+                    vertical: 4,
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        LucideIcons.heart,
+                        color: _isLiked ? likedColor : muted,
+                        size: 17,
+                        fill: _isLiked ? 1.0 : 0.0,
                       ),
-                    ),
-                    if (_amenCount > 0) ...[
-                      const SizedBox(width: 4),
+                      const SizedBox(width: 6),
                       Text(
-                        '$_amenCount',
-                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Colors.grey),
+                        _amenCount > 0
+                            ? '${_isLiked ? 'Amen!' : 'Amen'} $_amenCount'
+                            : (_isLiked ? 'Amen!' : 'Amen'),
+                        style: theme.textTheme.labelLarge?.copyWith(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w800,
+                          color: _isLiked ? likedColor : muted,
+                        ),
                       ),
                     ],
-                  ],
+                  ),
                 ),
               ),
-              const SizedBox(width: 20),
-              const Icon(LucideIcons.messageSquare, size: 16, color: Colors.grey),
+              const SizedBox(width: 16),
+              Icon(LucideIcons.messageSquare, size: 15, color: muted),
               const SizedBox(width: 6),
-              insightsAsync.when(skipLoadingOnRefresh: true,
+              insightsAsync.when(
+                skipLoadingOnRefresh: true,
                 data: (comments) => Text(
-                  "${comments.length} insight${comments.length == 1 ? '' : 's'}",
-                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Colors.grey),
+                  '${comments.length} insight${comments.length == 1 ? '' : 's'}',
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w800,
+                    color: muted,
+                  ),
                 ),
-                loading: () => const Text("...", style: TextStyle(color: Colors.grey)),
-                error: (_, __) => const Text("0 insights", style: TextStyle(color: Colors.grey)),
+                loading: () => Text('…', style: TextStyle(color: muted)),
+                error: (_, __) =>
+                    Text('0 insights', style: TextStyle(color: muted)),
               ),
             ],
           ),
-          const SizedBox(height: 12),
-          insightsAsync.when(skipLoadingOnRefresh: true,
+          insightsAsync.when(
+            skipLoadingOnRefresh: true,
             data: (comments) {
-              if (comments.isEmpty) {
-                return const SizedBox.shrink();
-              }
+              if (comments.isEmpty) return const SizedBox.shrink();
               final preview = comments.take(2).toList();
               return FutureBuilder<Map<String, Map<String, dynamic>>>(
-                future: ref.read(sermonServiceProvider).fetchInsightAuthors(
+                future: ref
+                    .read(sermonServiceProvider)
+                    .fetchInsightAuthors(
                       preview.map((c) => c['user_id']?.toString() ?? '').toList(),
                     ),
                 builder: (context, authorsSnap) {
                   final authors = authorsSnap.data ?? const {};
-                  return Column(
-                    children: preview.map((c) {
-                      final author =
-                          authors[c['user_id']?.toString() ?? ''];
-                      final name =
-                          author?['full_name']?.toString() ?? 'Member';
-                      final avatar = author?['avatar_url']?.toString();
-                      return Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            CircleAvatar(
-                              radius: 12,
-                              child: avatar != null && avatar.isNotEmpty
-                                  ? ClipOval(child: AppImage(avatar, width: 24, height: 24, fit: BoxFit.cover))
-                                  : Text(name.isNotEmpty ? name[0] : '?'),
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    name,
-                                    style: TextStyle(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.bold,
-                                        color:
-                                            Theme.of(context).primaryColor),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    c['content'] ?? "",
-                                    style: const TextStyle(
-                                        fontSize: 13,
-                                        color: Colors.black87),
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ],
+                  return Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: Column(
+                      children: preview.map((c) {
+                        final author = authors[c['user_id']?.toString() ?? ''];
+                        final name =
+                            author?['full_name']?.toString() ?? 'Member';
+                        final avatar = author?['avatar_url']?.toString();
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              CircleAvatar(
+                                radius: 12,
+                                backgroundColor: AppConstants.sunflowerYellow
+                                    .withValues(alpha: 0.22),
+                                child: avatar != null && avatar.isNotEmpty
+                                    ? ClipOval(
+                                        child: AppImage(
+                                          avatar,
+                                          width: 24,
+                                          height: 24,
+                                          fit: BoxFit.cover,
+                                        ),
+                                      )
+                                    : Text(
+                                        name.isNotEmpty ? name[0] : '?',
+                                        style: TextStyle(
+                                          fontSize: 10.5,
+                                          fontWeight: FontWeight.w800,
+                                          color: theme.colorScheme.primary,
+                                        ),
+                                      ),
                               ),
-                            ),
-                          ],
-                        ),
-                      );
-                    }).toList(),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      name,
+                                      style: theme.textTheme.labelSmall
+                                          ?.copyWith(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w800,
+                                            color: theme.colorScheme.primary,
+                                          ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      c['content'] ?? '',
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: theme.textTheme.bodySmall
+                                          ?.copyWith(
+                                            fontSize: 12.5,
+                                            color: muted,
+                                            height: 1.4,
+                                          ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      }).toList(),
+                    ),
                   );
                 },
               );
@@ -1786,26 +2142,74 @@ class _SermonPlayerScreenState extends ConsumerState<SermonPlayerScreen> {
               Expanded(
                 child: TextField(
                   controller: _commentCtrl,
-                  style: const TextStyle(fontSize: 13),
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: theme.colorScheme.onSurface,
+                  ),
                   onSubmitted: (value) async {
                     if (value.trim().isEmpty) return;
                     final text = value.trim();
                     _commentCtrl.clear();
                     try {
-                      await ref.read(sermonServiceProvider).reactToSermon(widget.sermon.id, 'discuss', content: text);
-                      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Insight shared successfully!"), backgroundColor: Colors.green));
+                      await ref
+                          .read(sermonServiceProvider)
+                          .reactToSermon(
+                            widget.sermon.id,
+                            'discuss',
+                            content: text,
+                          );
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Insight shared successfully!'),
+                            backgroundColor: Colors.green,
+                          ),
+                        );
+                      }
                     } catch (e) {
-                      debugPrint("Comment error: $e");
-                      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Failed to send: $e"), backgroundColor: Colors.red));
+                      debugPrint('Comment error: $e');
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text('Failed to send: $e'),
+                            backgroundColor: Colors.red,
+                          ),
+                        );
+                      }
                     }
                   },
                   decoration: InputDecoration(
-                    hintText: "Share your insight...",
-                    hintStyle: const TextStyle(fontSize: 13),
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(20), borderSide: BorderSide(color: Colors.grey.shade200)),
-                    enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(20), borderSide: BorderSide(color: Colors.grey.shade200)),
-                    focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(20), borderSide: BorderSide(color: Theme.of(context).primaryColor)),
+                    hintText: 'Share your insight...',
+                    hintStyle: TextStyle(fontSize: 13, color: muted),
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 11,
+                    ),
+                    filled: true,
+                    fillColor: theme.colorScheme.surface,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(22),
+                      borderSide: BorderSide(
+                        color: theme.colorScheme.outlineVariant.withValues(
+                          alpha: 0.7,
+                        ),
+                      ),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(22),
+                      borderSide: BorderSide(
+                        color: theme.colorScheme.outlineVariant.withValues(
+                          alpha: 0.7,
+                        ),
+                      ),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(22),
+                      borderSide: BorderSide(
+                        color: theme.colorScheme.primary,
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -1816,17 +2220,46 @@ class _SermonPlayerScreenState extends ConsumerState<SermonPlayerScreen> {
                   final text = _commentCtrl.text.trim();
                   _commentCtrl.clear();
                   try {
-                    await ref.read(sermonServiceProvider).reactToSermon(widget.sermon.id, 'discuss', content: text);
-                    if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Insight shared successfully!"), backgroundColor: Colors.green));
+                    await ref
+                        .read(sermonServiceProvider)
+                        .reactToSermon(
+                          widget.sermon.id,
+                          'discuss',
+                          content: text,
+                        );
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Insight shared successfully!'),
+                          backgroundColor: Colors.green,
+                        ),
+                      );
+                    }
                   } catch (e) {
-                    debugPrint("Comment error: $e");
-                    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Failed to send: $e"), backgroundColor: Colors.red));
+                    debugPrint('Comment error: $e');
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text('Failed to send: $e'),
+                          backgroundColor: Colors.red,
+                        ),
+                      );
+                    }
                   }
                 },
                 child: Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(color: Theme.of(context).primaryColor, shape: BoxShape.circle),
-                  child: Icon(LucideIcons.send, size: 18, color: Theme.of(context).colorScheme.secondary),
+                  width: 42,
+                  height: 42,
+                  alignment: Alignment.center,
+                  decoration: const BoxDecoration(
+                    color: AppConstants.sunflowerYellow,
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    LucideIcons.send,
+                    size: 17,
+                    color: Colors.black,
+                  ),
                 ),
               ),
             ],
@@ -1840,24 +2273,43 @@ class _SermonPlayerScreenState extends ConsumerState<SermonPlayerScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text(
-          "More from this Series",
-          style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+        PremiumSectionHeader(
+          title: 'More from this series',
+          subtitle: widget.sermon.category.isNotEmpty &&
+                  widget.sermon.category != 'General'
+              ? widget.sermon.category
+              : null,
+          icon: LucideIcons.layers,
+          padding: EdgeInsets.zero,
         ),
-        const SizedBox(height: 20),
+        const SizedBox(height: 10),
         FutureBuilder<List<Sermon>>(
           future: ref
               .read(sermonServiceProvider)
               .fetchLatestSermons(limit: 6, category: widget.sermon.category),
           builder: (context, snapshot) {
+            if (snapshot.connectionState == ConnectionState.waiting) {
+              return const Padding(
+                padding: EdgeInsets.symmetric(vertical: 8),
+                child: ShimmerLoader.rectangular(height: 70),
+              );
+            }
             final sermons = (snapshot.data ?? const <Sermon>[])
                 .where((s) => s.id != widget.sermon.id)
                 .take(3)
                 .toList();
             if (sermons.isEmpty) {
-              return const Text(
-                'No other sermons in this series yet.',
-                style: TextStyle(color: Colors.grey),
+              return PremiumCard(
+                padding: EdgeInsets.zero,
+                child: PremiumEmpty(
+                  dense: true,
+                  icon: LucideIcons.mic2,
+                  title: 'Nothing else here yet',
+                  subtitle:
+                      'More messages in this series will appear here.',
+                  actionLabel: 'BROWSE SERMONS',
+                  onAction: () => Navigator.of(context).maybePop(),
+                ),
               );
             }
             return Column(
@@ -1870,118 +2322,199 @@ class _SermonPlayerScreenState extends ConsumerState<SermonPlayerScreen> {
   }
 
   Widget _buildRecommendedItem(Sermon sermon) {
-    return GestureDetector(
+    final theme = Theme.of(context);
+    final muted = theme.colorScheme.onSurfaceVariant;
+    final hasDuration =
+        sermon.durationMinutes != null && sermon.durationMinutes! > 0;
+    return PremiumCard(
+      padding: const EdgeInsets.all(7),
+      radius: 16,
+      margin: const EdgeInsets.only(bottom: 10),
       onTap: () => Navigator.push(
         context,
-        MaterialPageRoute(
-          builder: (_) => SermonPlayerScreen(sermon: sermon),
-        ),
+        MaterialPageRoute(builder: (_) => SermonPlayerScreen(sermon: sermon)),
       ),
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 15),
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.surface,
-          borderRadius: BorderRadius.circular(15),
-        ),
-        child: Row(
-          children: [
-            Container(
-              width: 80,
-              height: 50,
-              clipBehavior: Clip.antiAlias,
-              decoration: BoxDecoration(
-                color: Colors.grey.shade200,
-                borderRadius: BorderRadius.circular(10),
-              ),
+      child: Row(
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(11),
+            child: SizedBox(
+              width: 84,
+              height: 56,
               child: sermon.thumbnailUrl.isNotEmpty
                   ? ResolvedR2Image(
                       url: sermon.thumbnailUrl,
                       builder: (context, resolvedUrl) => CachedNetworkImage(
                         imageUrl: resolvedUrl,
                         fit: BoxFit.cover,
+                        errorWidget: (_, __, ___) => _recommendedPosterFallback(
+                          theme,
+                        ),
                       ),
                     )
-                  : const Icon(LucideIcons.play, size: 20),
+                  : _recommendedPosterFallback(theme),
             ),
-            const SizedBox(width: 15),
-            Expanded(
-              child: Text(
-                sermon.title,
-                style: const TextStyle(fontWeight: FontWeight.bold),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  sermon.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                    height: 1.28,
+                    color: theme.colorScheme.onSurface,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  sermon.preacher,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    fontSize: 11.5,
+                    color: muted,
+                  ),
+                ),
+              ],
             ),
+          ),
+          if (hasDuration) ...[
             const SizedBox(width: 8),
-            Text(
-              sermon.durationMinutes == null || sermon.durationMinutes == 0
-                  ? ''
-                  : '${sermon.durationMinutes} min',
-              style: const TextStyle(color: Colors.grey, fontSize: 12),
+            PremiumPill(
+              label: '${sermon.durationMinutes} min',
+              icon: LucideIcons.clock,
+              color: muted,
+              dense: true,
             ),
           ],
-        ),
+          const SizedBox(width: 6),
+          Icon(LucideIcons.chevronRight, size: 16, color: muted),
+        ],
       ),
     );
   }
 
+  Widget _recommendedPosterFallback(ThemeData theme) {
+    return Container(
+      color: AppConstants.sunflowerYellow.withValues(alpha: 0.16),
+      alignment: Alignment.center,
+      child: Icon(LucideIcons.play, size: 18, color: theme.colorScheme.primary),
+    );
+  }
+
   Widget _buildApostolicArchive() {
+    final theme = Theme.of(context);
+    final muted = theme.colorScheme.onSurfaceVariant;
+    final transcript =
+        ref.watch(sermonTranscriptProvider(widget.sermon.id)).value?.transcript ??
+        widget.sermon.transcript;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text("Apostolic Archive", style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-        const SizedBox(height: 15),
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.surface,
-                borderRadius: BorderRadius.circular(16),
-                boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.03), blurRadius: 8)],
-              ),
+        const PremiumSectionHeader(
+          title: 'Apostolic archive',
+          subtitle: 'AI summary and the full transcription',
+          icon: LucideIcons.archive,
+          padding: EdgeInsets.only(bottom: 10),
+        ),
+        PremiumCard(
+          padding: const EdgeInsets.all(16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
                 children: [
-                  const Icon(LucideIcons.sparkles, color: Colors.amber, size: 18),
+                  Container(
+                    padding: const EdgeInsets.all(7),
+                    decoration: BoxDecoration(
+                      color: AppConstants.sunflowerYellow.withValues(
+                        alpha: 0.18,
+                      ),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Icon(
+                      LucideIcons.sparkles,
+                      size: 15,
+                      color: theme.colorScheme.primary,
+                    ),
+                  ),
                   const SizedBox(width: 10),
-                  const Text("AI Summary", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Text(
-                widget.sermon.aiSummary ??
-                    'No AI summary available yet — tap Kael Notes to generate one.',
-                style: const TextStyle(color: Colors.grey, fontSize: 13, height: 1.5),
-              ),
-              const Divider(height: 30),
-              Row(
-                children: [
-                  Icon(LucideIcons.fileText, color: Theme.of(context).primaryColor, size: 18),
-                  const SizedBox(width: 10),
-                  const Text("Full Transcription", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-                  const Spacer(),
-                  TranscribeAction(sermonId: widget.sermon.id, onSeek: _seekTo),
-                  const SizedBox(width: 4),
-                  TextButton(
-                    onPressed: () => _showFullTranscript(),
-                    child: const Text("VIEW FULL", style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                  Expanded(
+                    child: Text(
+                      'AI summary',
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w800,
+                        color: theme.colorScheme.onSurface,
+                      ),
+                    ),
                   ),
                 ],
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 9),
               Text(
-                _transcriptExcerpt(
-                  ref
-                          .watch(sermonTranscriptProvider(widget.sermon.id))
-                          .value
-                          ?.transcript ??
-                      widget.sermon.transcript,
+                widget.sermon.aiSummary ??
+                    'No AI summary available yet — tap Kael Notes to generate one.',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  fontSize: 12.5,
+                  color: muted,
+                  height: 1.55,
                 ),
+              ),
+              const Divider(height: 26),
+              Row(
+                children: [
+                  Icon(
+                    LucideIcons.fileText,
+                    size: 15,
+                    color: theme.colorScheme.primary,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Full transcription',
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w800,
+                        color: theme.colorScheme.onSurface,
+                      ),
+                    ),
+                  ),
+                  TranscribeAction(sermonId: widget.sermon.id, onSeek: _seekTo),
+                  TextButton(
+                    onPressed: _showFullTranscript,
+                    style: TextButton.styleFrom(
+                      foregroundColor: theme.colorScheme.primary,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      minimumSize: const Size(0, 32),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      textStyle: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    child: const Text('VIEW FULL'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                _transcriptExcerpt(transcript),
                 maxLines: 4,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: Colors.grey, fontSize: 12, fontStyle: FontStyle.italic),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  fontSize: 12,
+                  color: muted,
+                  fontStyle: FontStyle.italic,
+                  height: 1.5,
+                ),
               ),
             ],
           ),
@@ -2033,7 +2566,10 @@ class _SermonPlayerScreenState extends ConsumerState<SermonPlayerScreen> {
               child: SingleChildScrollView(
                 child: Text(
                   widget.sermon.transcript ?? 'No transcription available yet.',
-                  style: const TextStyle(height: 1.8, color: Colors.black87),
+                  style: TextStyle(
+                    height: 1.8,
+                    color: Theme.of(context).colorScheme.onSurface,
+                  ),
                 ),
               ),
             ),

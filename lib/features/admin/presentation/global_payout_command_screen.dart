@@ -111,7 +111,7 @@ class _GlobalPayoutCommandScreenState extends ConsumerState<GlobalPayoutCommandS
       await _loadRequests();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text("Lipila Payout Successful. Ref: ${result['reference']}"), backgroundColor: Colors.green),
+          SnackBar(content: Text("Lenco Payout Successful. Ref: ${result['reference']}"), backgroundColor: Colors.green),
         );
       }
     } else {

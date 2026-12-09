@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
@@ -5,7 +6,9 @@ import 'package:church_on_app/core/services/r2_service.dart';
 import 'package:church_on_app/core/widgets/app_image.dart';
 import 'package:church_on_app/core/widgets/kael_explain_sheet.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:universal_io/io.dart';
+import '../../../core/widgets/media_source_picker.dart';
 import '../data/social_service.dart';
 import '../data/testimony_service.dart';
 import '../data/prayer_service.dart';
@@ -19,40 +22,209 @@ class CreateSocialPostScreen extends ConsumerStatefulWidget {
   ConsumerState<CreateSocialPostScreen> createState() => _CreateSocialPostScreenState();
 }
 
+class _PickedImage {
+  final Uint8List? bytes;
+  final String name;
+
+  /// Already-hosted image URL (paste-URL mode) — used directly, no upload.
+  final String? url;
+  const _PickedImage({this.bytes, required this.name, this.url});
+}
+
+/// Single video/audio attachment for a post (images use [_PickedImage] list).
+class _ComposerMedia {
+  final MediaKind kind;
+  final Uint8List? bytes;
+  final String? path;
+  final String name;
+
+  /// Already-hosted URL (paste-URL mode).
+  final String? url;
+  const _ComposerMedia({
+    required this.kind,
+    this.bytes,
+    this.path,
+    required this.name,
+    this.url,
+  });
+}
+
 class _CreateSocialPostScreenState extends ConsumerState<CreateSocialPostScreen> {
   final TextEditingController _controller = TextEditingController();
   bool _isPosting = false;
-  List<File> _selectedImages = [];
-  String _postType = "Social"; // "Social", "Testimony", "Prayer" — Daily Verse is now auto from bible_books/R2
+  List<_PickedImage> _selectedImages = [];
+  _ComposerMedia? _media;
+  String _postType = "Social"; // Social, Testimony, Prayer
+
+  void _setMedia(_ComposerMedia media) {
+    setState(() {
+      _media = media;
+      _selectedImages = [];
+    });
+  }
+
+  Future<void> _pickMediaFile(MediaKind kind) async {
+    try {
+      final result = await FilePicker.pickFiles(
+        type: kind == MediaKind.video ? FileType.video : FileType.audio,
+        withData: true,
+      );
+      final f = result?.files.single;
+      if (f == null) return;
+      if (!mounted) return;
+      _setMedia(_ComposerMedia(
+        kind: kind,
+        bytes: f.bytes,
+        path: (!kIsWeb && (f.path ?? '').isNotEmpty) ? f.path : null,
+        name: f.name,
+      ));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Could not pick media: $e')));
+    }
+  }
+
+  Future<void> _pickFromUrl(MediaKind kind) async {
+    final url = await showMediaSourceSheet(
+      context,
+      title: kind == MediaKind.video
+          ? 'Post video'
+          : kind == MediaKind.audio
+              ? 'Post audio'
+              : 'Post image',
+      folder: 'social',
+      allowImage: kind == MediaKind.image || kind == MediaKind.file,
+      allowVideo: kind == MediaKind.video || kind == MediaKind.file,
+      allowAudio: kind == MediaKind.audio || kind == MediaKind.file,
+    );
+    if (url == null || !mounted) return;
+    final effectiveKind =
+        kind == MediaKind.file ? mediaKindForUrl(url) : kind;
+    if (effectiveKind == MediaKind.image) {
+      setState(() {
+        _media = null;
+        _selectedImages = [
+          ..._selectedImages,
+          _PickedImage(name: _urlFileName(url), url: url),
+        ];
+      });
+    } else if (effectiveKind == MediaKind.video ||
+        effectiveKind == MediaKind.audio) {
+      _setMedia(
+        _ComposerMedia(kind: effectiveKind, name: _urlFileName(url), url: url),
+      );
+    }
+  }
+
+  String _urlFileName(String url) =>
+      Uri.tryParse(url)?.pathSegments.lastOrNull ?? 'media';
+
+  Future<String?> _resolveComposerMedia() async {
+    final media = _media;
+    if (media == null) return null;
+    if (media.url != null) return media.url;
+    final r2 = ref.read(r2ServiceProvider);
+    final ext = media.name.contains('.')
+        ? media.name.split('.').last.toLowerCase()
+        : (media.kind == MediaKind.video ? 'mp4' : 'mp3');
+    final path =
+        'social/post_${DateTime.now().millisecondsSinceEpoch}.$ext';
+    if (media.path != null) {
+      // Streamed from disk — no whole-file RAM buffer for phone videos.
+      return r2.uploadLargeFile(File(media.path!), path);
+    }
+    final bytes = media.bytes;
+    if (bytes == null) return null;
+    final limit = media.kind == MediaKind.video
+        ? 100 * 1024 * 1024
+        : 64 * 1024 * 1024;
+    if (bytes.length > limit) {
+      throw Exception(
+        media.kind == MediaKind.video
+            ? 'Video exceeds the 100MB limit'
+            : 'Audio exceeds the 64MB limit',
+      );
+    }
+    final ctype = switch (ext) {
+      'mov' => 'video/quicktime',
+      'webm' => 'video/webm',
+      'mp4' || 'm4v' => 'video/mp4',
+      'wav' => 'audio/wav',
+      'ogg' => 'audio/ogg',
+      'aac' => 'audio/aac',
+      'm4a' => 'audio/mp4',
+      _ => media.kind == MediaKind.video ? 'video/mp4' : 'audio/mpeg',
+    };
+    return r2.uploadBytes(bytes, path, contentType: ctype);
+  }
 
   Future<void> _pickImages(ImageSource source) async {
     final picker = ImagePicker();
-    if (source == ImageSource.camera) {
-      final picked = await picker.pickImage(source: source, imageQuality: 70, maxWidth: 1080, maxHeight: 1080);
-      if (picked != null) {
-        setState(() => _selectedImages = [File(picked.path)]);
+    try {
+      if (source == ImageSource.camera) {
+        final picked = await picker.pickImage(source: source, imageQuality: 70, maxWidth: 1080, maxHeight: 1080);
+        if (picked != null) {
+          final bytes = await picked.readAsBytes();
+          if (!mounted) return;
+          setState(() => _selectedImages = [_PickedImage(bytes: bytes, name: picked.name)]);
+        }
+      } else {
+        final picked = await picker.pickMultiImage(imageQuality: 70);
+        if (picked.isNotEmpty) {
+          final images = <_PickedImage>[];
+          for (final p in picked) {
+            images.add(_PickedImage(bytes: await p.readAsBytes(), name: p.name));
+          }
+          if (!mounted) return;
+          setState(() => _selectedImages = images);
+        }
       }
-    } else {
-      final picked = await picker.pickMultiImage(imageQuality: 70);
-      if (picked.isNotEmpty) {
-        setState(() => _selectedImages = picked.map((p) => File(p.path)).toList());
-      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not pick image: $e')));
     }
   }
 
   Future<void> _handlePost() async {
-    if (_controller.text.trim().isEmpty && _selectedImages.isEmpty) return;
+    if (_controller.text.trim().isEmpty &&
+        _selectedImages.isEmpty &&
+        _media == null) {
+      return;
+    }
     setState(() => _isPosting = true);
-    
+
     try {
       List<String> uploadedUrls = [];
+      String? singleMediaUrl;
+      String? singleMediaType;
+
+      if (_media != null) {
+        if (_postType != 'Social') {
+          throw Exception(
+            'Video/audio attachments are for Church Social posts — switch the post type or remove the media.',
+          );
+        }
+        singleMediaUrl = await _resolveComposerMedia();
+        if (singleMediaUrl == null) {
+          throw Exception(
+            R2Service.lastError ?? 'Media upload failed. Please retry.',
+          );
+        }
+        singleMediaType = _media!.kind.name;
+      }
 
       if (_selectedImages.isNotEmpty) {
         final r2 = ref.read(r2ServiceProvider);
         int uploadFailed = 0;
         for (final image in _selectedImages) {
-          final fileName = "social_${DateTime.now().millisecondsSinceEpoch}_${uploadedUrls.length}.jpg";
-          final url = await r2.uploadFile(image, "social/$fileName");
+          if (image.url != null) {
+            uploadedUrls.add(image.url!);
+            continue;
+          }
+          final ext = image.name.contains('.') ? image.name.split('.').last.toLowerCase() : 'jpg';
+          final fileName = "social_${DateTime.now().millisecondsSinceEpoch}_${uploadedUrls.length}.$ext";
+          final url = await r2.uploadBytes(image.bytes!, "social/$fileName", contentType: 'image/${ext == "jpg" ? "jpeg" : ext}');
           if (url != null) {
             uploadedUrls.add(url);
           } else {
@@ -69,13 +241,15 @@ class _CreateSocialPostScreenState extends ConsumerState<CreateSocialPostScreen>
         }
       }
 
-      final mediaUrl = uploadedUrls.isNotEmpty ? uploadedUrls.first : null;
+      final mediaUrl = singleMediaUrl ??
+          (uploadedUrls.isNotEmpty ? uploadedUrls.first : null);
       if (_postType == "Social") {
         await ref.read(socialServiceProvider).createPost(
           content: _controller.text,
           mediaUrl: mediaUrl,
           images: uploadedUrls,
-          mediaType: uploadedUrls.isNotEmpty ? 'image' : 'text',
+          mediaType: singleMediaType ??
+              (uploadedUrls.isNotEmpty ? 'image' : 'text'),
         );
         ref.invalidate(socialPostsProvider);
       } else if (_postType == "Testimony") {
@@ -278,6 +452,60 @@ class _CreateSocialPostScreenState extends ConsumerState<CreateSocialPostScreen>
               ),
             ),
             const Divider(height: 30),
+            if (_media != null) ...[
+              Container(
+                margin: const EdgeInsets.only(bottom: 12),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: Colors.grey.shade300),
+                ),
+                child: Stack(
+                  children: [
+                    _media!.url != null
+                        ? MediaPreview(url: _media!.url!, height: 150)
+                        : SizedBox(
+                            height: 90,
+                            child: Center(
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    _media!.kind == MediaKind.video
+                                        ? LucideIcons.film
+                                        : LucideIcons.music,
+                                    size: 26,
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Flexible(
+                                    child: Text(
+                                      _media!.name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                    Positioned(
+                      top: 6,
+                      right: 6,
+                      child: GestureDetector(
+                        onTap: () => setState(() => _media = null),
+                        child: Container(
+                          padding: const EdgeInsets.all(4),
+                          decoration: const BoxDecoration(
+                            color: Colors.black54,
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(Icons.close, color: Colors.white, size: 14),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             if (_selectedImages.isNotEmpty)
               SizedBox(
                 height: 120,
@@ -295,8 +523,24 @@ class _CreateSocialPostScreenState extends ConsumerState<CreateSocialPostScreen>
                               margin: const EdgeInsets.only(right: 8),
                               decoration: BoxDecoration(
                                 borderRadius: BorderRadius.circular(12),
-                                image: DecorationImage(image: FileImage(_selectedImages[index]), fit: BoxFit.cover),
+                                image: _selectedImages[index].url == null
+                                    ? DecorationImage(
+                                        image: MemoryImage(
+                                          _selectedImages[index].bytes!,
+                                        ),
+                                        fit: BoxFit.cover,
+                                      )
+                                    : null,
                               ),
+                              clipBehavior: Clip.antiAlias,
+                              child: _selectedImages[index].url != null
+                                  ? AppImage(
+                                      _selectedImages[index].url!,
+                                      width: 120,
+                                      height: 120,
+                                      fit: BoxFit.cover,
+                                    )
+                                  : null,
                             ),
                             Positioned(
                               top: 4, right: 12,
@@ -345,6 +589,9 @@ class _CreateSocialPostScreenState extends ConsumerState<CreateSocialPostScreen>
                 children: [
                   IconButton(icon: Icon(LucideIcons.camera, color: Theme.of(context).primaryColor), onPressed: () => _pickImages(ImageSource.camera)),
                   IconButton(icon: const Icon(LucideIcons.image, color: Colors.green), onPressed: () => _pickImages(ImageSource.gallery)),
+                  IconButton(icon: const Icon(LucideIcons.video, color: Colors.deepPurple), tooltip: 'Add video', onPressed: () => _pickMediaFile(MediaKind.video)),
+                  IconButton(icon: const Icon(LucideIcons.music, color: Colors.teal), tooltip: 'Add audio', onPressed: () => _pickMediaFile(MediaKind.audio)),
+                  IconButton(icon: const Icon(LucideIcons.link2, color: Colors.blueGrey), tooltip: 'Add media URL', onPressed: () => _pickFromUrl(MediaKind.file)),
                   IconButton(icon: const Icon(LucideIcons.mapPin, color: Colors.red), onPressed: () {
                     ScaffoldMessenger.of(context).showSnackBar(
                       const SnackBar(content: Text("Location tag coming soon"), duration: Duration(seconds: 2)),

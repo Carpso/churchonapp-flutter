@@ -92,7 +92,7 @@ function resolveCredentials(opts) {
   // NOTE: VITE_R2_BUCKET_NAME from the sibling churchonapp/.env is
   // choa-sermons-vault (the MEDIA bucket) — never honour it here or every
   // map upload silently lands behind media.churchonapp.com instead of
-  // maps.churchonapp.com. Only an explicit --bucket or R2_BUCKET can override.
+  // maps.carpsosolutions.store. Only an explicit --bucket or R2_BUCKET can override.
   const bucket = opts.bucket || process.env.R2_BUCKET || DEFAULT_BUCKET;
 
   if (!accountId || !accessKeyId || !secretAccessKey) {
@@ -491,7 +491,7 @@ async function main() {
         if (!quiet) {
           console.log(
             `[r2-put] Uploaded ${formatBytes(stat.size)} in ${secs}s ` +
-              `(${mbps} MB/s) -> https://maps.churchonapp.com/${key}`
+              `(${mbps} MB/s) -> https://maps.carpsosolutions.store/${key}`
           );
         }
         process.exit(0);

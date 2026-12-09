@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:church_on_app/core/widgets/error_retry_widget.dart';
 import 'package:church_on_app/core/widgets/shimmer_loader.dart';
 import 'package:church_on_app/core/widgets/app_image.dart';
+import 'package:church_on_app/core/widgets/kael_explain_sheet.dart';
 import '../data/prayer_service.dart';
 import 'package:intl/intl.dart';
 
@@ -213,7 +214,20 @@ class _AddRequestSheetState extends ConsumerState<_AddRequestSheet> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Text("Share Prayer Request", style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 15),
+          const SizedBox(height: 4),
+          KaelDraftButton(
+            title: 'Kael AI prayer draft',
+            prompt:
+                'Write a sincere, faith-filled prayer request for a church prayer wall'
+                '${_controller.text.trim().isEmpty ? '' : ' about "${_controller.text.trim()}"'}. '
+                'Keep it under 200 characters, humble and specific, no preamble, '
+                'no Scripture citation, and do not promise an outcome.',
+            onInsert: (text) {
+              _controller.text = text;
+              setState(() {});
+            },
+          ),
+          const SizedBox(height: 11),
           TextField(
             controller: _controller,
             maxLines: 4,
@@ -249,7 +263,7 @@ class _AddRequestSheetState extends ConsumerState<_AddRequestSheet> {
                 );
                 if (!context.mounted) return;
                 Navigator.pop(context);
-                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Request added to the wall! 🙌")));
+                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Request added to the wall!")));
               } catch (e) {
                 if (context.mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Failed to post: $e")));
@@ -258,10 +272,11 @@ class _AddRequestSheetState extends ConsumerState<_AddRequestSheet> {
             },
             style: ElevatedButton.styleFrom(
               backgroundColor: Theme.of(context).primaryColor,
+              foregroundColor: Colors.black,
               minimumSize: const Size(double.infinity, 55),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15)),
             ),
-            child: const Text("POST REQUEST"),
+            child: const Text("POST REQUEST", style: TextStyle(fontWeight: FontWeight.bold)),
           ),
         ],
       ),

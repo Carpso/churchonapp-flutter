@@ -329,7 +329,7 @@ class NotificationService {
 
       if (payload == null || payload.isEmpty) return;
 
-      // Handle Deep Link URLs (e.g., https://churchonapp.pages.dev/events/123 or coa://wallet)
+      // Handle Deep Link URLs (e.g., https://churchonapp.carpsosolutions.store/events/123 or coa://wallet)
       if (payload.startsWith('http://') || payload.startsWith('https://')) {
         final uri = Uri.parse(payload);
         GoRouter.of(context).go(uri.path);
@@ -998,6 +998,32 @@ class NotificationService {
     }
   }
 
+  Future<bool> _isChannelEnabled(String channelId) async {
+    final uid = _client.auth.currentUser?.id;
+    if (uid == null) return true;
+    final now = DateTime.now();
+    if (_prefCacheAt == null || now.difference(_prefCacheAt!) > _prefCacheTtl) {
+      try {
+        final rows = await _client
+            .from('notification_preferences')
+            .select('channel_id, enabled')
+            .eq('user_id', uid);
+        _prefCache
+          ..clear()
+          ..addEntries((rows as List).map((r) => MapEntry(
+                (r['channel_id'] ?? '').toString(),
+                r['enabled'] != false,
+              )));
+        _prefCacheAt = now;
+      } catch (e) {
+        debugPrint('[Notif] pref load failed: $e');
+        _prefCacheAt = now; // avoid hammering on error
+      }
+    }
+    // Default ON when the member never saved a row for this channel.
+    return _prefCache[channelId] ?? true;
+  }
+
   // ── Generic show helper ────────────────────────────────────────────────────
   Future<void> _show({
     required int id,
@@ -1015,6 +1041,9 @@ class NotificationService {
     final key = contentKey(channelId, title, body);
     if (isDuplicate(key)) return;
     markShown(key);
+
+    // Respect the member's notification preference. Missing row = enabled.
+    if (!await _isChannelEnabled(channelId)) return;
 
     // 2. Burst coalescing: queue per channel, flush in batches. When FCM
     // delivers a backlog of queued pushes after the device comes back online,
@@ -1034,6 +1063,18 @@ class NotificationService {
   final Map<String, List<_PendingNotification>> _pending = {};
   Timer? _flushTimer;
   bool _flushScheduled = false;
+
+  // Notification preference cache (channelId -> enabled). The toggles are stored
+  // in `notification_preferences`; without this check local realtime alerts would
+  // ignore a member's "off" choice even after the push sender respects it.
+  final Map<String, bool> _prefCache = {};
+  DateTime? _prefCacheAt;
+  static const Duration _prefCacheTtl = Duration(minutes: 2);
+
+  void clearPreferenceCache() {
+    _prefCache.clear();
+    _prefCacheAt = null;
+  }
 
   void _scheduleFlush() {
     if (_flushScheduled) return;

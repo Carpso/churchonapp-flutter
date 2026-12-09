@@ -6,6 +6,7 @@ import 'package:church_on_app/core/widgets/church_map.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:church_on_app/core/utils/location_permission_helper.dart';
 import 'package:go_router/go_router.dart';
 import 'package:church_on_app/core/services/tenant_service.dart';
 import 'package:church_on_app/features/connect/presentation/audio_call_screen.dart';
@@ -34,20 +35,23 @@ class _WeatherMapsScreenState extends ConsumerState<WeatherMapsScreen> {
   Future<void> _fetchUserPosition() async {
     setState(() => _locating = true);
     try {
-      var permission = await Geolocator.checkPermission();
-      if (permission == LocationPermission.denied) {
-        permission = await Geolocator.requestPermission();
-      }
-      if (permission == LocationPermission.whileInUse || permission == LocationPermission.always) {
-        final pos = await Geolocator.getCurrentPosition();
-        if (mounted) {
-          setState(() {
-            _userPosition = LatLng(pos.latitude, pos.longitude);
-            _locating = false;
-          });
-        }
+      if (!mounted) return;
+      final allowed = await LocationPermissionHelper.showDisclosureIfNeeded(
+        context,
+        purpose: 'showing local weather for your current area',
+      );
+      if (!allowed) {
+        if (mounted) setState(() => _locating = false);
         return;
       }
+      final pos = await Geolocator.getCurrentPosition();
+      if (mounted) {
+        setState(() {
+          _userPosition = LatLng(pos.latitude, pos.longitude);
+          _locating = false;
+        });
+      }
+      return;
     } catch (e) {
       debugPrint('WeatherMaps: location fetch failed: $e');
     }
@@ -107,11 +111,21 @@ class _WeatherMapsScreenState extends ConsumerState<WeatherMapsScreen> {
                         fontSize: 18,
                       ),
                     ),
-                    IconButton(
-                      icon: const Icon(LucideIcons.refreshCw, color: Colors.white, size: 20),
-                      onPressed: () {
-                        ref.read(weatherRefreshProvider.notifier).refresh();
-                      },
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          icon: const Icon(LucideIcons.bellRing, color: Colors.white, size: 20),
+                          tooltip: 'Weather alerts',
+                          onPressed: () => context.push('/weather-alerts'),
+                        ),
+                        IconButton(
+                          icon: const Icon(LucideIcons.refreshCw, color: Colors.white, size: 20),
+                          onPressed: () {
+                            ref.read(weatherRefreshProvider.notifier).refresh();
+                          },
+                        ),
+                      ],
                     ),
                   ],
                 ),
@@ -196,27 +210,7 @@ class _WeatherMapsScreenState extends ConsumerState<WeatherMapsScreen> {
                       ? _buildEmptyState("No buses running")
                       : _buildBusTrackingSection(context, buses, ref),
                   loading: () => _buildBusShimmer(),
-                  error: (e, _) => _buildBusTrackingSection(context, [
-                    BusInfo(
-                      id: 'default',
-                      name: 'Bus #4',
-                      route: 'Great East Road',
-                      eta: '--',
-                      nextStop: '--',
-                      stops: const [
-                        BusStop(name: 'Stop A', position: LatLng(-15.3850, 28.3200)),
-                        BusStop(name: 'Stop B', position: LatLng(-15.3900, 28.3250)),
-                        BusStop(name: 'Stop C', position: LatLng(-15.3950, 28.3300)),
-                      ],
-                      path: const [
-                        LatLng(-15.3850, 28.3200),
-                        LatLng(-15.3870, 28.3220),
-                        LatLng(-15.3900, 28.3250),
-                        LatLng(-15.3930, 28.3280),
-                        LatLng(-15.3950, 28.3300),
-                      ],
-                    ),
-                  ], ref),
+                  error: (e, _) => _buildEmptyState("Bus tracking unavailable right now"),
                 ),
                 const SizedBox(height: 30),
                 const Text(
@@ -303,7 +297,9 @@ class _WeatherMapsScreenState extends ConsumerState<WeatherMapsScreen> {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    "Updated Just Now",
+                    weather.isFallback
+                        ? "Offline estimate (no live reading)"
+                        : "Updated ${TimeOfDay.now().format(context)}",
                     style: TextStyle(color: weather.theme.subtextColor, fontSize: 12),
                   ),
                 ],
@@ -564,6 +560,7 @@ class _WeatherMapsScreenState extends ConsumerState<WeatherMapsScreen> {
       windSpeed: 12,
       precipitation: 5,
       weatherCode: 0,
+      isFallback: true,
     ));
   }
 
@@ -822,7 +819,7 @@ class _WeatherMapsScreenState extends ConsumerState<WeatherMapsScreen> {
         final profile = await Supabase.instance.client
             .from('profiles')
             .select('id')
-            .eq('phone', phone)
+            .eq('phone_number', phone)
             .maybeSingle();
         driverId = profile?['id'] as String?;
       } catch (_) {}
@@ -930,6 +927,14 @@ class _WeatherMapsScreenState extends ConsumerState<WeatherMapsScreen> {
           ),
         ),
         const SizedBox(height: 15),
+        if (alerts.isEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 4, bottom: 8),
+            child: Text(
+              'No active traffic alerts right now.',
+              style: TextStyle(color: Colors.white.withValues(alpha: 0.8), fontSize: 12),
+            ),
+          ),
         ...activeAlerts.map((a) {
           final color = a.severity == 'high' ? Colors.red : a.severity == 'medium' ? Colors.orange : Colors.green;
           final icon = a.severity == 'high' ? LucideIcons.alertTriangle : a.severity == 'medium' ? LucideIcons.trendingUp : LucideIcons.checkCircle;

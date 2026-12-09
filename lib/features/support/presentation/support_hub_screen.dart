@@ -262,7 +262,7 @@ class _SupportHubScreenState extends ConsumerState<SupportHubScreen> {
               "Go to Profile > Wallet and tap BUY CC.",
               "Choose a coin package (100 CC = K10 up to 2500 CC = K150).",
               "Select your payment method: MTN MoMo, Airtel Money, or Card.",
-              "Complete the payment via the secure Lipila gateway.",
+              "Complete the payment via the secure Lenco gateway.",
               "Coins are credited instantly to your balance."
             ],
             actionLabel: "Buy Coins",

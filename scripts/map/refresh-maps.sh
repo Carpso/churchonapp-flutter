@@ -72,17 +72,17 @@ node -e '
     generated_at: new Date().toISOString(),
     date_stamp: stamp,
     bucket: "church-on-app-maps",
-    base_url: "https://maps.churchonapp.com/",
+    base_url: "https://maps.carpsosolutions.store/",
     sources: (report.sources || []).map((s) => {
       // Dated snapshot layout written by build-city-tiles: tiles/<stem>/<stamp>.pmtiles
       const dir = s.key.slice(0, s.key.lastIndexOf("/"));
       const stem = s.key.slice(s.key.lastIndexOf("/") + 1).replace(/\.pmtiles$/, "");
       return {
         id: s.id, name: s.name,
-        url: `https://maps.churchonapp.com/${s.key}`,
+        url: `https://maps.carpsosolutions.store/${s.key}`,
         bbox: s.bbox, min_zoom: s.min_zoom, max_zoom: s.max_zoom,
         bytes: s.bytes, key: s.key,
-        dated: `https://maps.churchonapp.com/${dir}/${stem}/${stamp}.pmtiles`,
+        dated: `https://maps.carpsosolutions.store/${dir}/${stem}/${stamp}.pmtiles`,
         built_at: s.built_at,
       };
     }),
@@ -94,7 +94,7 @@ node -e '
 if [[ $SkipUpload -eq 0 ]]; then
   command -v node >/dev/null || { echo "node is required" >&2; exit 1; }
   node "$R2PUT" "$ManifestPath" "$KeyPrefix/$ManifestKey"
-  echo "  remote: https://maps.churchonapp.com/$KeyPrefix/$ManifestKey"
+  echo "  remote: https://maps.carpsosolutions.store/$KeyPrefix/$ManifestKey"
 else
   echo "  upload skipped (--skip-upload)"
 fi

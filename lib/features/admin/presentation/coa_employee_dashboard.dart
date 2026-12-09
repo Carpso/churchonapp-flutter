@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import '../../../core/widgets/app_image.dart';
 import '../../../core/providers/profile_provider.dart';
 import '../../../core/widgets/app_error_view.dart';
+import '../../../core/widgets/premium_ui.dart';
 import '../../../core/services/coa_payment_service.dart';
 import '../../../core/services/plan_service.dart';
 import '../../../core/config/fee_config.dart';
@@ -332,89 +333,62 @@ class _CoaEmployeeDashboardState extends ConsumerState<CoaEmployeeDashboard> {
   }
 
   Widget _buildWelcomeHeader(ThemeData theme, UserProfile profile) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [
-            theme.colorScheme.primary,
-            theme.colorScheme.primary.withValues(alpha: 0.8),
-          ],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
+    final pendingTotal = _pendingChurches.length + _pendingPayments.length + _pendingCoaPayments.length;
+    return PremiumHero(
+      badge: '${profile.role.replaceAll('_', ' ')} workspace',
+      title: profile.name,
+      subtitle: 'Church On App operations \u00b7 approve churches, clear payments, keep the network healthy.',
+      leading: Container(
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          border: Border.all(color: Colors.white.withValues(alpha: 0.7), width: 2),
         ),
-        borderRadius: BorderRadius.circular(24),
-        boxShadow: [
-          BoxShadow(
-            color: theme.colorScheme.primary.withValues(alpha: 0.2),
-            blurRadius: 16,
-            offset: const Offset(0, 8),
-          ),
-        ],
+        child: CircleAvatar(
+          radius: 27,
+          backgroundColor: Colors.white.withValues(alpha: 0.35),
+          child: profile.avatarUrl != null && profile.avatarUrl!.isNotEmpty
+              ? ClipOval(
+                  child: AppImage(
+                    profile.avatarUrl!,
+                    width: 54,
+                    height: 54,
+                    fit: BoxFit.cover,
+                  ),
+                )
+              : const Icon(LucideIcons.shieldCheck, size: 22, color: Color(0xFF1F1B00)),
+        ),
       ),
-      child: Row(
+      actions: [
+        PremiumHeroAction(
+          icon: LucideIcons.refreshCw,
+          tooltip: 'Refresh console',
+          busy: _statsLoading,
+          onPressed: _statsLoading ? null : _loadStats,
+        ),
+      ],
+      footer: Row(
         children: [
-          Container(
-            padding: const EdgeInsets.all(3),
-            decoration: BoxDecoration(
-              color: theme.colorScheme.onPrimary.withValues(alpha: 0.1),
-              shape: BoxShape.circle,
-            ),
-            child: CircleAvatar(
-              radius: 28,
-              backgroundColor: theme.colorScheme.onPrimary.withValues(alpha: 0.05),
-              child: profile.avatarUrl != null && profile.avatarUrl!.isNotEmpty
-                  ? ClipOval(child: AppImage(profile.avatarUrl!, width: 56, height: 56, fit: BoxFit.cover))
-                  : Icon(LucideIcons.user, size: 24, color: theme.colorScheme.onPrimary),
+          Expanded(
+            child: PremiumHeroStat(
+              value: pendingTotal.toString(),
+              label: 'Awaiting you',
+              icon: LucideIcons.clock,
             ),
           ),
-          const SizedBox(width: 16),
+          const SizedBox(width: 8),
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  "Welcome back,",
-                  style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.8),
-                    fontSize: 12,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-                Text(
-                  profile.name,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 20,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(LucideIcons.shieldCheck, color: Colors.amber, size: 12),
-                      const SizedBox(width: 4),
-                      Text(
-                        profile.role.toUpperCase(),
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w900,
-                          letterSpacing: 0.8,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
+            child: PremiumHeroStat(
+              value: _activeTenantsCount.toString(),
+              label: 'Live churches',
+              icon: LucideIcons.church,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: PremiumHeroStat(
+              value: 'K${_totalPlatformRevenue.toStringAsFixed(0)}',
+              label: 'Revenue',
+              icon: LucideIcons.banknote,
             ),
           ),
         ],
@@ -453,45 +427,72 @@ Widget _buildScreen(UserProfile profile) {
         onRefresh: _refresh,
         child: SingleChildScrollView(
           physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.all(25),
+          padding: const EdgeInsets.only(top: 8, bottom: 40),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               _buildWelcomeHeader(theme, profile),
-              const SizedBox(height: 25),
+              const SizedBox(height: 4),
               _buildStatCards(),
-              const SizedBox(height: 35),
-              const Text("Pending Church Registrations", style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-              const SizedBox(height: 15),
-              _buildPendingApprovals(),
-              const SizedBox(height: 35),
-              const Text("Pending Subscription Payments", style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-              const SizedBox(height: 15),
-              _buildPendingPayments(),
-              const SizedBox(height: 35),
-              const Text("Pending COA Service Payments", style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-              const SizedBox(height: 15),
-              _buildPendingCoaPayments(profile),
-              const SizedBox(height: 35),
-              const Text("Platform Actions", style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-              const SizedBox(height: 15),
-              _buildAction(LucideIcons.userCheck, "Role Approvals", "Approve or elevate user roles", theme.primaryColor, () {
-                context.push('/role-approvals');
-              }),
-              _buildAction(LucideIcons.mapPin, "Expansion Leads", "Churches requesting to be added next", Colors.amber, () {
-                context.push('/expansion-leads');
-              }),
-              _buildAction(LucideIcons.penTool, "Writer Approvals", "Approve writer applications", theme.primaryColor, () {
-                context.push('/writer-approvals');
-              }),
-              _buildAction(LucideIcons.car, "Carpso Driver Approvals", "Approve driver applications for Carpso Ride", theme.primaryColor, () {
-                context.push('/carpso-approval');
-              }),
-              _buildAction(LucideIcons.scrollText, "Audit Log", "View admin actions and changes", Colors.orange, () => _showAuditLog()),
-              _buildAction(LucideIcons.lifeBuoy, "Resolution Hub", "Respond to tickets, disputes & error reports", Colors.redAccent, () {
-                Navigator.push(context, MaterialPageRoute(builder: (_) => const ResolutionHubScreen()));
-              }),
-const SizedBox(height: 40),
+              const PremiumSectionHeader(
+                title: 'Pending church registrations',
+                subtitle: 'New churches waiting for verification',
+                icon: LucideIcons.church,
+                padding: EdgeInsets.fromLTRB(20, 26, 20, 10),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: _buildPendingApprovals(),
+              ),
+              const PremiumSectionHeader(
+                title: 'Subscription payments',
+                subtitle: 'Proof-of-payment submitted by churches',
+                icon: LucideIcons.creditCard,
+                padding: EdgeInsets.fromLTRB(20, 24, 20, 10),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: _buildPendingPayments(),
+              ),
+              const PremiumSectionHeader(
+                title: 'COA service payments',
+                subtitle: 'Collection anchors awaiting settlement',
+                icon: LucideIcons.receipt,
+                padding: EdgeInsets.fromLTRB(20, 24, 20, 10),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: _buildPendingCoaPayments(profile),
+              ),
+              const PremiumSectionHeader(
+                title: 'Platform actions',
+                subtitle: 'Everything your team can run from here',
+                icon: LucideIcons.zap,
+                padding: EdgeInsets.fromLTRB(20, 24, 20, 6),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: Column(
+                  children: [
+                    _buildAction(LucideIcons.userCheck, "Role Approvals", "Approve or elevate user roles", theme.primaryColor, () {
+                      context.push('/role-approvals');
+                    }),
+                    _buildAction(LucideIcons.mapPin, "Expansion Leads", "Churches requesting to be added next", Colors.amber, () {
+                      context.push('/expansion-leads');
+                    }),
+                    _buildAction(LucideIcons.penTool, "Writer Approvals", "Approve writer applications", theme.primaryColor, () {
+                      context.push('/writer-approvals');
+                    }),
+                    _buildAction(LucideIcons.car, "Carpso Driver Approvals", "Approve driver applications for Carpso Ride", theme.primaryColor, () {
+                      context.push('/carpso-approval');
+                    }),
+                    _buildAction(LucideIcons.scrollText, "Audit Log", "View admin actions and changes", Colors.orange, () => _showAuditLog()),
+                    _buildAction(LucideIcons.lifeBuoy, "Resolution Hub", "Respond to tickets, disputes & error reports", Colors.redAccent, () {
+                      Navigator.push(context, MaterialPageRoute(builder: (_) => const ResolutionHubScreen()));
+                    }),
+                  ],
+                ),
+              ),
             ],
           ),
         ),
@@ -502,20 +503,37 @@ const SizedBox(height: 40),
   Widget _buildStatCards() {
     final theme = Theme.of(context);
     if (_statsLoading) {
-      return Center(child: Padding(padding: const EdgeInsets.symmetric(vertical: 20), child: const _CoaShimmerPlaceholder()));
+      return const Center(child: Padding(padding: EdgeInsets.symmetric(vertical: 20), child: _CoaShimmerPlaceholder()));
     }
-    return Column(
-      children: [
-        Row(
-          children: [
-            _buildStatItem("Active Tenants", _activeTenantsCount.toString(), LucideIcons.building, theme.primaryColor),
-            const SizedBox(width: 15),
-            _buildStatItem("Total Users", _totalUsersCount.toString(), LucideIcons.users, Colors.green),
-          ],
-        ),
-        const SizedBox(height: 16),
-        _buildFeeBreakdownCard(theme),
-      ],
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: PremiumStatCard(
+                  label: 'Active Tenants',
+                  value: _activeTenantsCount.toString(),
+                  icon: LucideIcons.building,
+                  color: theme.primaryColor,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: PremiumStatCard(
+                  label: 'Total Users',
+                  value: _totalUsersCount.toString(),
+                  icon: LucideIcons.users,
+                  color: const Color(0xFF059669),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          _buildFeeBreakdownCard(theme),
+        ],
+      ),
     );
   }
 
@@ -566,13 +584,13 @@ const SizedBox(height: 40),
                   children: [
                     _feeRow("COA Fee (${(fees.coaFeePercent * 100).toStringAsFixed(1)}%)", "1% of every transaction", Colors.greenAccent, theme),
                     const SizedBox(height: 8),
-                    _feeRow("Lipila MoMo (${(fees.momoFeePercent * 100).toStringAsFixed(1)}%)", "Mobile money processing fee", theme.primaryColor.withValues(alpha: 0.8), theme),
+                    _feeRow("Lenco MoMo (${(fees.momoFeePercent * 100).toStringAsFixed(1)}%)", "Mobile money processing fee", theme.primaryColor.withValues(alpha: 0.8), theme),
                     const SizedBox(height: 8),
-                    _feeRow("Lipila Card (${(fees.cardFeePercent * 100).toStringAsFixed(1)}%)", "Card processing fee", theme.primaryColor.withValues(alpha: 0.7), theme),
+                    _feeRow("Lenco Card (${(fees.cardFeePercent * 100).toStringAsFixed(1)}%)", "Card processing fee", theme.primaryColor.withValues(alpha: 0.7), theme),
                     const SizedBox(height: 8),
                     _feeRow("Business Cut (${(fees.businessCutPercent * 100).toStringAsFixed(0)}%)", "Deducted from sellers/drivers at settlement", Colors.orangeAccent, theme),
                     const SizedBox(height: 8),
-                    _feeRow("Lipila Disbursement (${(fees.lipilaDisbursementFeePercent * 100).toStringAsFixed(1)}%)", "Deducted from every payout (money out)", theme.primaryColor.withValues(alpha: 0.55), theme),
+                    _feeRow("Lenco Disbursement (${(fees.lipilaDisbursementFeePercent * 100).toStringAsFixed(1)}%)", "Deducted from every payout (money out)", theme.primaryColor.withValues(alpha: 0.55), theme),
                     const SizedBox(height: 8),
                     _feeRow("COA Payout (${(fees.coaPayoutFeePercent * 100).toStringAsFixed(1)}%, min K${fees.minFeeKwacha.toStringAsFixed(0)})", "COA's cut on money out", Colors.amberAccent, theme),
                     const SizedBox(height: 8),
@@ -620,93 +638,13 @@ const SizedBox(height: 40),
     );
   }
 
-  Widget _buildStatItem(String label, String value, IconData icon, Color color) {
-    final theme = Theme.of(context);
-    return Expanded(
-      child: Container(
-        padding: const EdgeInsets.all(20),
-        decoration: BoxDecoration(
-          color: theme.colorScheme.surface,
-          borderRadius: BorderRadius.circular(24),
-          border: Border.all(color: theme.dividerColor),
-          boxShadow: [
-            BoxShadow(
-              color: theme.shadowColor.withValues(alpha: 0.03),
-              blurRadius: 16,
-              offset: const Offset(0, 8),
-            ),
-          ],
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: color.withValues(alpha: 0.1),
-                shape: BoxShape.circle,
-              ),
-              child: Icon(icon, color: color, size: 20),
-            ),
-            const SizedBox(height: 16),
-            Text(value, style: TextStyle(color: theme.colorScheme.onSurface, fontSize: 22, fontWeight: FontWeight.w900)),
-            Text(
-              label,
-              style: TextStyle(
-                color: theme.colorScheme.onSurface.withValues(alpha: 0.5),
-                fontSize: 11,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   Widget _buildAction(IconData icon, String title, String sub, Color color, VoidCallback onTap) {
-    final theme = Theme.of(context);
-    return GestureDetector(
+    return PremiumActionTile(
+      icon: icon,
+      title: title,
+      subtitle: sub,
+      color: color,
       onTap: onTap,
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 12),
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: theme.colorScheme.surface,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: theme.dividerColor),
-          boxShadow: [
-            BoxShadow(
-              color: theme.shadowColor.withValues(alpha: 0.02),
-              blurRadius: 12,
-              offset: const Offset(0, 4),
-            ),
-          ],
-        ),
-        child: Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: color.withValues(alpha: 0.1),
-                borderRadius: BorderRadius.circular(15),
-              ),
-              child: Icon(icon, color: color, size: 20),
-            ),
-            const SizedBox(width: 16),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(title, style: TextStyle(fontWeight: FontWeight.bold, color: theme.colorScheme.onSurface, fontSize: 14)),
-                  Text(sub, style: TextStyle(color: theme.colorScheme.onSurface.withValues(alpha: 0.5), fontSize: 11)),
-                ],
-              ),
-            ),
-            Icon(LucideIcons.chevronRight, color: theme.colorScheme.onSurface.withValues(alpha: 0.3), size: 16),
-          ],
-        ),
-      ),
     );
   }
 
@@ -839,15 +777,14 @@ const SizedBox(height: 40),
   }
 
   Widget _emptyCard(ThemeData theme, String message) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(25),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: theme.colorScheme.onSurface.withValues(alpha: 0.1)),
+    return PremiumCard(
+      padding: EdgeInsets.zero,
+      child: PremiumEmpty(
+        icon: LucideIcons.checkCircle,
+        title: 'All clear',
+        subtitle: message,
+        dense: true,
       ),
-      child: Center(child: Text(message, style: TextStyle(color: theme.colorScheme.onSurface.withValues(alpha: 0.4)))),
     );
   }
 

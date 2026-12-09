@@ -3,6 +3,7 @@ import 'package:lucide_icons/lucide_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:church_on_app/core/widgets/shimmer_loader.dart';
 import 'package:church_on_app/core/widgets/app_image.dart';
+import 'package:church_on_app/core/widgets/kael_explain_sheet.dart';
 import '../data/testimony_service.dart';
 import 'package:intl/intl.dart';
 
@@ -33,7 +34,17 @@ class _TestimoniesScreenState extends ConsumerState<TestimoniesScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Text("Share Your Testimony", style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 15),
+          const SizedBox(height: 4),
+          KaelDraftButton(
+            title: 'Kael AI testimony draft',
+            prompt:
+                'Write a short, genuine Christian testimony for a church feed'
+                '${controller.text.trim().isEmpty ? '' : ' about "${controller.text.trim()}"'}. '
+                'Under 220 characters, first person, grateful and glorifying to God, '
+                'no hashtags, no preamble, and do not invent specific medical or financial details.',
+            onInsert: (text) => controller.text = text,
+          ),
+          const SizedBox(height: 11),
           TextField(
             controller: controller,
             maxLines: 4,
@@ -47,20 +58,31 @@ class _TestimoniesScreenState extends ConsumerState<TestimoniesScreen> {
           const SizedBox(height: 25),
           ElevatedButton(
             onPressed: () async {
-              if (controller.text.isNotEmpty) {
-                await ref.read(testimonyServiceProvider).submitTestimony(controller.text, null);
-                if (mounted) {
-                  Navigator.pop(context);
-                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Testimony shared! To God be the glory! 🙌")));
-                }
+              final text = controller.text.trim();
+              if (text.isEmpty) return;
+              final messenger = ScaffoldMessenger.of(context);
+              final navigator = Navigator.of(context);
+              try {
+                await ref.read(testimonyServiceProvider).submitTestimony(text, null);
+                if (!mounted) return;
+                navigator.pop();
+                messenger.showSnackBar(
+                  const SnackBar(content: Text("Testimony shared! To God be the glory.")),
+                );
+              } catch (e) {
+                if (!mounted) return;
+                messenger.showSnackBar(
+                  SnackBar(content: Text("Could not share testimony: $e")),
+                );
               }
             },
             style: ElevatedButton.styleFrom(
               backgroundColor: Theme.of(context).primaryColor,
+              foregroundColor: Colors.black,
               minimumSize: const Size(double.infinity, 55),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15)),
             ),
-            child: const Text("POST PRAISE REPORT", style: TextStyle(fontWeight: FontWeight.bold, color: Colors.white)),
+            child: const Text("POST PRAISE REPORT", style: TextStyle(fontWeight: FontWeight.bold)),
           ),
         ],
       ),

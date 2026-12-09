@@ -20,10 +20,14 @@ class HomeSubscriptionPaywall extends ConsumerStatefulWidget {
 }
 
 class _HomeSubscriptionPaywallState extends ConsumerState<HomeSubscriptionPaywall> {
-  /// Single remote-config source for the onboarding fee (K500 default,
-  /// editable in Subscription Pricing / Superadmin Hub rates editor).
+  /// Single remote-config source for the onboarding fee.
+  ///
+  /// MANDATORY and floored at K500 — the remote-config value is only allowed to
+  /// move the price UP. The server enforces the same floor
+  /// (`enforce_onboarding_fee_floor`), so a stale/tampered setting can never
+  /// charge less than K500.
   double get _onboardingFee =>
-      widgetRemoteConfig(ref).getDouble('onboarding_fee', 500);
+      widgetRemoteConfig(ref).getDouble('onboarding_fee', 500).clamp(500, 1000000).toDouble();
 
   @override
   Widget build(BuildContext context) {
@@ -122,10 +126,10 @@ class _HomeSubscriptionPaywallState extends ConsumerState<HomeSubscriptionPaywal
     final platinumMonthly = settings?.platinumMonthlyFee ??
         PlanLimits.forPlan(TenantPlan.platinum).monthlyPriceKwacha;
     if (!onboardingPaid && isTrial) {
-      return "Your 30-day Silver trial ends ${widget.tenant.subscriptionEndsAt != null ? 'on ${widget.tenant.subscriptionEndsAt!.toLocal().toString().split(' ')[0]}' : 'soon'}. After trial, pay ${formatKwacha(onboardingFee)} once (setup + onboarding) to unlock 30 days free Platinum — or continue on Silver for free. Installments available.";
+      return "Your 30-day free trial ends ${widget.tenant.subscriptionEndsAt != null ? 'on ${widget.tenant.subscriptionEndsAt!.toLocal().toString().split(' ')[0]}' : 'soon'}. A one-time ${formatKwacha(onboardingFee)} onboarding fee is REQUIRED to keep your church active after the trial — it unlocks 30 days of Platinum (setup, verification and onboarding included). Pay by Mobile Money in the app (installments available).";
     }
     if (!onboardingPaid) {
-      return "Your trial has ended. Pay a one-time setup + onboarding fee of ${formatKwacha(onboardingFee)} to unlock 30 days of Platinum (worth ${formatKwacha(platinumMonthly)}/mo), or continue on the free Silver plan with basic features. Pay in installments if you prefer.";
+      return "Your trial has ended. A one-time onboarding fee of ${formatKwacha(onboardingFee)} is REQUIRED to reactivate your church — it includes setup, verification and 30 days of Platinum (worth ${formatKwacha(platinumMonthly)}/mo). Pay by Mobile Money in the app; you can split it into installments.";
     }
     if (plan == TenantPlan.platinum && !_isAfterPromotion()) {
       return "You're enjoying a free Platinum upgrade after onboarding! This runs until ${_promotionEndStr()}. After that, choose your monthly plan or switch to free Silver.";
@@ -182,6 +186,10 @@ class _HomeSubscriptionPaywallState extends ConsumerState<HomeSubscriptionPaywal
         title: "Onboarding Fee",
         amount: balanceDue > 0 ? balanceDue : fee,
         narration: "Church Onboarding Fee (setup)",
+        // Tags the server-side coa_payments row so the fee reconciles as an
+        // onboarding fee (installments are summed) and ordinary giving never
+        // counts towards it.
+        category: 'onboarding_fee',
         allowInstallments: balanceDue <= 0,
         onPaid: (reference, balance) async {
           final client = Supabase.instance.client;
@@ -211,12 +219,16 @@ class _HomeSubscriptionPaywallState extends ConsumerState<HomeSubscriptionPaywal
   String _promotionEndStr() => PlanLimits.promotionEndDate.toLocal().toString().split(' ')[0];
 }
 
-/// Lipila mobile-money payment sheet used for onboarding fees and paid plans.
+/// Lenco mobile-money payment sheet used for onboarding fees and paid plans.
 /// Supports optional 2-installment splitting (50% now, 50% due later).
 class _LipilaSubscriptionSheet extends ConsumerStatefulWidget {
   final String title;
   final double amount;
   final String narration;
+
+  /// Ledger category forwarded to the Lenco collection so the server can
+  /// identify what the money was for (e.g. `onboarding_fee`).
+  final String? category;
   final bool allowInstallments;
   final Future<void> Function(String reference, double balanceDue) onPaid;
 
@@ -224,6 +236,7 @@ class _LipilaSubscriptionSheet extends ConsumerStatefulWidget {
     required this.title,
     required this.amount,
     required this.narration,
+    this.category,
     this.allowInstallments = false,
     required this.onPaid,
   });
@@ -385,7 +398,7 @@ class _LipilaSubscriptionSheetState extends ConsumerState<_LipilaSubscriptionShe
               const SizedBox(height: 8),
               Center(
                 child: Text(
-                  "Secure payment via Lipila Gateway. A PIN prompt will be sent to your phone.",
+                  "Secure payment via Lenco. A PIN prompt will be sent to your phone.",
                   style: TextStyle(fontSize: 11, color: Colors.grey.shade500),
                 ),
               ),
@@ -411,6 +424,7 @@ class _LipilaSubscriptionSheetState extends ConsumerState<_LipilaSubscriptionShe
       amount: _payNow,
       description: widget.narration,
       narration: widget.narration,
+      category: widget.category,
     );
   }
 
@@ -606,7 +620,7 @@ class _PlanCard extends StatelessWidget {
           _featureRow(context, "Kael AI Queries", limits.isUnlimited ? "Unlimited" : "${limits.kaelAiQueriesPerMonth}/mo"),
           _featureRow(context, "Marketplace Listings", limits.isUnlimited ? "Unlimited" : "${limits.marketplaceListingsPerMonth}/mo"),
           _featureRow(context, "Support", limits.supportLevel),
-          _featureRow(context, "Platform Fee", "COA + Lipila fees apply"),
+          _featureRow(context, "Platform Fee", "COA + Lenco fees apply"),
           const SizedBox(height: 16),
           SizedBox(
             width: double.infinity,

@@ -17,6 +17,7 @@ import '../data/bible_books_service.dart';
 import '../data/bible_book_model.dart';
 import '../data/bible_translations.dart';
 import '../data/study_settings_provider.dart';
+import 'package:church_on_app/core/providers/profile_provider.dart';
 import '../data/biblical_atlas_data.dart';
 import '../data/audio_bible_service.dart';
 import '../data/bible_verse_service.dart';
@@ -63,7 +64,21 @@ class _BibleScreenState extends ConsumerState<BibleScreen> {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       ref.read(audioBibleServiceProvider).initialize();
+      _loadReaderSettings();
       _loadBooks();
+    });
+  }
+
+  void _loadReaderSettings() {
+    final s = ref.read(studySettingsProvider);
+    if (!mounted) return;
+    setState(() {
+      fontSize = s.fontSize;
+      isDarkTheme = s.darkMode;
+      showRedLetters = s.redLetters;
+      if (BibleService.canResolve(s.preferredTranslation)) {
+        selectedTranslation = s.preferredTranslation;
+      }
     });
   }
 
@@ -146,6 +161,13 @@ class _BibleScreenState extends ConsumerState<BibleScreen> {
       await prefs.setString('bible_last_translation', selectedTranslation);
     } catch (e) {
       debugPrint('Bible persist position failed: $e');
+    }
+    // Keep the reading streak in sync with actual Bible reading (not just
+    // study-plan completion). updateReadingStreak() is date-guarded server-side.
+    try {
+      await ref.read(profileProvider.notifier).updateReadingStreak();
+    } catch (e) {
+      debugPrint('Reading streak update failed (non-fatal): $e');
     }
   }
 
@@ -468,16 +490,8 @@ class _BibleScreenState extends ConsumerState<BibleScreen> {
                     }),
                   ),
                 Expanded(
-                  child: ListView.builder(
-                    controller: _verseScrollController,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 25,
-                      vertical: 15,
-                    ),
-                    itemCount: verses.length,
-                    itemBuilder: (context, index) {
-                      final v = verses[index];
-                      final key = "${v.chapter}:${v.verse}";
+                  child: Builder(
+                    builder: (context) {
                       final bookOrder = _bookOrderFor(selectedBook);
                       final chapterNotes = bookOrder == null
                           ? const <VerseNote>[]
@@ -486,171 +500,180 @@ class _BibleScreenState extends ConsumerState<BibleScreen> {
                                     verseNotesProvider((
                                       bookId: bookOrder,
                                       chapter: selectedChapter,
- verse: null,)),
+                                      verse: null,
+                                    )),
                                   )
                                   .value ??
                               const <VerseNote>[];
-                      final notesForVerse =
-                          chapterNotes.where((n) => n.verse == v.verse);
-                      final hasBookmark =
-                          notesForVerse.any((n) => n.isBookmark);
-                      final hasFavorite =
-                          notesForVerse.any((n) => n.isFavorite);
-                      final hasLiked = notesForVerse.any((n) => n.isLiked);
-                      final hasNote = notesForVerse
-                          .any((n) => n.note.trim().isNotEmpty);
-                      // Highlights come FROM the saved VerseNotes (persistent);
-                      // the local set is only the fallback when book lookup
-                      // fails so chapter-actions still work offline.
-                      final isHighlighted = bookOrder != null
-                          ? hasFavorite
-                          : _highlightedVerses.contains(key);
-                      final isRedLetter = showRedLetters &&
-                          isRedLetterVerse(
-                              selectedBook, v.chapter, v.verse);
-                      return GestureDetector(
-                        onTap: () {
-                          if (_activeBottomTab == 0) {
-                            final saved = bookOrder != null && hasFavorite;
-                            if (bookOrder == null) {
-                              // No book lookup (offline) — local-only highlight
-                              setState(() {
-                                if (_highlightedVerses.contains(key)) {
-                                  _highlightedVerses.remove(key);
-                                } else {
-                                  _highlightedVerses.add(key);
-                                }
-                              });
-                            } else {
-                              ref
-                                  .read(bibleVerseServiceProvider)
-                                  .setVerseFlag(
-                                    bookId: bookOrder,
-                                    chapter: v.chapter,
-                                    verse: v.verse,
-                                    isFavorite: !saved,
-                                  );
-                              ref.invalidate(verseNotesProvider((
-                                bookId: bookOrder,
-                                chapter: selectedChapter,
- verse: null,)));
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text(!saved
-                                      ? 'Highlighted ${v.chapter}:${v.verse}'
-                                      : 'Highlight removed'),
-                                  duration: const Duration(seconds: 1),
-                                ),
-                              );
-                            }
-                          } else {
-                            _showVerseDetail(v);
-                          }
-                        },
-                        onLongPress: () => _showVerseDetail(v),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            vertical: 10,
-                            horizontal: 10,
-                          ),
-                          margin: const EdgeInsets.only(bottom: 6),
-                          decoration: BoxDecoration(
-                            color: isHighlighted
-                                ? Colors.amber.withValues(alpha: 0.15)
-                                : (isDarkTheme
-                                      ? Colors.white.withValues(alpha: 0.04)
-                                      : Colors.grey.withValues(alpha: 0.06)),
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Container(
-                                width: 26,
-                                height: 26,
-                                alignment: Alignment.center,
-                                decoration: BoxDecoration(
-                                  color: isHighlighted
-                                      ? Colors.amber
-                                      : Colors.amber.withValues(alpha: 0.15),
-                                  shape: BoxShape.circle,
-                                ),
-                                child: Text(
-                                  '${v.verse}',
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w900,
-                                    color: isHighlighted
-                                        ? Colors.black
-                                        : Colors.amber.shade800,
+                      return ListView.builder(
+                        controller: _verseScrollController,
+                        padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
+                        itemCount: verses.length + 1,
+                        itemBuilder: (context, index) {
+                          if (index == 0) {
+                            return Padding(
+                              padding: const EdgeInsets.only(bottom: 18, top: 6),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '$selectedBook $selectedChapter',
+                                    style: TextStyle(
+                                      fontSize: 30,
+                                      fontWeight: FontWeight.w800,
+                                      fontFamily: 'Georgia',
+                                      color: isDarkTheme ? Colors.white : const Color(0xFF1F2937),
+                                      letterSpacing: -0.2,
+                                    ),
                                   ),
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    selectedTranslation.toUpperCase(),
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w800,
+                                      letterSpacing: 1.6,
+                                      color: Theme.of(context).primaryColor,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 14),
+                                  Divider(color: isDarkTheme ? Colors.white12 : Colors.black12, height: 1),
+                                ],
+                              ),
+                            );
+                          }
+                          final v = verses[index - 1];
+                          final key = "${v.chapter}:${v.verse}";
+                          final notesForVerse = chapterNotes.where((n) => n.verse == v.verse);
+                          final hasBookmark = notesForVerse.any((n) => n.isBookmark);
+                          final hasFavorite = notesForVerse.any((n) => n.isFavorite);
+                          final hasLiked = notesForVerse.any((n) => n.isLiked);
+                          final hasNote = notesForVerse.any((n) => n.note.trim().isNotEmpty);
+                          final isHighlighted = bookOrder != null
+                              ? hasFavorite
+                              : _highlightedVerses.contains(key);
+                          final isRedLetter = showRedLetters &&
+                              isRedLetterVerse(selectedBook, v.chapter, v.verse);
+                          return GestureDetector(
+                            onTap: () {
+                              if (_activeBottomTab == 0) {
+                                final saved = bookOrder != null && hasFavorite;
+                                if (bookOrder == null) {
+                                  setState(() {
+                                    if (_highlightedVerses.contains(key)) {
+                                      _highlightedVerses.remove(key);
+                                    } else {
+                                      _highlightedVerses.add(key);
+                                    }
+                                  });
+                                } else {
+                                  ref
+                                      .read(bibleVerseServiceProvider)
+                                      .setVerseFlag(
+                                        bookId: bookOrder,
+                                        chapter: v.chapter,
+                                        verse: v.verse,
+                                        isFavorite: !saved,
+                                      );
+                                  ref.invalidate(verseNotesProvider((
+                                    bookId: bookOrder,
+                                    chapter: selectedChapter,
+                                    verse: null,
+                                  )));
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(!saved
+                                          ? 'Highlighted ${v.chapter}:${v.verse}'
+                                          : 'Highlight removed'),
+                                      duration: const Duration(seconds: 1),
+                                    ),
+                                  );
+                                }
+                              } else {
+                                _showVerseDetail(v);
+                              }
+                            },
+                            onLongPress: () => _showVerseDetail(v),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 12),
+                              margin: const EdgeInsets.only(bottom: 8),
+                              decoration: BoxDecoration(
+                                color: isHighlighted
+                                    ? Colors.amber.withValues(alpha: isDarkTheme ? 0.18 : 0.14)
+                                    : (isDarkTheme
+                                          ? Colors.white.withValues(alpha: 0.03)
+                                          : Colors.white.withValues(alpha: 0.55)),
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(
+                                  color: isHighlighted
+                                      ? Colors.amber.withValues(alpha: 0.35)
+                                      : (isDarkTheme ? Colors.white10 : Colors.black.withValues(alpha: 0.04)),
                                 ),
                               ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: RichText(
-                                  text: TextSpan(
-                                    children: [
-                                      TextSpan(
-                                        text: v.text,
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  SizedBox(
+                                    width: 28,
+                                    child: Padding(
+                                      padding: const EdgeInsets.only(top: 2),
+                                      child: Text(
+                                        '${v.verse}',
                                         style: TextStyle(
-                                          color: isRedLetter
-                                              ? (isDarkTheme
-                                                  ? const Color(0xFFE56666)
-                                                  : const Color(0xFFB71C1C))
-                                              : (isDarkTheme
-                                                  ? Colors.white
-                                                  : const Color(0xFF2D3436)),
-                                          fontSize: fontSize,
-                                          height: 1.7,
-                                          fontFamily: 'Georgia',
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w800,
+                                          color: isHighlighted
+                                              ? Colors.amber.shade700
+                                              : Theme.of(context).primaryColor.withValues(alpha: 0.85),
                                         ),
                                       ),
-                                    ],
+                                    ),
                                   ),
-                                ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: RichText(
+                                      text: TextSpan(
+                                        children: [
+                                          TextSpan(
+                                            text: v.text,
+                                            style: TextStyle(
+                                              color: isRedLetter
+                                                  ? (isDarkTheme
+                                                      ? const Color(0xFFE56666)
+                                                      : const Color(0xFFB71C1C))
+                                                  : (isDarkTheme
+                                                      ? Colors.white.withValues(alpha: 0.92)
+                                                      : const Color(0xFF1F2937)),
+                                              fontSize: fontSize,
+                                              height: 1.75,
+                                              fontFamily: 'Georgia',
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                  if (hasBookmark || hasFavorite || hasNote || hasLiked)
+                                    Padding(
+                                      padding: const EdgeInsets.only(left: 6, top: 2),
+                                      child: Column(
+                                        children: [
+                                          if (hasBookmark)
+                                            Icon(LucideIcons.bookmark, size: 13, color: Theme.of(context).primaryColor),
+                                          if (hasFavorite)
+                                            Icon(LucideIcons.heart, size: 13, color: Theme.of(context).primaryColor.withValues(alpha: 0.75)),
+                                          if (hasLiked)
+                                            Icon(LucideIcons.thumbsUp, size: 13, color: Theme.of(context).primaryColor.withValues(alpha: 0.65)),
+                                          if (hasNote)
+                                            Icon(LucideIcons.stickyNote, size: 13, color: Theme.of(context).primaryColor.withValues(alpha: 0.55)),
+                                        ],
+                                      ),
+                                    ),
+                                ],
                               ),
-                              if (hasBookmark ||
-                                  hasFavorite ||
-                                  hasNote ||
-                                  hasLiked)
-                                Padding(
-                                  padding: const EdgeInsets.only(
-                                    left: 6,
-                                    top: 2,
-                                  ),
-                                  child: Column(
-                                    children: [
-                                      if (hasBookmark)
-                                        Icon(
-                                          LucideIcons.bookmark,
-                                          size: 13,
-                                          color: Theme.of(context).primaryColor,
-                                        ),
-                                      if (hasFavorite)
-                                        Icon(
-                                          LucideIcons.heart,
-                                          size: 13,
-                                          color: Theme.of(context).primaryColor.withValues(alpha: 0.75),
-                                        ),
-                                      if (hasLiked)
-                                        Icon(
-                                          LucideIcons.thumbsUp,
-                                          size: 13,
-                                          color: Theme.of(context).primaryColor.withValues(alpha: 0.65),
-                                        ),
-                                      if (hasNote)
-                                        Icon(
-                                          LucideIcons.stickyNote,
-                                          size: 13,
-                                          color: Theme.of(context).primaryColor.withValues(alpha: 0.55),
-                                        ),
-                                    ],
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
+                            ),
+                          );
+                        },
                       );
                     },
                   ),
@@ -1896,11 +1919,13 @@ class _BibleScreenState extends ConsumerState<BibleScreen> {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (ctx) => Container(
+      builder: (ctx) {
+        final scheme = Theme.of(ctx).colorScheme;
+        return Container(
         height: MediaQuery.of(context).size.height * 0.75,
-        decoration: const BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(30)),
+        decoration: BoxDecoration(
+          color: scheme.surface,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(30)),
         ),
         padding: const EdgeInsets.all(24),
         child: Column(
@@ -1909,20 +1934,20 @@ class _BibleScreenState extends ConsumerState<BibleScreen> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Text(
+                Text(
                   'Biblical Atlas',
-                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: scheme.onSurface),
                 ),
                 IconButton(
-                  icon: const Icon(LucideIcons.x),
+                  icon: Icon(LucideIcons.x, color: scheme.onSurface),
                   onPressed: () => Navigator.pop(ctx),
                 ),
               ],
             ),
             const SizedBox(height: 8),
-            const Text(
-              'Explore biblical locations',
-              style: TextStyle(color: Colors.grey, fontSize: 13),
+            Text(
+              'Explore biblical locations and key places from Scripture',
+              style: TextStyle(color: scheme.onSurface.withValues(alpha: 0.6), fontSize: 13),
             ),
             const Divider(height: 24),
             Expanded(
@@ -1961,7 +1986,8 @@ class _BibleScreenState extends ConsumerState<BibleScreen> {
             ),
           ],
         ),
-      ),
+      );
+      },
     );
   }
 
@@ -2347,7 +2373,10 @@ class _BibleScreenState extends ConsumerState<BibleScreen> {
                         activeColor: Colors.amber,
                         onChanged: (v) =>
                             setModalState(() => localFontSize = v),
-                        onChangeEnd: (v) => setState(() => fontSize = v),
+                        onChangeEnd: (v) {
+                          setState(() => fontSize = v);
+                          ref.read(studySettingsProvider.notifier).setFontSize(v);
+                        },
                       ),
                     ),
                   ],
@@ -2355,11 +2384,13 @@ class _BibleScreenState extends ConsumerState<BibleScreen> {
                 const SizedBox(height: 10),
                 SwitchListTile(
                   title: const Text("Dark Reader Mode"),
+                  subtitle: const Text("Use a dark reading background for this Bible screen"),
                   value: localDarkTheme,
                   activeThumbColor: Colors.amber,
                   onChanged: (v) {
                     setModalState(() => localDarkTheme = v);
                     setState(() => isDarkTheme = v);
+                    ref.read(studySettingsProvider.notifier).setDarkMode(v);
                   },
                 ),
                 SwitchListTile(
@@ -2370,6 +2401,7 @@ class _BibleScreenState extends ConsumerState<BibleScreen> {
                   onChanged: (v) {
                     setModalState(() => localRedLetters = v);
                     setState(() => showRedLetters = v);
+                    ref.read(studySettingsProvider.notifier).setRedLetters(v);
                   },
                 ),
                 const Divider(height: 30),
@@ -2493,46 +2525,105 @@ class _BibleScreenState extends ConsumerState<BibleScreen> {
   }
 
   Future<void> _downloadAllKJVOffline() async {
-    final messenger = ScaffoldMessenger.of(context);
     final service = ref.read(bibleServiceProvider);
     final kBooks = _allBooks.where((b) => b.testament == Testament.old || b.testament == Testament.nt).toList();
-    if (kBooks.isEmpty) return;
+    if (kBooks.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Bible book list is not ready yet. Please try again.')),
+        );
+      }
+      return;
+    }
+
+    final progress = ValueNotifier<({int bookIndex, int totalBooks, String bookName, int chaptersDone, int totalChapters})>((
+      bookIndex: 0,
+      totalBooks: kBooks.length,
+      bookName: kBooks.first.name,
+      chaptersDone: 0,
+      totalChapters: kBooks.fold<int>(0, (sum, b) => sum + b.chapters),
+    ));
+    var cancelled = false;
+
     showDialog(
       context: context,
       barrierDismissible: false,
-      builder: (_) => AlertDialog(
-        title: const Text('Downloading KJV Bible...'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const CircularProgressIndicator(),
-            const SizedBox(height: 16),
-            Text('Downloading all ${kBooks.length} books for offline reading...', textAlign: TextAlign.center),
-          ],
-        ),
+      builder: (dialogCtx) => ValueListenableBuilder<({int bookIndex, int totalBooks, String bookName, int chaptersDone, int totalChapters})>(
+        valueListenable: progress,
+        builder: (context, value, _) {
+          final fraction = value.totalBooks == 0 ? 0.0 : (value.bookIndex / value.totalBooks).clamp(0.0, 1.0);
+          return AlertDialog(
+            title: const Text('Downloading KJV Bible'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                LinearProgressIndicator(value: fraction == 0 ? null : fraction),
+                const SizedBox(height: 16),
+                Text('Book ${value.bookIndex}/${value.totalBooks}: ${value.bookName}',
+                    style: const TextStyle(fontWeight: FontWeight.w600)),
+                const SizedBox(height: 8),
+                Text('Chapters cached: ${value.chaptersDone}/${value.totalChapters}',
+                    style: TextStyle(color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.7), fontSize: 12)),
+                const SizedBox(height: 8),
+                const Text('Keep this screen open while downloading.', style: TextStyle(fontSize: 12)),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () {
+                  cancelled = true;
+                  Navigator.pop(dialogCtx);
+                },
+                child: const Text('HIDE'),
+              ),
+            ],
+          );
+        },
       ),
     );
-    try {
-      int totalDownloaded = 0;
-      for (final book in kBooks) {
-        final chapters = book.chapters;
-        await service.downloadBookForOffline('kjv', book.name, chapters);
-        totalDownloaded += chapters;
-      }
-      if (!mounted) return;
-      Navigator.pop(context);
-      messenger.showSnackBar(
-        SnackBar(content: Text('KJV Bible downloaded! $totalDownloaded chapters cached offline.')),
+
+    var chaptersDone = 0;
+    var booksDone = 0;
+    for (final book in kBooks) {
+      if (cancelled || !mounted) break;
+      progress.value = (
+        bookIndex: booksDone,
+        totalBooks: kBooks.length,
+        bookName: book.name,
+        chaptersDone: chaptersDone,
+        totalChapters: progress.value.totalChapters,
       );
-    } catch (e) {
-      if (!mounted) return;
-      Navigator.pop(context);
-      messenger.showSnackBar(
-        const SnackBar(content: Text('Download failed — check your connection')),
+      try {
+        await service.downloadBookForOffline('kjv', book.name, book.chapters);
+        chaptersDone += book.chapters;
+      } catch (e) {
+        debugPrint('KJV offline download failed for ${book.name}: $e');
+      }
+      booksDone++;
+      progress.value = (
+        bookIndex: booksDone,
+        totalBooks: kBooks.length,
+        bookName: book.name,
+        chaptersDone: chaptersDone,
+        totalChapters: progress.value.totalChapters,
       );
     }
-  }
 
+    progress.dispose();
+    if (!mounted) return;
+    if (!cancelled) {
+      Navigator.of(context, rootNavigator: true).maybePop();
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(cancelled
+            ? 'Download paused. $chaptersDone chapters cached for offline reading.'
+            : 'KJV Bible downloaded. $chaptersDone chapters cached offline.'),
+        backgroundColor: cancelled ? Colors.orange : Colors.green,
+      ),
+    );
+  }
   void _showSearchDialog() {
     showDialog(
       context: context,

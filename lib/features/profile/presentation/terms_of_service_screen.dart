@@ -30,7 +30,7 @@ class TermsOfServiceScreen extends StatelessWidget {
               "All drivers undergo verification. Fares are calculated based on distance and displayed before ride confirmation. "
               "Users must treat drivers and fellow riders with respect."),
             _section("4. Payments & Fees",
-              "Payments are processed through Lipila payment gateway. Platform fees apply to Carpso Ride transactions. "
+              "Payments are processed through the Lenco payment gateway. Platform fees apply to Carpso Ride transactions. "
               "Subscription fees for churches are billed according to the selected plan."),
             _section("5. User Conduct",
               "You agree not to misuse the platform for illegal activities, harassment, or fraudulent transactions. "

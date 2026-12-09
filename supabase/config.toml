@@ -13,8 +13,8 @@ enabled = false
 
 [auth]
 enabled = true
-site_url = "https://churchonapp.pages.dev"
-additional_redirect_urls = ["https://churchonapp.pages.dev", "https://churchonapp.pages.dev/auth/callback", "https://churchonapp.pages.dev/reset-password", "https://**.churchonapp.pages.dev/**", "http://localhost:3000/**", "io.supabase.churchonapp://login-callback", "churchonapp://callback"]
+site_url = "https://churchonapp.carpsosolutions.store"
+additional_redirect_urls = ["https://churchonapp.carpsosolutions.store", "https://churchonapp.carpsosolutions.store/**", "https://churchonapp.carpsosolutions.store/auth/callback", "https://churchonapp.carpsosolutions.store/reset-password", "https://churchonapp.pages.dev", "https://churchonapp.pages.dev/auth/callback", "https://churchonapp.pages.dev/reset-password", "https://**.churchonapp.pages.dev/**", "http://localhost:3000/**", "io.supabase.churchonapp://login-callback", "churchonapp://callback"]
 jwt_expiry = 3600
 enable_signup = true
 

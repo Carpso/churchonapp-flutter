@@ -9,6 +9,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:church_on_app/core/services/r2_service.dart';
 import 'package:church_on_app/core/services/tenant_service.dart';
+import 'package:church_on_app/core/widgets/kael_explain_sheet.dart';
 
 class FlyerStudioScreen extends ConsumerStatefulWidget {
   const FlyerStudioScreen({super.key});
@@ -435,7 +436,25 @@ Venue: ${_venueController.text}
             const SizedBox(height: 20),
 
             // Inputs
-            const Text("Flyer Headline Text", style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.grey)),
+            Row(
+              children: [
+                const Expanded(
+                  child: Text("Flyer Headline Text", style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.grey)),
+                ),
+                KaelDraftButton(
+                  label: 'Draft headline',
+                  title: 'Kael AI flyer headline',
+                  prompt:
+                      'Write ONE punchy church flyer headline for a $_selectedCategory service. '
+                      'Maximum 6 words, ALL CAPS, no punctuation at the end, no quotes, '
+                      'no explanation — return only the headline.',
+                  onInsert: (text) => setState(() {
+                    _titleController.text =
+                        text.replaceAll('"', '').split('\n').first.trim().toUpperCase();
+                  }),
+                ),
+              ],
+            ),
             const SizedBox(height: 8),
             TextField(
               controller: _titleController,

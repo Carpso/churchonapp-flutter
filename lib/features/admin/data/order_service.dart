@@ -206,71 +206,101 @@ class OrderService {
   }) async {
     final user = _supabase.client.auth.currentUser;
     if (user == null) throw Exception("Not authenticated");
-    final userId = user.id;
-    final orderResult = await _supabase.client.from('orders').insert({
-      'user_id': userId,
-      'tenant_id': tenantId,
-      'total_amount': totalAmount,
-      'delivery_fee': deliveryFee,
-      'platform_fee': platformFee,
-      'payment_reference': paymentReference,
-      'payment_status': paymentReference != null ? 'paid' : 'pending',
-      'shipping_address': shippingAddress,
-      'contact_phone': contactPhone,
-      'notes': notes,
-    }).select('id').single();
-    final orderId = orderResult['id'] as String;
 
-    for (final item in items) {
-      await _supabase.client.from('order_items').insert({
-        'order_id': orderId,
-        'item_id': item['item_id'],
-        'item_name': item['item_name'],
-        'quantity': item['quantity'],
-        'unit_price': item['unit_price'],
-        'total_price': item['total_price'],
-        'vendor_id': item['vendor_id'],
-        'tenant_id': tenantId,
-        'church_id': tenantId,
+    // Prefer the atomic server-side RPC (validates prices/stock, inserts
+    // order+items+purchases, decrements stock in one transaction). Falls back to
+    // legacy client-side inserts only if the RPC is unavailable.
+    try {
+      final result = await _supabase.client.rpc('create_marketplace_order', params: {
+        'p_items': items,
+        'p_delivery_fee': deliveryFee,
+        'p_platform_fee': platformFee,
+        'p_payment_reference': paymentReference,
+        'p_shipping_address': shippingAddress,
+        'p_contact_phone': contactPhone,
+        'p_notes': notes,
+        'p_tenant_id': tenantId,
       });
-      // Notify vendor of new order (fire-and-forget)
-      if (item['vendor_id'] != null) {
-        _notifyOrderPlaced(item['vendor_id'].toString(), orderId, item['item_name']?.toString() ?? 'Item');
+      final orderId = result?.toString();
+      if (orderId == null || orderId.isEmpty) {
+        throw Exception('Order creation returned no id');
       }
-      try {
-        await _supabase.client.from('user_purchases').insert({
-          'user_id': userId,
-          'item_id': item['item_id'],
+
+      for (final item in items) {
+        final vendorId = item['vendor_id']?.toString();
+        if (vendorId != null && vendorId.isNotEmpty) {
+          _notifyOrderPlaced(vendorId, orderId, item['item_name']?.toString() ?? 'Item');
+        }
+      }
+      return orderId;
+    } catch (e) {
+      // Fallback for environments where the RPC is not deployed yet.
+      final msg = e.toString().toLowerCase();
+      final missingRpc = msg.contains('create_marketplace_order') &&
+          (msg.contains('function') || msg.contains('schema cache') || msg.contains('not found'));
+      if (!missingRpc) rethrow;
+
+      final userId = user.id;
+      final orderResult = await _supabase.client.from('orders').insert({
+        'user_id': userId,
+        'tenant_id': tenantId,
+        'total_amount': totalAmount,
+        'delivery_fee': deliveryFee,
+        'platform_fee': platformFee,
+        'payment_reference': paymentReference,
+        'payment_status': paymentReference != null ? 'paid' : 'pending',
+        'shipping_address': shippingAddress,
+        'contact_phone': contactPhone,
+        'notes': notes,
+      }).select('id').single();
+      final orderId = orderResult['id'] as String;
+
+      for (final item in items) {
+        await _supabase.client.from('order_items').insert({
           'order_id': orderId,
-          'price': item['total_price'],
+          'item_id': item['item_id'],
+          'item_name': item['item_name'],
           'quantity': item['quantity'],
+          'unit_price': item['unit_price'],
+          'total_price': item['total_price'],
+          'vendor_id': item['vendor_id'],
           'tenant_id': tenantId,
+          'church_id': tenantId,
         });
-      } catch (_) {
-        // user_purchases may not have tenant_id column in older installs
-        await _supabase.client.from('user_purchases').insert({
-          'user_id': userId,
-          'item_id': item['item_id'],
-          'order_id': orderId,
-          'price': item['total_price'],
-          'quantity': item['quantity'],
-        });
-      }
-      // Decrement stock atomically — non-fatal if item has no stock tracking
-      try {
-        final qty = (item['quantity'] as num?)?.toInt() ?? 1;
-        if (qty > 0 && item['item_id'] != null) {
-          await _supabase.client.rpc('decrement_marketplace_stock', params: {
-            'p_item_id': item['item_id'],
-            'p_qty': qty,
+        if (item['vendor_id'] != null) {
+          _notifyOrderPlaced(item['vendor_id'].toString(), orderId, item['item_name']?.toString() ?? 'Item');
+        }
+        try {
+          await _supabase.client.from('user_purchases').insert({
+            'user_id': userId,
+            'item_id': item['item_id'],
+            'order_id': orderId,
+            'price': item['total_price'],
+            'quantity': item['quantity'],
+            'tenant_id': tenantId,
+          });
+        } catch (_) {
+          await _supabase.client.from('user_purchases').insert({
+            'user_id': userId,
+            'item_id': item['item_id'],
+            'order_id': orderId,
+            'price': item['total_price'],
+            'quantity': item['quantity'],
           });
         }
-      } catch (_) {
-        // stock decrement is best-effort (e.g. digital items with no stock)
+        try {
+          final qty = (item['quantity'] as num?)?.toInt() ?? 1;
+          if (qty > 0 && item['item_id'] != null) {
+            await _supabase.client.rpc('decrement_marketplace_stock', params: {
+              'p_item_id': item['item_id'],
+              'p_qty': qty,
+            });
+          }
+        } catch (_) {}
       }
-    }
 
-    return orderId;
+      return orderId;
+    }
   }
 
   Future<void> updateOrderStatus(String orderId, String status) async {

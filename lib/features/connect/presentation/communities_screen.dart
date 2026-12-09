@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../core/widgets/premium_ui.dart';
 import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -42,10 +43,9 @@ class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
   Future<void> _loadMembers() async {
     setState(() => _loadingMembers = true);
     final profile = ref.read(profileProvider).value;
-    final members = await ref.read(chatServiceProvider).fetchChurchMembers(
-      limit: 30,
-      tenantId: profile?.tenantId,
-    );
+    final members = await ref
+        .read(chatServiceProvider)
+        .fetchChurchMembers(limit: 30, tenantId: profile?.tenantId);
     if (mounted) {
       setState(() {
         _churchMembers = members;
@@ -66,12 +66,11 @@ class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
         .where((id) => id.isNotEmpty)
         .toList();
     if (ids.isEmpty) return;
-    _presenceSub = ref
-        .read(presenceServiceProvider)
-        .watchOnlineIds(ids)
-        .listen((online) {
-      if (mounted) setState(() => _onlineIds = online);
-    });
+    _presenceSub = ref.read(presenceServiceProvider).watchOnlineIds(ids).listen(
+      (online) {
+        if (mounted) setState(() => _onlineIds = online);
+      },
+    );
   }
 
   @override
@@ -84,135 +83,144 @@ class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
         onRefresh: () async {
           ref.invalidate(communitiesStreamProvider);
           ref.invalidate(communityGroupsProvider);
+          await _loadMembers();
         },
         child: CustomScrollView(
-        slivers: [
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: EdgeInsets.fromLTRB(20, 20, 20, MediaQuery.of(context).padding.bottom + 90),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _buildHeader(context),
-                  const SizedBox(height: 25),
-                  _buildEventGateway(context),
-                  const SizedBox(height: 30),
-                  _buildGroupsHeader(context, ref),
-                 ],
+          slivers: [
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  20,
+                  20,
+                  20,
+                  MediaQuery.of(context).padding.bottom + 90,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _buildHeader(
+                      context,
+                      communitiesAsync.value ?? const [],
+                    ),
+                    const SizedBox(height: 25),
+                    _buildEventGateway(context),
+                    const SizedBox(height: 30),
+                    _buildGroupsHeader(context, ref),
+                  ],
+                ),
               ),
             ),
-          ),
 
-          // Church Groups — communities with their nested groups.
-          communitiesAsync.when(
-            data: (communities) {
-              if (communities.isEmpty) {
-                return SliverToBoxAdapter(child: _buildEmptyGroups(context, ref));
-              }
-              final widgets = <Widget>[];
-              for (final c in communities) {
-                widgets.add(_buildCommunityHeader(context, ref, c));
-                final groups = ((c['groups'] as List?) ?? const [])
-                    .cast<Map<String, dynamic>>();
-                if (groups.isEmpty) {
-                  widgets.add(_buildEmptyGroupRow(context, ref, c));
-                } else {
-                  for (final g in groups) {
-                    widgets.add(Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
-                      child: _buildGroupTile(context, g),
-                    ));
+            // Church Groups — communities with their nested groups.
+            communitiesAsync.when(
+              data: (communities) {
+                if (communities.isEmpty) {
+                  return SliverToBoxAdapter(
+                    child: _buildEmptyGroups(context, ref),
+                  );
+                }
+                final widgets = <Widget>[];
+                for (final c in communities) {
+                  widgets.add(_buildCommunityHeader(context, ref, c));
+                  final groups = ((c['groups'] as List?) ?? const [])
+                      .cast<Map<String, dynamic>>();
+                  if (groups.isEmpty) {
+                    widgets.add(_buildEmptyGroupRow(context, ref, c));
+                  } else {
+                    for (final g in groups) {
+                      widgets.add(
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+                          child: _buildGroupTile(context, g),
+                        ),
+                      );
+                    }
                   }
                 }
-              }
-              return SliverList(
+                return SliverList(
+                  delegate: SliverChildBuilderDelegate(
+                    (_, i) => widgets[i],
+                    childCount: widgets.length,
+                  ),
+                );
+              },
+              loading: () => SliverList(
                 delegate: SliverChildBuilderDelegate(
-                  (_, i) => widgets[i],
-                  childCount: widgets.length,
+                  (_, __) => Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+                    child: _buildGroupShimmer(),
+                  ),
+                  childCount: 4,
                 ),
-              );
-            },
-            loading: () => SliverList(
-              delegate: SliverChildBuilderDelegate(
-                (_, __) => Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
-                  child: _buildGroupShimmer(),
-                ),
-                childCount: 4,
               ),
-            ),
-            error: (e, s) => const SliverToBoxAdapter(
-              child: Padding(
-                padding: EdgeInsets.all(20),
-                child: Center(child: Text('Failed to load groups')),
-              ),
-            ),
-          ),
-
-          // Direct Messages section
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
-              child: _buildSectionLabel('DIRECT MESSAGES — CHURCH MEMBERS'),
-            ),
-          ),
-
-          if (_loadingMembers)
-            const SliverToBoxAdapter(
-              child: Center(
+              error: (e, s) => SliverToBoxAdapter(
                 child: Padding(
-                  padding: EdgeInsets.all(30),
-                  child: CircularProgressIndicator(color: Color(0xFF1A1A1A)),
+                  padding: const EdgeInsets.all(20),
+                  child: Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Text('Could not load church groups.'),
+                        const SizedBox(height: 8),
+                        TextButton(
+                          onPressed: () =>
+                              ref.invalidate(communitiesStreamProvider),
+                          child: const Text('RETRY'),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
               ),
-            )
-          else if (_churchMembers.isEmpty)
-            SliverToBoxAdapter(child: _buildEmptyMembers())
-          else
-            SliverList(
-              delegate: SliverChildBuilderDelegate(
-                (context, index) {
+            ),
+
+            // Direct Messages section
+            const SliverToBoxAdapter(
+              child: PremiumSectionHeader(
+                title: 'Direct messages',
+                subtitle: 'Chat privately with members of your church',
+                icon: LucideIcons.messageCircle,
+                padding: EdgeInsets.fromLTRB(20, 26, 20, 12),
+              ),
+            ),
+
+            if (_loadingMembers)
+              const SliverToBoxAdapter(
+                child: Center(
+                  child: Padding(
+                    padding: EdgeInsets.all(30),
+                    child: CircularProgressIndicator(color: Color(0xFF1A1A1A)),
+                  ),
+                ),
+              )
+            else if (_churchMembers.isEmpty)
+              SliverToBoxAdapter(child: _buildEmptyMembers())
+            else
+              SliverList(
+                delegate: SliverChildBuilderDelegate((context, index) {
                   final member = _churchMembers[index];
                   return Padding(
                     padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
                     child: _buildMemberTile(context, member),
                   );
-                },
-                childCount: _churchMembers.length,
+                }, childCount: _churchMembers.length),
               ),
-            ),
 
-          const SliverToBoxAdapter(child: SizedBox(height: 80)),
-        ],
-      ),
-      ),
-    );
-  }
-
-  Widget _buildSectionLabel(String label) {
-    return Text(
-      label,
-      style: const TextStyle(
-        fontSize: 11,
-        fontWeight: FontWeight.w900,
-        letterSpacing: 2,
-        color: Colors.grey,
+            const SliverToBoxAdapter(child: SizedBox(height: 80)),
+          ],
+        ),
       ),
     );
   }
 
   Widget _buildGroupsHeader(BuildContext context, WidgetRef ref) {
-    return Row(
-      children: [
-        _buildSectionLabel('CHURCH GROUPS'),
-        const Spacer(),
-        TextButton.icon(
-          onPressed: () => _promptCreate(context, ref),
-          icon: const Icon(LucideIcons.plus, size: 16),
-          label: const Text('NEW',
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-        ),
-      ],
+    return PremiumSectionHeader(
+      title: 'Church groups',
+      subtitle: 'Communities and the groups inside them',
+      icon: LucideIcons.layoutGrid,
+      actionLabel: 'NEW',
+      onAction: () => _promptCreate(context, ref),
+      padding: const EdgeInsets.only(bottom: 10),
     );
   }
 
@@ -222,11 +230,11 @@ class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
     if (choice == 'community') {
       await showCommunityForm(context, ref);
     } else {
-      final communities =
-          ref.read(communitiesStreamProvider).value ?? const [];
+      final communities = ref.read(communitiesStreamProvider).value ?? const [];
       if (communities.isEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Create a community first.')));
+          const SnackBar(content: Text('Create a community first.')),
+        );
         return;
       }
       await showGroupForm(context, ref, communities: communities);
@@ -236,29 +244,25 @@ class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
   }
 
   Widget _buildEmptyGroups(BuildContext context, WidgetRef ref) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 30),
-      child: Center(
-        child: Column(
-          children: [
-            const Icon(LucideIcons.users, size: 48, color: Colors.grey),
-            const SizedBox(height: 12),
-            const Text('No communities yet',
-                style: TextStyle(color: Colors.grey)),
-            const SizedBox(height: 12),
-            FilledButton.icon(
-              onPressed: () => _promptCreate(context, ref),
-              icon: const Icon(LucideIcons.plus, size: 16),
-              label: const Text('CREATE COMMUNITY'),
-            ),
-          ],
-        ),
+    return PremiumCard(
+      margin: const EdgeInsets.symmetric(horizontal: 20),
+      padding: EdgeInsets.zero,
+      child: PremiumEmpty(
+        icon: LucideIcons.users,
+        title: 'No communities yet',
+        subtitle:
+            'Start your church fellowship space. Everything you create is scoped to your church.',
+        actionLabel: 'CREATE COMMUNITY',
+        onAction: () => _promptCreate(context, ref),
       ),
     );
   }
 
   Widget _buildEmptyGroupRow(
-      BuildContext context, WidgetRef ref, Map<String, dynamic> community) {
+    BuildContext context,
+    WidgetRef ref,
+    Map<String, dynamic> community,
+  ) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
       child: OutlinedButton.icon(
@@ -270,13 +274,17 @@ class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
         icon: const Icon(LucideIcons.plus, size: 16),
         label: const Text('ADD A GROUP', style: TextStyle(fontSize: 12)),
         style: OutlinedButton.styleFrom(
-            minimumSize: const Size(double.infinity, 46)),
+          minimumSize: const Size(double.infinity, 46),
+        ),
       ),
     );
   }
 
   Widget _buildCommunityHeader(
-      BuildContext context, WidgetRef ref, Map<String, dynamic> c) {
+    BuildContext context,
+    WidgetRef ref,
+    Map<String, dynamic> c,
+  ) {
     final theme = Theme.of(context);
     final manageable = canManageCommunity(ref, c);
     return Padding(
@@ -289,22 +297,33 @@ class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text((c['name'] ?? 'Community').toString(),
-                    style: const TextStyle(
-                        fontSize: 15, fontWeight: FontWeight.w900)),
+                Text(
+                  (c['name'] ?? 'Community').toString(),
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
                 if ((c['description'] ?? '').toString().isNotEmpty)
-                  Text(c['description'].toString(),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style:
-                          TextStyle(color: Colors.grey.shade600, fontSize: 11)),
+                  Text(
+                    c['description'].toString(),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: theme.colorScheme.onSurfaceVariant,
+                      fontSize: 11,
+                    ),
+                  ),
               ],
             ),
           ),
           if (manageable)
             PopupMenuButton<String>(
-              icon: Icon(LucideIcons.moreVertical,
-                  size: 18, color: Colors.grey.shade500),
+              icon: Icon(
+                LucideIcons.moreVertical,
+                size: 18,
+                color: Colors.grey.shade500,
+              ),
               onSelected: (v) => _handleCommunityAction(context, ref, c, v),
               itemBuilder: (_) => const [
                 PopupMenuItem(value: 'edit', child: Text('Edit')),
@@ -317,8 +336,12 @@ class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
     );
   }
 
-  Future<void> _handleCommunityAction(BuildContext context, WidgetRef ref,
-      Map<String, dynamic> c, String action) async {
+  Future<void> _handleCommunityAction(
+    BuildContext context,
+    WidgetRef ref,
+    Map<String, dynamic> c,
+    String action,
+  ) async {
     if (action == 'edit') {
       await showCommunityForm(context, ref, existing: c);
     } else if (action == 'add_group') {
@@ -329,15 +352,17 @@ class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
         builder: (ctx) => AlertDialog(
           title: Text('Delete "${c['name'] ?? 'community'}"?'),
           content: const Text(
-              'This also removes its groups. This cannot be undone.'),
+            'This also removes its groups. This cannot be undone.',
+          ),
           actions: [
             TextButton(
-                onPressed: () => Navigator.pop(ctx, false),
-                child: const Text('CANCEL')),
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('CANCEL'),
+            ),
             TextButton(
-                onPressed: () => Navigator.pop(ctx, true),
-                child:
-                    const Text('DELETE', style: TextStyle(color: Colors.red))),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('DELETE', style: TextStyle(color: Colors.red)),
+            ),
           ],
         ),
       );
@@ -348,8 +373,9 @@ class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
               .deleteCommunity(c['id'].toString());
         } catch (e) {
           if (context.mounted) {
-            ScaffoldMessenger.of(context)
-                .showSnackBar(SnackBar(content: Text('Delete failed: $e')));
+            ScaffoldMessenger.of(
+              context,
+            ).showSnackBar(SnackBar(content: Text('Delete failed: $e')));
           }
         }
       }
@@ -359,7 +385,11 @@ class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
   }
 
   Future<void> _handleGroupAction(
-      BuildContext context, WidgetRef ref, Map<String, dynamic> g, String action) async {
+    BuildContext context,
+    WidgetRef ref,
+    Map<String, dynamic> g,
+    String action,
+  ) async {
     if (action == 'edit') {
       await showGroupForm(context, ref, existing: g);
     } else if (action == 'delete') {
@@ -370,12 +400,13 @@ class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
           content: const Text('This cannot be undone.'),
           actions: [
             TextButton(
-                onPressed: () => Navigator.pop(ctx, false),
-                child: const Text('CANCEL')),
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('CANCEL'),
+            ),
             TextButton(
-                onPressed: () => Navigator.pop(ctx, true),
-                child:
-                    const Text('DELETE', style: TextStyle(color: Colors.red))),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('DELETE', style: TextStyle(color: Colors.red)),
+            ),
           ],
         ),
       );
@@ -386,8 +417,9 @@ class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
               .deleteGroup(g['id'].toString());
         } catch (e) {
           if (context.mounted) {
-            ScaffoldMessenger.of(context)
-                .showSnackBar(SnackBar(content: Text('Delete failed: $e')));
+            ScaffoldMessenger.of(
+              context,
+            ).showSnackBar(SnackBar(content: Text('Delete failed: $e')));
           }
         }
       }
@@ -396,41 +428,59 @@ class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
     ref.invalidate(communityGroupsProvider);
   }
 
-  Widget _buildHeader(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(22),
-      decoration: BoxDecoration(
-        color: const Color(0xFF1A1A1A),
-        borderRadius: BorderRadius.circular(28),
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0xFF1A1A1A).withValues(alpha: 0.35),
-            blurRadius: 20,
-            offset: const Offset(0, 10),
-          ),
-        ],
+  Widget _buildHeader(
+    BuildContext context,
+    List<Map<String, dynamic>> communities,
+  ) {
+    final groupCount = communities.fold<int>(
+      0,
+      (sum, c) => sum + (((c['groups'] as List?) ?? const []).length),
+    );
+    return PremiumHero(
+      badge: 'Fellowship',
+      title: 'Communities',
+      subtitle:
+          'Church groups, ministries and member conversations. Create a community, then add groups people can join.',
+      leading: Container(
+        width: 52,
+        height: 52,
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.4),
+          shape: BoxShape.circle,
+          border: Border.all(color: Colors.white, width: 2),
+        ),
+        child: const Icon(LucideIcons.users, size: 24, color: Color(0xFF1F1B00)),
       ),
-      child: Row(
+      actions: [
+        PremiumHeroAction(
+          icon: LucideIcons.plus,
+          tooltip: 'New community or group',
+          onPressed: () => _promptCreate(context, ref),
+        ),
+      ],
+      footer: Row(
         children: [
-          Container(
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.15),
-              shape: BoxShape.circle,
+          Expanded(
+            child: PremiumHeroStat(
+              value: communities.length.toString(),
+              label: 'Communities',
+              icon: LucideIcons.layoutGrid,
             ),
-            child: const Icon(LucideIcons.users, color: Colors.white, size: 32),
           ),
-          const SizedBox(width: 16),
-          const Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Communities',
-                    style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 17)),
-                SizedBox(height: 4),
-                Text('Real-time collaboration across the community.',
-                    style: TextStyle(color: Colors.white70, fontSize: 12)),
-              ],
+          const SizedBox(width: 8),
+          Expanded(
+            child: PremiumHeroStat(
+              value: groupCount.toString(),
+              label: 'Groups',
+              icon: LucideIcons.messagesSquare,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: PremiumHeroStat(
+              value: _churchMembers.length.toString(),
+              label: 'Members',
+              icon: LucideIcons.user,
             ),
           ),
         ],
@@ -455,18 +505,29 @@ class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
           children: [
             Container(
               padding: const EdgeInsets.all(12),
-              decoration: const BoxDecoration(color: Colors.amber, shape: BoxShape.circle),
-              child: const Icon(LucideIcons.ticket, color: Colors.black, size: 22),
+              decoration: const BoxDecoration(
+                color: Colors.amber,
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(
+                LucideIcons.ticket,
+                color: Colors.black,
+                size: 22,
+              ),
             ),
             const SizedBox(width: 16),
             const Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('Multi-Church Ticketing',
-                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-                  Text('Secure your spot for conferences & worship nights.',
-                      style: TextStyle(color: Colors.grey, fontSize: 12)),
+                  Text(
+                    'Multi-Church Ticketing',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                  ),
+                  Text(
+                    'Secure your spot for conferences & worship nights.',
+                    style: TextStyle(color: Colors.grey, fontSize: 12),
+                  ),
                 ],
               ),
             ),
@@ -481,8 +542,11 @@ class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: Theme.of(context).colorScheme.surface,
         borderRadius: BorderRadius.circular(22),
+        border: Border.all(
+          color: Theme.of(context).colorScheme.outlineVariant.withValues(alpha: 0.5),
+        ),
       ),
       child: Row(
         children: [
@@ -516,9 +580,7 @@ class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
     return GestureDetector(
       onTap: () => Navigator.push(
         context,
-        MaterialPageRoute(
-          builder: (_) => GroupDetailsScreen(group: group),
-        ),
+        MaterialPageRoute(builder: (_) => GroupDetailsScreen(group: group)),
       ),
       child: Container(
         padding: const EdgeInsets.all(16),
@@ -526,7 +588,11 @@ class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
           color: theme.colorScheme.surface,
           borderRadius: BorderRadius.circular(22),
           boxShadow: [
-            BoxShadow(color: Colors.black.withValues(alpha: 0.04), blurRadius: 12, offset: const Offset(0, 4)),
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.04),
+              blurRadius: 12,
+              offset: const Offset(0, 4),
+            ),
           ],
         ),
         child: Row(
@@ -541,20 +607,35 @@ class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
                       height: 56,
                       fit: BoxFit.cover,
                       placeholder: Container(
-                        width: 56, height: 56,
+                        width: 56,
+                        height: 56,
                         color: theme.colorScheme.surfaceContainerHighest,
-                        child: Icon(LucideIcons.users, color: theme.primaryColor, size: 24),
+                        child: Icon(
+                          LucideIcons.users,
+                          color: theme.primaryColor,
+                          size: 24,
+                        ),
                       ),
                       errorWidget: (context, url) => Container(
-                        width: 56, height: 56,
+                        width: 56,
+                        height: 56,
                         color: theme.colorScheme.surfaceContainerHighest,
-                        child: Icon(LucideIcons.users, color: theme.primaryColor, size: 24),
+                        child: Icon(
+                          LucideIcons.users,
+                          color: theme.primaryColor,
+                          size: 24,
+                        ),
                       ),
                     )
                   : Container(
-                      width: 56, height: 56,
+                      width: 56,
+                      height: 56,
                       color: theme.primaryColor.withValues(alpha: 0.12),
-                      child: Icon(LucideIcons.users, color: theme.primaryColor, size: 24),
+                      child: Icon(
+                        LucideIcons.users,
+                        color: theme.primaryColor,
+                        size: 24,
+                      ),
                     ),
             ),
             const SizedBox(width: 14),
@@ -562,19 +643,36 @@ class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(title, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, decoration: TextDecoration.none, color: theme.colorScheme.onSurface)),
+                  Text(
+                    title,
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 14,
+                      decoration: TextDecoration.none,
+                      color: theme.colorScheme.onSurface,
+                    ),
+                  ),
                   const SizedBox(height: 3),
                   if (subtitle.isNotEmpty)
-                    Text(subtitle, style: TextStyle(color: theme.colorScheme.onSurface.withValues(alpha: 0.5), fontSize: 11), maxLines: 1, overflow: TextOverflow.ellipsis),
+                    Text(
+                      subtitle,
+                      style: TextStyle(
+                        color: theme.colorScheme.onSurface.withValues(
+                          alpha: 0.5,
+                        ),
+                        fontSize: 11,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   const SizedBox(height: 8),
                   Row(
                     children: [
-                      Icon(LucideIcons.users, size: 14, color: theme.colorScheme.onSurface.withValues(alpha: 0.35)),
-                      const SizedBox(width: 4),
-                      Text(
-                        '$memberCount members',
-                        style: TextStyle(
-                            color: theme.colorScheme.onSurface.withValues(alpha: 0.6), fontSize: 11, fontWeight: FontWeight.w600),
+                      PremiumPill(
+                        label: '$memberCount members',
+                        icon: LucideIcons.users,
+                        color: theme.primaryColor,
+                        dense: true,
                       ),
                     ],
                   ),
@@ -583,9 +681,11 @@ class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
             ),
             if (canManageCommunity(ref, group))
               PopupMenuButton<String>(
-                icon: Icon(LucideIcons.moreVertical,
-                    color: theme.colorScheme.onSurface.withValues(alpha: 0.4),
-                    size: 18),
+                icon: Icon(
+                  LucideIcons.moreVertical,
+                  color: theme.colorScheme.onSurface.withValues(alpha: 0.4),
+                  size: 18,
+                ),
                 onSelected: (v) => _handleGroupAction(context, ref, group, v),
                 itemBuilder: (_) => const [
                   PopupMenuItem(value: 'edit', child: Text('Edit')),
@@ -593,7 +693,11 @@ class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
                 ],
               )
             else
-              Icon(LucideIcons.chevronRight, color: theme.colorScheme.onSurface.withValues(alpha: 0.3), size: 18),
+              Icon(
+                LucideIcons.chevronRight,
+                color: theme.colorScheme.onSurface.withValues(alpha: 0.3),
+                size: 18,
+              ),
           ],
         ),
       ),
@@ -601,7 +705,12 @@ class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
   }
 
   Widget _buildMemberTile(BuildContext context, Map<String, dynamic> member) {
-    final name = member['full_name'] as String? ?? member['username'] as String? ?? 'User';
+    final theme = Theme.of(context);
+    final email = member['email'] as String? ?? '';
+    final name =
+        member['full_name'] as String? ??
+        member['username'] as String? ??
+        (email.isNotEmpty ? email.split('@').first : 'Member');
     final id = member['id'] as String? ?? '';
     final avatar = member['avatar_url'] as String?;
     final role = member['role'] as String? ?? 'member';
@@ -611,10 +720,16 @@ class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         decoration: BoxDecoration(
-          color: Colors.white,
+          color: theme.colorScheme.surface,
           borderRadius: BorderRadius.circular(18),
+          border: Border.all(
+            color: theme.colorScheme.outlineVariant.withValues(alpha: 0.5),
+          ),
           boxShadow: [
-            BoxShadow(color: Colors.black.withValues(alpha: 0.03), blurRadius: 8),
+            BoxShadow(
+              color: theme.shadowColor.withValues(alpha: 0.04),
+              blurRadius: 8,
+            ),
           ],
         ),
         child: Row(
@@ -635,7 +750,10 @@ class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
                         )
                       : Text(
                           (name.isNotEmpty ? name[0] : 'M').toUpperCase(),
-                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.bold,
+                          ),
                         ),
                 ),
                 Positioned(
@@ -645,7 +763,9 @@ class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
                     width: 12,
                     height: 12,
                     decoration: BoxDecoration(
-                      color: _onlineIds.contains(id) ? Colors.green : Colors.grey,
+                      color: _onlineIds.contains(id)
+                          ? Colors.green
+                          : Colors.grey,
                       shape: BoxShape.circle,
                       border: Border.all(color: Colors.white, width: 2),
                     ),
@@ -658,8 +778,14 @@ class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                   Text(name,
-                       style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, decoration: TextDecoration.none)),
+                  Text(
+                    name,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 14,
+                      decoration: TextDecoration.none,
+                    ),
+                  ),
                   Text(
                     _formatRole(role),
                     style: const TextStyle(color: Colors.grey, fontSize: 11),
@@ -669,18 +795,22 @@ class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
             ),
             Row(
               children: [
-                _buildQuickAction(LucideIcons.phone, const Color(0xFF1A1A1A), () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => ChatMessengerScreen(
-                        userName: name,
-                        userAvatar: avatar ?? '',
-                        receiverId: id,
+                _buildQuickAction(
+                  LucideIcons.phone,
+                  const Color(0xFF1A1A1A),
+                  () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => ChatMessengerScreen(
+                          userName: name,
+                          userAvatar: avatar ?? '',
+                          receiverId: id,
+                        ),
                       ),
-                    ),
-                  );
-                }),
+                    );
+                  },
+                ),
                 const SizedBox(width: 8),
                 _buildQuickAction(LucideIcons.messageSquare, Colors.amber, () {
                   Navigator.push(
@@ -724,7 +854,10 @@ class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
           children: [
             Icon(LucideIcons.users, size: 48, color: Colors.grey[300]),
             const SizedBox(height: 12),
-            const Text('No church members found yet', style: TextStyle(color: Colors.grey)),
+            const Text(
+              'No church members found yet',
+              style: TextStyle(color: Colors.grey),
+            ),
             const SizedBox(height: 8),
             TextButton.icon(
               icon: const Icon(LucideIcons.refreshCw, size: 16),
@@ -739,11 +872,16 @@ class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
 
   String _formatRole(String role) {
     switch (role) {
-      case 'pastor': return 'Pastor';
-      case 'admin': return 'Admin';
-      case 'leader': return 'Leader';
-      case 'worship': return 'Worship Team';
-      default: return 'Church Member';
+      case 'pastor':
+        return 'Pastor';
+      case 'admin':
+        return 'Admin';
+      case 'leader':
+        return 'Leader';
+      case 'worship':
+        return 'Worship Team';
+      default:
+        return 'Church Member';
     }
   }
 }

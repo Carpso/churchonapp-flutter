@@ -1,10 +1,10 @@
-import 'package:church_on_app/core/routes/app_router.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:church_on_app/core/utils/location_permission_helper.dart';
 import 'package:church_on_app/core/widgets/church_map.dart';
 import 'package:church_on_app/core/services/tenant_service.dart';
 import 'package:church_on_app/core/services/plan_service.dart';
@@ -84,16 +84,19 @@ class _MapScreenState extends ConsumerState<MapScreen> {
 
   Future<void> _fetchUserPosition() async {
     try {
-      var permission = await Geolocator.checkPermission();
-      if (permission == LocationPermission.denied) {
-        permission = await Geolocator.requestPermission();
-      }
-      if (permission == LocationPermission.whileInUse ||
-          permission == LocationPermission.always) {
-        final pos = await Geolocator.getCurrentPosition();
-        if (mounted) {
-          setState(() => _userPosition = LatLng(pos.latitude, pos.longitude));
-        }
+      if (!mounted) return;
+      final allowed = await LocationPermissionHelper.showDisclosureIfNeeded(
+        context,
+        purpose: 'showing your position on the map',
+      );
+      if (!allowed) return;
+      final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      if (!serviceEnabled) return;
+      final pos = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(accuracy: LocationAccuracy.medium),
+      );
+      if (mounted) {
+        setState(() => _userPosition = LatLng(pos.latitude, pos.longitude));
       }
     } catch (e) {
       debugPrint('MapScreen: location fetch failed: $e');
@@ -210,19 +213,12 @@ class _MapScreenState extends ConsumerState<MapScreen> {
 onPressed: church.latitude == null || church.longitude == null
                         ? null
                         : () {
-                            // Open the app's OWN turn-by-turn navigation.
-                            //
-                            // This launched a Google Maps URL and silently did
-                            // nothing whenever `canLaunchUrl` was false, so
-                            // tapping a church on the map appeared to do nothing
-                            // at all - and the app's navigation screen, which
-                            // exists and works, was unreachable from the map.
                             final name = church.name;
-                            ref.read(routerProvider).go(
-                                  '/navigate?lat=${church.latitude}'
-                                  '&lng=${church.longitude}'
-                                  '${name.isEmpty ? '' : '&label=${Uri.encodeComponent(name)}'}',
-                                );
+                            context.push(
+                              '/navigate?lat=${church.latitude}'
+                              '&lng=${church.longitude}'
+                              '${name.isEmpty ? '' : '&label=${Uri.encodeComponent(name)}'}',
+                            );
                           },
                   style: ElevatedButton.styleFrom(
                     backgroundColor: church.primaryColor,

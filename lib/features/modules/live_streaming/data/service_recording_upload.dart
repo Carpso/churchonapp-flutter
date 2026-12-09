@@ -39,13 +39,25 @@ class ServiceRecordingUpload {
     // DB would reject the archive_url write, and every retry would burn the
     // bandwidth for a replay that cannot be published. The pending queue holds
     // the recording until the church subscribes, then this gate opens.
+    //
+    // The entitlement RPC takes a CHURCH id, never a live_streams id: passing
+    // the stream id raised not_your_church and, because the fetch fails open,
+    // the gate silently did nothing.
     try {
-      final ent = await UnifiedStreamService(Supabase.instance.client)
-          .fetchStreamingEntitlement(streamId);
-      if (ent != null && ent.configured && !ent.canUpload) {
-        debugPrint(
-            'Service recording upload gated: no active plan/trial minutes for $streamId');
-        return null;
+      final churchRow = await Supabase.instance.client
+          .from('live_streams')
+          .select('church_id')
+          .eq('id', streamId)
+          .maybeSingle();
+      final churchId = churchRow?['church_id']?.toString();
+      if (churchId != null && churchId.isNotEmpty) {
+        final ent = await UnifiedStreamService(Supabase.instance.client)
+            .fetchStreamingEntitlement(churchId);
+        if (ent != null && ent.configured && !ent.canUpload) {
+          debugPrint(
+              'Service recording upload gated: no active plan/trial minutes for $churchId');
+          return null;
+        }
       }
     } catch (_) {
       // Entitlement unavailable: proceed (fail-open). The DB trigger remains

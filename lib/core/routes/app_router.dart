@@ -203,6 +203,8 @@ import 'package:church_on_app/features/modules/ai_sermon_notes/presentation/ai_s
 import 'package:church_on_app/features/modules/bible_quiz/presentation/bible_quiz_arena_screen.dart';
 import 'package:church_on_app/features/modules/bible_quiz/data/pvp_service.dart';
 import 'package:church_on_app/features/modules/bible_quiz/presentation/bible_quiz_hub_screen.dart';
+import 'package:church_on_app/features/admin/presentation/migration_import_screen.dart';
+import 'package:church_on_app/features/admin/presentation/streaming_admin_screen.dart';
 import 'package:church_on_app/features/modules/bible_quiz/presentation/quiz_hosting_screen.dart';
 import 'package:church_on_app/features/modules/bible_quiz/presentation/quiz_set_questions_screen.dart';
 import 'package:church_on_app/features/modules/bible_quiz/presentation/quiz_bracket_screen.dart';
@@ -234,6 +236,7 @@ import 'package:church_on_app/features/profile/presentation/rewards_screen.dart'
 import 'package:church_on_app/features/profile/presentation/subscription_screen.dart';
 import 'package:church_on_app/features/transport/presentation/driver_earnings_screen.dart';
 import 'package:church_on_app/features/transport/presentation/ride_history_screen.dart';
+import 'package:church_on_app/features/transport/presentation/ride_track_screen.dart';
 import 'package:church_on_app/features/transport/presentation/sos_trigger_screen.dart';
 import 'package:church_on_app/features/admin/presentation/bishop_dashboard_screen.dart';
 import 'package:church_on_app/features/admin/presentation/superadmin_hub_screen.dart';
@@ -257,15 +260,59 @@ class SplashCompletedNotifier extends Notifier<bool> {
 final splashCompletedProvider = NotifierProvider<SplashCompletedNotifier, bool>(
   SplashCompletedNotifier.new,
 );
-final routerProvider = Provider<GoRouter>((ref) {
-  final authState = ref.watch(authProvider);
-  final onboardingAsync = ref.watch(onboardingProvider);
-  final tenant = ref.watch(currentTenantProvider);
-  final tenantInit = ref.watch(tenantInitializerProvider);
+// The browser's first route must survive router recreation while Supabase
+// restores the session. Without this, /login initially renders, then the next
+// GoRouter instance starts at / and the user is dumped onto /landing.
+String? _initialWebLocation;
 
+String _initialRouteLocation() {
+  if (!kIsWeb) return '/splash';
+  return _initialWebLocation ??=
+      WidgetsBinding.instance.platformDispatcher.defaultRouteName;
+}
+
+class _RouterRefresh extends ChangeNotifier {
+  _RouterRefresh(Ref ref) {
+    // Listen to SELECTED slices only. Listening to the whole auth/profile/
+    // tenant providers re-ran the global redirect on every emission — every
+    // profile refetch (coins/streak/avatar updates included) bounced the
+    // router through its guards, which is the visible "flicker + dumped back
+    // on Home" behaviour right after login (2026-12-09). The redirect only
+    // reads: auth loading + user id, profile id/role/tenantId/loading,
+    // tenant id/type — so notify exactly when those change.
+    ref.listen(
+      authProvider.select((a) => (a.isLoading, a.user?.id)),
+      (_, __) => notifyListeners(),
+    );
+    ref.listen(
+      profileProvider.select(
+        (a) => (a.isLoading, a.value?.id, a.value?.role, a.value?.tenantId),
+      ),
+      (_, __) => notifyListeners(),
+    );
+    ref.listen(
+      currentTenantProvider.select((t) => (t?.id, t?.type)),
+      (_, __) => notifyListeners(),
+    );
+    ref.listen(splashCompletedProvider, (_, __) => notifyListeners());
+    ref.listen(onboardingProvider, (_, __) => notifyListeners());
+    ref.listen(tenantInitializerProvider, (_, __) => notifyListeners());
+    ref.listen(mfaEnrolledProvider, (_, __) => notifyListeners());
+  }
+}
+
+final _routerRefreshProvider = Provider<_RouterRefresh>((ref) {
+  final n = _RouterRefresh(ref);
+  ref.onDispose(n.dispose);
+  return n;
+});
+
+final routerProvider = Provider<GoRouter>((ref) {
+  final refresh = ref.watch(_routerRefreshProvider);
   return GoRouter(
+    refreshListenable: refresh,
     navigatorKey: NavigationService.navigatorKey,
-    initialLocation: '/splash',
+    initialLocation: _initialRouteLocation(),
     // OAuth callbacks land on URLs that don't match any route (e.g.
     // mobile deep links to /login-callback, or web hash fragments).
     // Without an errorBuilder GoRouter crashes; this catches those and
@@ -274,6 +321,10 @@ final routerProvider = Provider<GoRouter>((ref) {
     errorBuilder: (context, state) =>
         const Scaffold(body: Center(child: CircularProgressIndicator())),
     redirect: (context, state) {
+      final authState = ref.read(authProvider);
+      final onboardingAsync = ref.read(onboardingProvider);
+      final tenant = ref.read(currentTenantProvider);
+      final tenantInit = ref.read(tenantInitializerProvider);
       // Public church websites â€” no splash, login or tenant required.
       // Shared links `churchonapp.com/church/<churchId>` and
       // `churchonapp.com/site/<tenantId>` render a published website for
@@ -292,33 +343,82 @@ final routerProvider = Provider<GoRouter>((ref) {
           publicPath.startsWith('/invite/church/')) {
         return null;
       }
-      final splashCompleted = ref.watch(splashCompletedProvider);
-      if (!splashCompleted && state.uri.path != '/splash') {
-        final cur = state.uri.toString();
-        if (cur != '/' && cur != '/splash') {
-          return '/splash?redirect=${Uri.encodeComponent(cur)}';
-        }
-        return '/splash';
-      }
-      if (state.uri.path == '/splash' && !splashCompleted) {
+
+      // The marketing/auth pages are PUBLIC web pages, not app-onboarding
+      // steps. Let a logged-out visitor open them directly (including while a
+      // persisted session is still resolving). Otherwise /login was rewritten
+      // to splash -> /landing, and /landing could bounce into church selection
+      // with its location prompt instead of showing the website.
+      const publicWebAuthPaths = <String>{
+        '/',
+        '/landing',
+        '/login',
+        '/signup',
+        '/forgot-password',
+        '/reset-password',
+      };
+      final isPublicWebAuthPath = kIsWeb && publicWebAuthPaths.contains(publicPath);
+      if (isPublicWebAuthPath && (authState.isLoading || authState.user == null)) {
+        // Avoid web redirect flicker and don't trap web users behind splash.
         return null;
       }
 
-      // Wait for session recovery before deciding "logged out" â€” reading
-      // authState.user while Supabase is still restoring the persisted session
-      // bounced logged-in users to /login|/landing on every cold start / web
-      // reload (they appeared to be "logged out again").
-      if (authState.isLoading && state.uri.path != '/splash') {
-        // Carry the destination across the wait. This used to return a bare
-        // '/splash', which silently DISCARDED any deep link that arrived while
-        // the session was still being restored - exactly what happens when a
-        // shared location/navigation link opens the app from cold. The user saw
-        // the splash spinner and then landed on home with the pin lost.
+      final splashCompleted = ref.read(splashCompletedProvider);
+      // (auth callback handled below after auth loading resolves)
+      // Web should not be gated by the animated splash screen (it causes loops
+      // when public auth pages are opened directly and leaves splashCompleted=false).
+      // /auth/callback must also never be used as a splash redirect target.
+      if (!kIsWeb && !splashCompleted && state.uri.path != '/splash') {
         final cur = state.uri.toString();
-        if (cur != '/' && !cur.startsWith('/splash')) {
+        if (cur != '/' && cur != '/splash' && cur != '/auth/callback') {
           return '/splash?redirect=${Uri.encodeComponent(cur)}';
         }
         return '/splash';
+      }
+      if (!kIsWeb && state.uri.path == '/splash' && !splashCompleted) {
+        return null;
+      }
+      // On web, skip the splash gate entirely to prevent flicker/redirect loops.
+      if (kIsWeb && !splashCompleted) {
+        // Mark completion in-memory by allowing normal routing below.
+      }
+
+      // Wait for session recovery before deciding logged-out state.
+      // On WEB do not bounce to /splash: it causes flicker and can get stuck
+      // after Google OAuth callback / profile navigation. Keep the current route.
+      if (authState.isLoading) {
+        if (kIsWeb) return null;
+        if (state.uri.path == '/auth/callback') return null;
+        if (state.uri.path != '/splash') {
+          final cur = state.uri.toString();
+          if (cur != '/' && !cur.startsWith('/splash')) {
+            return '/splash?redirect=${Uri.encodeComponent(cur)}';
+          }
+          return '/splash';
+        }
+        return null;
+      }
+
+      // On web, wait for the profile to load before redirecting to home so
+      // the home screen doesn't flicker between loading and loaded states.
+      if (kIsWeb && authState.user != null && state.uri.path == '/') {
+        final profileAsync = ref.read(profileProvider);
+        if (profileAsync.isLoading) {
+          return null; // stay on current route until profile loads
+        }
+      }
+
+      // OAuth callback route: resolve once auth loading is done.
+      if (state.uri.path == '/auth/callback') {
+        if (authState.user != null) {
+          final redir = state.uri.queryParameters['redirect'];
+          if (redir != null && redir.isNotEmpty) {
+            final dec = Uri.decodeComponent(redir);
+            if (dec.startsWith('/') && dec != '/auth/callback' && dec != '/splash') return dec;
+          }
+          return tenant != null ? (tenant.isBookshop ? '/bookshop' : '/') : '/select-church';
+        }
+        return kIsWeb ? '/landing' : '/login';
       }
 
       final seenOnboarding = onboardingAsync.value ?? true;
@@ -333,6 +433,15 @@ final routerProvider = Provider<GoRouter>((ref) {
           if (redir != null && redir.isNotEmpty) {
             final dec = Uri.decodeComponent(redir);
             if (dec.startsWith('/')) {
+              // A direct web visit to /login or /landing must survive splash.
+              // Previously every logged-out web destination was rewritten to
+              // /landing (even /login), and the tenant guard below then sent the
+              // visitor to church selection instead of the requested page.
+              final requestedPath = Uri.parse(dec).path;
+              if (kIsWeb &&
+                  (requestedPath == '/login' || requestedPath == '/landing')) {
+                return dec;
+              }
               return kIsWeb
                   ? '/landing?redirect=${Uri.encodeComponent(dec)}'
                   : '/login?redirect=${Uri.encodeComponent(dec)}';
@@ -357,6 +466,17 @@ final routerProvider = Provider<GoRouter>((ref) {
         return null;
       }
 
+      // Signed-in but profile still loading: WAIT instead of guessing.
+      // Guessing here is what flickered login → /select-church → church home
+      // → /bookshop (and dumped deep links on Home): the tenant guards below
+      // read `currentTenantProvider`, which can still hold the PREVIOUS
+      // tenant (or null) until the profile fetch syncs `profiles.tenant_id`.
+      // Staying put for the one profile round-trip removes the bounce on both
+      // APK and web; the selected-profile notify re-runs redirect right after.
+      if (authState.user != null && ref.read(profileProvider).isLoading) {
+        return null;
+      }
+
       final loggedIn = authState.user != null;
       final isLoggingIn = state.uri.path == '/login';
       final isSelectingChurch = state.uri.path == '/select-church';
@@ -366,9 +486,23 @@ final routerProvider = Provider<GoRouter>((ref) {
       final isRegisteringChurch = state.uri.path == '/register-church';
       final isForgotPassword = state.uri.path == '/forgot-password';
       final isResetPassword = state.uri.path == '/reset-password';
+      final isMfaSetup = state.uri.path == '/two-factor-setup';
+      final isMfaVerify = state.uri.path == '/two-factor-verify';
 
-      // Always require selected tenant/church unless onboarding or registering
-      if (tenant == null &&
+      // Enforce MFA enrollment for all signed-in users (covers password + OAuth).
+      if (loggedIn) {
+        final mfaAsync = ref.watch(mfaEnrolledProvider);
+        if (mfaAsync.hasValue && mfaAsync.value == false && !isMfaSetup && !isMfaVerify && !isResetPassword) {
+          return '/two-factor-setup';
+        }
+      }
+
+      // Only an AUTHENTICATED session needs a selected tenant. Applying this
+      // guard to logged-out visitors made the public web landing page
+      // unreachable: /landing bounced to /select-church?redirect=/landing and
+      // displayed the location-consent dialog instead of the website.
+      if (loggedIn &&
+          tenant == null &&
           !isSelectingChurch &&
           !isRegisteringChurch &&
           state.uri.path != '/onboarding' &&
@@ -394,7 +528,8 @@ final routerProvider = Provider<GoRouter>((ref) {
             state.uri.path == '/onboarding' ||
             isRegisteringChurch ||
             isForgotPassword ||
-            isResetPassword) {
+            isResetPassword ||
+            isMfaVerify) {
           return null;
         }
         final cur = state.uri.toString();
@@ -635,6 +770,19 @@ final routerProvider = Provider<GoRouter>((ref) {
           return user.isLeadershipTeam || user.isLedgerManager;
         }
 
+        // Streaming allowances governance — COA team only (RPCs re-check).
+        if (route == '/streaming-admin') {
+          return user.isEmployee;
+        }
+
+        // Content migration (YouTube sermons / shop products) — leadership
+        // or bookshop staff of the tenant being migrated.
+        if (route == '/migration-import') {
+          return user.isLeadershipTeam ||
+              user.isBookshopStaff ||
+              user.isEmployee;
+        }
+
         // Quiz hosting console (church leadership)
         if (route == '/quiz-hosting' || route.startsWith('/quiz-hosting/')) {
           return user.isLeadershipTeam ||
@@ -741,7 +889,12 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(path: '/login', builder: (context, state) => const LoginScreen()),
       GoRoute(
         path: '/auth/callback',
-        builder: (context, state) => const SplashScreen(),
+        builder: (context, state) => const Scaffold(
+          backgroundColor: Color(0xFFFFDA03),
+          body: Center(
+            child: CircularProgressIndicator(color: Colors.black87),
+          ),
+        ),
       ),
       GoRoute(
         path: '/forgot-password',
@@ -1200,7 +1353,7 @@ final routerProvider = Provider<GoRouter>((ref) {
             path: 'post',
             builder: (context, state) => const PostJobScreen(),
           ),
-          // Deep link: https://churchonapp.pages.dev/jobs/<id>
+          // Deep link: https://churchonapp.carpsosolutions.store/jobs/<id>
           // (literal routes above take precedence). Lets a job shared on
           // WhatsApp/push open the right job inside the app.
           GoRoute(
@@ -1446,7 +1599,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       // QR / card payment landing pages — member level.
       // /pay is reached from scanned QR deep links
-      // (churchonapp://pay?ref=... and https://churchonapp.pages.dev/pay?ref=...).
+      // (churchonapp://pay?ref=... and https://churchonapp.carpsosolutions.store/pay?ref=...).
       // /payment-complete is the card checkout backUrl target — it MUST exist
       // on the web SPA or returning card payers land on the not-found page.
       GoRoute(
@@ -1570,6 +1723,14 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/quiz-hosting',
         builder: (context, state) => const QuizHostingScreen(),
+      ),
+      GoRoute(
+        path: '/migration-import',
+        builder: (context, state) => const MigrationImportScreen(),
+      ),
+      GoRoute(
+        path: '/streaming-admin',
+        builder: (context, state) => const StreamingAdminScreen(),
       ),
       GoRoute(
         path: '/quiz-hosting/questions/:setId',
@@ -1764,25 +1925,41 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: 'arena',
             builder: (context, state) {
-              final extra = state.extra as Map<String, dynamic>?;
-              final mode = extra?['mode'] as String? ?? 'Solo';
-              final matchData = extra?['pvpMatch'];
-              int qCount = 10;
-              int tpq = 15;
+              final extra = state.extra as Map<String, dynamic>? ?? const {};
+              final mode = extra['mode'] as String? ?? 'Solo';
+              final matchData = extra['pvpMatch'];
+              int qCount = (extra['questionCount'] as int?) ?? 10;
+              int tpq = (extra['timePerQuestionSec'] as int?) ?? 15;
               PvPMatch? pvpMatch;
               if (matchData is PvPMatch) {
                 pvpMatch = matchData;
                 qCount = pvpMatch.questionCount;
                 tpq = pvpMatch.timePerQuestion;
               } else if (matchData is Map<String, dynamic>) {
-                qCount = (matchData['questionCount'] as int?) ?? 10;
-                tpq = (matchData['timePerQuestion'] as int?) ?? 15;
+                pvpMatch = PvPMatch.fromMap(matchData);
+                qCount = (matchData['questionCount'] as int?) ?? qCount;
+                tpq = (matchData['timePerQuestion'] as int?) ?? tpq;
               }
+              final wagerName = extra['wagerTier'] as String?;
+              final wagerTier = WagerTier.values.firstWhere(
+                (w) => w.name == wagerName,
+                orElse: () => WagerTier.free,
+              );
+              final styleName = extra['style'] as String?;
+              final style = QuizStyle.values.firstWhere(
+                (s) => s.name == styleName,
+                orElse: () => QuizStyle.classic,
+              );
               return BibleQuizArenaScreen(
                 mode: mode,
                 questionCount: qCount,
                 timePerQuestionSec: tpq,
                 initialPvPMatch: pvpMatch,
+                eventId: extra['eventId'] as String?,
+                categoryFilter: extra['categoryFilter'] as String?,
+                difficultyFilter: extra['difficultyFilter'] as String?,
+                wagerTier: wagerTier,
+                style: style,
               );
             },
           ),
@@ -2122,6 +2299,10 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/ride-history',
         builder: (context, state) => const RideHistoryScreen(),
+      ),
+      GoRoute(
+        path: '/track/:id',
+        builder: (context, state) => RideTrackScreen(requestId: state.pathParameters['id'] ?? ''),
       ),
       GoRoute(
         path: '/sos-trigger',

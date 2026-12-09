@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:shimmer/shimmer.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -138,9 +139,13 @@ class LiveStreamingScreen extends ConsumerWidget {
   // Sections — the member's own church is always pinned first
   // ---------------------------------------------------------------------------
 
-  /// The church BROADCASTING a row (the join returns `{id,name,logo_url}`).
+  /// The church BROADCASTING a row.
+  ///
+  /// The join returns `{id,name}` from `tenants` (streaming rows are keyed by
+  /// the tenancy id). `churches` is still accepted so an older row shape keeps
+  /// rendering a name instead of "Church".
   String? _churchName(Map<String, dynamic> stream) {
-    final c = stream['churches'];
+    final c = stream['tenants'] ?? stream['churches'];
     if (c is Map) {
       final name = c['name']?.toString();
       if (name != null && name.trim().isNotEmpty) return name.trim();
@@ -479,12 +484,20 @@ class LiveStreamingScreen extends ConsumerWidget {
           overflow: TextOverflow.ellipsis,
           style: TextStyle(color: theme.colorScheme.onSurface, fontWeight: FontWeight.w600),
         ),
-        subtitle: stream['scheduled_at'] != null
-            ? Text(
-                '${churchName ?? (mine ? 'Your church' : 'Church')} · Starts ${_formatScheduled(stream['scheduled_at'])}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: theme.colorScheme.onSurface.withValues(alpha: 0.6)),
+                subtitle: stream['scheduled_at'] != null
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '${churchName ?? (mine ? 'Your church' : 'Church')} ? ${_formatScheduled(stream['scheduled_at'])}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: theme.colorScheme.onSurface.withValues(alpha: 0.6)),
+                  ),
+                  const SizedBox(height: 4),
+                  _LiveCountdownChip(scheduledAt: stream['scheduled_at']),
+                ],
               )
             : (churchName == null
                 ? null
@@ -493,7 +506,7 @@ class LiveStreamingScreen extends ConsumerWidget {
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                         color: theme.colorScheme.onSurface.withValues(alpha: 0.6)))),
-        trailing: isLeader
+        trailing: isLeader && mine
             ? TextButton(
                 onPressed: () => _startScheduledNow(context, ref, stream),
                 child: const Text('Start Now', style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold)),
@@ -511,15 +524,17 @@ class LiveStreamingScreen extends ConsumerWidget {
   ) {
     final theme = Theme.of(context);
     final streamId = stream['id']?.toString();
+    final url = LiveStreamService.replayUrlFor(stream);
+    final ready = url != null;
     final status = (stream['archive_status'] ?? 'none').toString();
-    final archive = stream['archive_url']?.toString() ?? '';
-    final ready = status == 'ready' && archive.isNotEmpty;
     final working =
         status == 'queued' || status == 'processing' || status == 'archiving';
-    final failed = status == 'failed';
     final error = (stream['archive_error'] ?? '').toString();
 
-    final subtitle = working
+    // A playable Cloudflare recording exists even when the R2 archive failed,
+    // so never call a replay "failed" while it can still be watched.
+    final failed = !ready && status == 'failed';
+    final subtitle = working && !ready
         ? 'Processing recording…'
         : failed
             ? (error.isNotEmpty ? 'Archive failed · $error' : 'Archive failed')
@@ -604,10 +619,14 @@ class LiveStreamingScreen extends ConsumerWidget {
   /// the permanent master copy, so a finished service stays playable in-app
   /// even after Cloudflare Stream expires the recording.
   void _openPlayer(BuildContext context, Map<String, dynamic> stream, {required bool live}) {
-    final archive = stream['archive_url']?.toString();
-    final hls = stream['hls_url']?.toString();
     final streamId = stream['id']?.toString();
-    final url = live ? (hls ?? '') : (archive ?? hls ?? '');
+    // Live: HLS first, then the WHEP endpoint (a WHIP broadcast has no HLS).
+    // Replay: R2 master → Cloudflare recording → last-resort live manifest.
+    final hls = stream['hls_url']?.toString() ?? '';
+    final preview = stream['preview_url']?.toString() ?? '';
+    final url = live
+        ? (hls.isNotEmpty ? hls : preview)
+        : (LiveStreamService.replayUrlFor(stream) ?? '');
     // A live row may have an empty/stale hls_url (Cloudflare's manifest is not
     // ready until the input connects). Still open the viewer with the streamId
     // so it can resolve/refresh the real playback URL instead of dead-ending.
@@ -693,8 +712,10 @@ class _ChurchLiveGateState extends ConsumerState<_ChurchLiveGate> {
 
       if (row != null) {
         final id = row['id']?.toString() ?? '';
+        final hls = row['hls_url']?.toString() ?? '';
+        final preview = row['preview_url']?.toString() ?? '';
         context.pushReplacement('/live-player', extra: {
-          'streamUrl': row['hls_url']?.toString() ?? '',
+          'streamUrl': hls.isNotEmpty ? hls : preview,
           'streamId': id.isEmpty ? null : id,
           'churchId': widget.churchId,
           'title': row['title']?.toString() ?? 'Live Service',
@@ -704,28 +725,21 @@ class _ChurchLiveGateState extends ConsumerState<_ChurchLiveGate> {
         return;
       }
 
-      // Not live right now — fall back to the most recent recording so the link
-      // still leads somewhere useful instead of a dead end.
-      final replays = await service.getRecentRecordings();
+      // Not live right now — fall back to the most recent playable recording so
+      // the link still leads somewhere useful instead of a dead end. Queried for
+      // THIS church: the platform-wide list can be filled with other churches.
+      final replays = await service.getRecentRecordingsForChurch(widget.churchId);
       if (!mounted) return;
-      final mine = replays
-          .where((r) => r['church_id']?.toString() == widget.churchId)
-          .toList();
-      if (mine.isNotEmpty) {
-        final r = mine.first;
-        final archive = r['archive_url']?.toString() ?? '';
-        final rec = r['recording_hls_url']?.toString() ?? '';
-        final url = archive.isNotEmpty ? archive : rec;
-        if (url.isNotEmpty) {
-          context.pushReplacement('/live-player', extra: {
-            'streamUrl': url,
-            'streamId': r['id']?.toString(),
-            'churchId': widget.churchId,
-            'title': r['title']?.toString() ?? 'Recent Service',
-            'thumbnailUrl': r['thumbnail_url']?.toString(),
-          });
-          return;
-        }
+      for (final r in replays) {
+        final url = LiveStreamService.replayUrlFor(r);
+        if (url == null) continue;
+        context.pushReplacement('/live-player', extra: {
+          'streamUrl': url,
+          'streamId': r['id']?.toString(),
+          'churchId': widget.churchId,
+          'title': r['title']?.toString() ?? 'Recent Service',
+        });
+        return;
       }
     } catch (e) {
       debugPrint('[LiveStreaming] per-church link failed: $e');
@@ -793,6 +807,65 @@ class _ChurchLiveGateState extends ConsumerState<_ChurchLiveGate> {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _LiveCountdownChip extends StatefulWidget {
+  final dynamic scheduledAt;
+  const _LiveCountdownChip({required this.scheduledAt});
+
+  @override
+  State<_LiveCountdownChip> createState() => _LiveCountdownChipState();
+}
+
+class _LiveCountdownChipState extends State<_LiveCountdownChip> {
+  Timer? _t;
+  DateTime? _at;
+
+  @override
+  void initState() {
+    super.initState();
+    _at = DateTime.tryParse(widget.scheduledAt?.toString() ?? '')?.toLocal();
+    _t = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _t?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final at = _at;
+    if (at == null) return const SizedBox.shrink();
+    final d = at.difference(DateTime.now());
+    final text = d.isNegative
+        ? 'Starting soon'
+        : d.inDays > 0
+            ? 'Starts in ${d.inDays}d ${d.inHours % 24}h'
+            : d.inHours > 0
+                ? 'Starts in ${d.inHours}h ${(d.inMinutes % 60).toString().padLeft(2, '0')}m'
+                : 'Starts in ${(d.inMinutes % 60).toString().padLeft(2, '0')}:${(d.inSeconds % 60).toString().padLeft(2, '0')}';
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: const Color(0xFFD32F2F).withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: const Color(0xFFD32F2F).withValues(alpha: 0.25)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.timer_outlined, size: 12, color: Color(0xFFD32F2F)),
+          const SizedBox(width: 5),
+          Text(text, style: const TextStyle(color: Color(0xFFD32F2F), fontSize: 11, fontWeight: FontWeight.w700)),
+        ],
       ),
     );
   }

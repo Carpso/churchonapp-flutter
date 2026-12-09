@@ -10,7 +10,10 @@ import 'package:church_on_app/core/services/r2_service.dart';
 import 'package:church_on_app/core/services/tenant_service.dart';
 import 'package:church_on_app/core/widgets/app_image.dart';
 import 'package:church_on_app/core/widgets/kael_explain_sheet.dart';
+import 'package:church_on_app/core/widgets/media_source_picker.dart';
+import 'package:universal_io/io.dart';
 import 'package:church_on_app/features/connect/data/klips_feed_signal.dart';
+import 'package:video_player/video_player.dart';
 
 class CreateKlipScreen extends ConsumerStatefulWidget {
   const CreateKlipScreen({super.key});
@@ -24,6 +27,14 @@ class _CreateKlipScreenState extends ConsumerState<CreateKlipScreen> {
   String? _videoUrl;
   String? _thumbnailUrl;
   int? _durationSeconds;
+
+  /// Poster-frame picker (mobile): the compressed file + chosen frame are
+  /// kept locally and the poster uploads at submit time, so the uploader can
+  /// scrub to ANY frame of their clip as the thumbnail (2026-12-09).
+  File? _thumbFile;
+  String? _compressedPath;
+  double _thumbPos = 0;
+  bool _thumbBusy = false;
   bool _isSubmitting = false;
   bool _isUploading = false;
   double _uploadProgress = 0;
@@ -38,8 +49,34 @@ class _CreateKlipScreenState extends ConsumerState<CreateKlipScreen> {
   }
 
   Future<void> _pickVideo() async {
+    final source = await showModalBottomSheet<ImageSource>(
+      context: context,
+      backgroundColor: const Color(0xFF111827),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(8, 8, 8, 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(width: 36, height: 4, margin: const EdgeInsets.only(bottom: 12), decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(2))),
+              const ListTile(dense: true, title: Text('Create a Klip', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800)), subtitle: Text('Record or choose a clip up to 30 seconds.', style: TextStyle(color: Colors.white54, fontSize: 12))),
+              ListTile(leading: const Icon(LucideIcons.camera, color: Color(0xFFFFD700)), title: const Text('Record with camera', style: TextStyle(color: Colors.white)), onTap: () => Navigator.pop(ctx, ImageSource.camera)),
+              ListTile(leading: const Icon(LucideIcons.image, color: Color(0xFFFFD700)), title: const Text('Choose from gallery', style: TextStyle(color: Colors.white)), onTap: () => Navigator.pop(ctx, ImageSource.gallery)),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (source == null) return;
+
     final picker = ImagePicker();
-    final video = await picker.pickVideo(source: ImageSource.gallery);
+    final video = await picker.pickVideo(
+      source: source,
+      maxDuration: const Duration(seconds: _maxDurationSeconds),
+    );
     if (video == null) return;
 
     // On WEB there is no dart:io / VideoCompress, so compression + duration
@@ -129,28 +166,24 @@ class _CreateKlipScreenState extends ConsumerState<CreateKlipScreen> {
       if (!mounted) return;
       setState(() => _uploadProgress = 0.85);
 
-      // Upload thumbnail
-      String? thumbUrl;
-      if (thumbFile.existsSync()) {
-        final thumbPath = 'klips/thumbs/${userId}_${ts}_thumb.jpg';
-        thumbUrl = await r2.uploadFile(thumbFile, thumbPath);
-        if (thumbUrl == null) {
-          debugPrint('Klip thumbnail upload failed: ${R2Service.lastError}');
-        }
-      }
+      // Poster frame: keep it LOCAL for now — the uploader can scrub to any
+      // frame below; the poster uploads at submit time. (The old code also
+      // called deleteAllCache() here, which would now delete the very files
+      // the picker still needs — cleanup happens after submit instead.)
+      final localThumb = thumbFile.existsSync() ? thumbFile : null;
 
       if (mounted) {
         setState(() {
           _videoUrl = videoUrl;
-          _thumbnailUrl = thumbUrl;
+          _thumbnailUrl = null;
+          _thumbFile = localThumb;
+          _compressedPath = compressed.file!.path;
+          _thumbPos = 0;
           _durationSeconds = durationSec;
           _isUploading = false;
           _uploadProgress = 0;
         });
       }
-
-      // Cleanup compressed temp files
-      await VideoCompress.deleteAllCache();
     } catch (e) {
       debugPrint('Klip upload failed: $e');
       if (mounted) {
@@ -172,9 +205,34 @@ class _CreateKlipScreenState extends ConsumerState<CreateKlipScreen> {
   Future<void> _pickVideoWeb(XFile video) async {
     setState(() {
       _isUploading = true;
-      _uploadProgress = 0.3;
+      _uploadProgress = 0.1;
     });
     try {
+      // Enforce the 30s Klip limit on web too (no VideoCompress available).
+      int? durationSec;
+      try {
+        final probe = VideoPlayerController.networkUrl(Uri.parse(video.path));
+        await probe.initialize();
+        durationSec = probe.value.duration.inSeconds;
+        await probe.dispose();
+      } catch (e) {
+        debugPrint('Klip web duration probe failed: $e');
+      }
+      if (durationSec != null && durationSec > _maxDurationSeconds) {
+        if (mounted) {
+          setState(() {
+            _isUploading = false;
+            _uploadProgress = 0;
+          });
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Video too long (${durationSec}s). Maximum is ${_maxDurationSeconds}s.'),
+              backgroundColor: Colors.red,
+            ),
+          );
+        }
+        return;
+      }
       final supabase = Supabase.instance.client;
       final r2 = ref.read(r2ServiceProvider);
       final userId = supabase.auth.currentUser?.id ?? 'anon';
@@ -201,7 +259,7 @@ class _CreateKlipScreenState extends ConsumerState<CreateKlipScreen> {
       setState(() {
         _videoUrl = url;
         _thumbnailUrl = null;
-        _durationSeconds = null;
+        _durationSeconds = durationSec;
         _uploadProgress = 0.9;
       });
     } catch (e) {
@@ -235,6 +293,29 @@ class _CreateKlipScreenState extends ConsumerState<CreateKlipScreen> {
     );
   }
 
+  /// Re-extract the poster frame at the scrubbed position (mobile only).
+  Future<void> _regenerateThumb(int positionSeconds) async {
+    final path = _compressedPath;
+    if (path == null || _thumbBusy) return;
+    setState(() => _thumbBusy = true);
+    try {
+      final thumb = await VideoCompress.getFileThumbnail(
+        path,
+        quality: 80,
+        position: positionSeconds,
+      );
+      if (!mounted) return;
+      setState(() {
+        if (thumb.existsSync()) _thumbFile = thumb;
+        _thumbnailUrl = null; // local frame wins; uploads at submit
+      });
+    } catch (e) {
+      debugPrint('Poster frame regenerate failed: $e');
+    } finally {
+      if (mounted) setState(() => _thumbBusy = false);
+    }
+  }
+
   Future<void> _submit() async {
     if (_videoUrl == null) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -251,6 +332,21 @@ class _CreateKlipScreenState extends ConsumerState<CreateKlipScreen> {
 
     setState(() => _isSubmitting = true);
     try {
+      // Upload the uploader-chosen poster frame now (deferred from pick time
+      // so the frame could be scrubbed). Best-effort: a klip without a
+      // poster still posts, the feed falls back to a tile.
+      if (_thumbnailUrl == null && _thumbFile != null) {
+        try {
+          final r2 = ref.read(r2ServiceProvider);
+          final uid = Supabase.instance.client.auth.currentUser?.id ?? 'anon';
+          _thumbnailUrl = await r2.uploadFile(
+            _thumbFile!,
+            'klips/thumbs/${uid}_${DateTime.now().millisecondsSinceEpoch}_thumb.jpg',
+          );
+        } catch (e) {
+          debugPrint('Klip poster upload failed (non-fatal): $e');
+        }
+      }
       final supabase = Supabase.instance.client;
       final profile = ref.read(profileProvider).value;
       final tenant = ref.read(currentTenantProvider);
@@ -276,34 +372,31 @@ class _CreateKlipScreenState extends ConsumerState<CreateKlipScreen> {
           .maybeSingle();
       final klipId = inserted?['id']?.toString();
 
-      // Notify church members about new Klip
+      // Poster + compressed copies are uploaded by now — free the cache.
+      try {
+        await VideoCompress.deleteAllCache();
+      } catch (_) {}
+
+      // Notify church members about new Klip.
+      //
+      // This used to fetch up to 500 member ids on the client and invoke
+      // push-notifications with them. That capped the congregation at 500,
+      // shipped a huge payload, and hit the per-caller rate limit (60/min).
+      // `action: broadcast` resolves the recipients server-side in one call.
       if (tenant?.id != null) {
         try {
           final authorName = profile?.name ?? 'Someone';
           final caption = _captionCtrl.text.trim();
-          final others = await supabase
-              .from('profiles')
-              .select('id')
-              .eq('tenant_id', tenant!.id)
-              .neq('id', supabase.auth.currentUser?.id ?? '')
-              .limit(500);
-          final targetIds = (others as List)
-              .map((o) => o['id']?.toString())
-              .whereType<String>()
-              .where((id) => id.isNotEmpty)
-              .toList();
-          if (targetIds.isNotEmpty) {
-            await supabase.functions.invoke('push-notifications', body: {
-              'userIds': targetIds,
-              'title': 'New Klip by $authorName',
-              'body': caption.length > 80 ? '${caption.substring(0, 80)}...' : caption,
-              'data': {
-                'type': 'klip',
-                if (klipId != null) 'reference_id': klipId,
-                'channel_id': 'coa_klips',
-              },
-            });
-          }
+          await supabase.functions.invoke('push-notifications', body: {
+            'action': 'broadcast',
+            'tenantId': tenant!.id,
+            'title': 'New Klip from $authorName',
+            'body': caption.length > 80 ? '${caption.substring(0, 80)}...' : caption,
+            'data': {
+              'type': 'klip',
+              if (klipId != null) 'reference_id': klipId,
+            },
+          });
         } catch (e) {
           debugPrint('[CreateKlip] Notification failed: $e');
         }
@@ -315,7 +408,7 @@ class _CreateKlipScreenState extends ConsumerState<CreateKlipScreen> {
         // show a stale list until the app restarts).
         ref.read(klipsFeedRefreshProvider.notifier).state++;
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Klip created!'), backgroundColor: Colors.green),
+          const SnackBar(content: Text('Klip posted!'), backgroundColor: Colors.green),
         );
         Navigator.pop(context, true);
       }
@@ -352,7 +445,7 @@ class _CreateKlipScreenState extends ConsumerState<CreateKlipScreen> {
   @override
   Widget build(BuildContext context) {
     final profile = ref.watch(profileProvider).value;
-    final canPostKlips = profile?.isLeadershipTeam == true;
+    final canPostKlips = profile?.canPostKlips == true;
 
     return Scaffold(
       backgroundColor: Colors.black,
@@ -369,6 +462,37 @@ class _CreateKlipScreenState extends ConsumerState<CreateKlipScreen> {
               padding: const EdgeInsets.all(24),
               child: Column(
                 children: [
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton.icon(
+                      onPressed: _isUploading
+                          ? null
+                          : () async {
+                              // Hosted-video path: paste a direct MP4/HLS or
+                              // YouTube URL — previewed in the sheet, stored
+                              // by reference, no re-upload (2026-12-09).
+                              final url = await showMediaSourceSheet(
+                                context,
+                                title: 'Klip video URL',
+                                folder: 'klips',
+                                allowImage: false,
+                                allowAudio: false,
+                                urlOnly: true,
+                              );
+                              if (url == null || !mounted) return;
+                              setState(() {
+                                _videoUrl = url;
+                                _thumbnailUrl = youtubeThumbnailUrl(url);
+                                _durationSeconds = null;
+                              });
+                            },
+                      icon: const Icon(LucideIcons.link2, size: 15, color: Colors.amber),
+                      label: const Text(
+                        'Paste video URL',
+                        style: TextStyle(color: Colors.amber, fontSize: 12.5, fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                  ),
                   GestureDetector(
                     onTap: _isUploading ? null : _pickVideo,
                     child: Container(
@@ -386,6 +510,49 @@ class _CreateKlipScreenState extends ConsumerState<CreateKlipScreen> {
                               : _buildPlaceholder(),
                     ),
                   ),
+                  if (_compressedPath != null && _durationSeconds != null) ...[
+                    const SizedBox(height: 14),
+                    Row(
+                      children: [
+                        const Icon(LucideIcons.image, size: 16, color: Colors.amber),
+                        const SizedBox(width: 8),
+                        const Text(
+                          'Poster frame',
+                          style: TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.bold),
+                        ),
+                        Expanded(
+                          child: SliderTheme(
+                            data: SliderTheme.of(context).copyWith(
+                              activeTrackColor: const Color(0xFFFFD700),
+                              thumbColor: const Color(0xFFFFD700),
+                              inactiveTrackColor: Colors.white24,
+                            ),
+                            child: Slider(
+                              value: _thumbPos.clamp(
+                                0,
+                                (_durationSeconds! - 1).toDouble(),
+                              ),
+                              min: 0,
+                              max: (_durationSeconds! - 1).toDouble(),
+                              divisions: (_durationSeconds! - 1).clamp(1, 90),
+                              onChanged: _thumbBusy
+                                  ? null
+                                  : (v) => setState(() => _thumbPos = v),
+                              onChangeEnd: (v) => _regenerateThumb(v.round()),
+                            ),
+                          ),
+                        ),
+                        SizedBox(
+                          width: 34,
+                          child: Text(
+                            '${_thumbPos.round()}s',
+                            style: const TextStyle(color: Colors.white70, fontSize: 12),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                  ],
                   if (_durationSeconds != null) ...[
                     const SizedBox(height: 8),
                     Row(
@@ -518,12 +685,21 @@ class _CreateKlipScreenState extends ConsumerState<CreateKlipScreen> {
       child: Stack(
         fit: StackFit.expand,
         children: [
-          _thumbnailUrl != null
-              ? AppImage(_thumbnailUrl!, fit: BoxFit.cover,
-                  errorWidget: (_, __) => const Center(
-                    child: Icon(LucideIcons.video, color: Colors.white54, size: 64),
-                  ))
-              : const Center(child: Icon(LucideIcons.video, color: Colors.white54, size: 64)),
+          _thumbFile != null
+              ? Image.file(
+                  _thumbFile!,
+                  fit: BoxFit.cover,
+                  // Downsampled decode (Play bitmap-downsampling rule).
+                  cacheWidth: (MediaQuery.sizeOf(context).width *
+                          MediaQuery.devicePixelRatioOf(context))
+                      .round(),
+                )
+              : _thumbnailUrl != null
+                  ? AppImage(_thumbnailUrl!, fit: BoxFit.cover,
+                      errorWidget: (_, __) => const Center(
+                        child: Icon(LucideIcons.video, color: Colors.white54, size: 64),
+                      ))
+                  : const Center(child: Icon(LucideIcons.video, color: Colors.white54, size: 64)),
           Positioned(
             top: 8,
             right: 8,
@@ -531,6 +707,9 @@ class _CreateKlipScreenState extends ConsumerState<CreateKlipScreen> {
               onTap: () => setState(() {
                 _videoUrl = null;
                 _thumbnailUrl = null;
+                _thumbFile = null;
+                _compressedPath = null;
+                _thumbPos = 0;
                 _durationSeconds = null;
               }),
               child: Container(

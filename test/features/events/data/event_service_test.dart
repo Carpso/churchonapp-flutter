@@ -78,30 +78,16 @@ void main() {
 
   group('registerForEvent', () {
     test('registers user successfully', () async {
-      when(() => mockClient.from('event_registrations')).thenAnswer((_) => mockQuery);
-      when(() => mockQuery.select('id')).thenAnswer((_) => mockFilter);
-      when(() => mockFilter.eq('event_id', 'event_1')).thenAnswer((_) => mockFilter);
-      when(() => mockFilter.eq('user_id', 'user_1')).thenAnswer((_) => mockFilter);
-      when(() => mockFilter.maybeSingle()).thenAnswer((_) => mockMaybeSingle);
-      mockMaybeSingle.result = null;
-      when(() => mockQuery.insert(any())).thenAnswer((_) => mockFilter);
-
-      when(() => mockClient.from('events')).thenAnswer((_) => mockQuery);
-      when(() => mockQuery.select(any())).thenAnswer((_) => mockFilter);
-      when(() => mockFilter.eq('id', 'event_1')).thenAnswer((_) => mockFilter);
-      when(() => mockFilter.single()).thenAnswer((_) => mockSingle);
-      mockSingle.result = {
-        'attendee_count': 10,
-        'title': 'Test Event',
-        'tenant_id': 'church_1',
-      };
-      when(() => mockQuery.update(any())).thenAnswer((_) => mockFilter);
-      when(() => mockFilter.eq('id', 'event_1')).thenAnswer((_) => mockFilter);
-
-      when(() => mockClient.from('notifications')).thenAnswer((_) => mockQuery);
-      when(() => mockQuery.insert(any())).thenAnswer((_) => mockFilter);
+      // registerForEvent is ATOMIC server-side (register_for_event RPC): the
+      // client only sends the event id and reads the jsonb result.
+      when(() => mockClient.rpc('register_for_event',
+              params: {'p_event_id': 'event_1'}))
+          .thenAnswer((_) => MockRpcBuilder({'registered': true}));
 
       await service.registerForEvent('event_1');
+
+      verify(() => mockClient.rpc('register_for_event',
+          params: {'p_event_id': 'event_1'})).called(1);
     });
 
     test('throws when user is not authenticated', () async {
@@ -114,16 +100,19 @@ void main() {
     });
 
     test('throws when already registered', () async {
-      when(() => mockClient.from('event_registrations')).thenAnswer((_) => mockQuery);
-      when(() => mockQuery.select('id')).thenAnswer((_) => mockFilter);
-      when(() => mockFilter.eq('event_id', 'event_1')).thenAnswer((_) => mockFilter);
-      when(() => mockFilter.eq('user_id', 'user_1')).thenAnswer((_) => mockFilter);
-      when(() => mockFilter.maybeSingle()).thenAnswer((_) => mockMaybeSingle);
-      mockMaybeSingle.result = {'id': 'reg_1'};
+      // The server owns the already-registered guard; its jsonb error is what
+      // the client surfaces.
+      when(() => mockClient.rpc('register_for_event',
+              params: {'p_event_id': 'event_1'}))
+          .thenAnswer((_) => MockRpcBuilder({
+                'registered': false,
+                'error': 'User is already registered for this event',
+              }));
 
       expect(
         () => service.registerForEvent('event_1'),
-        throwsA(isA<Exception>().having((e) => e.toString(), 'message', contains('already registered'))),
+        throwsA(isA<Exception>().having(
+            (e) => e.toString(), 'message', contains('already registered'))),
       );
     });
   });

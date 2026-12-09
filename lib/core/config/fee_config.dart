@@ -196,7 +196,7 @@ class FeeBreakdown {
   String toString() =>
       'FeeBreakdown(amount: K${amount.toStringAsFixed(2)}, '
       'COA: K${coaRevenue.toStringAsFixed(2)}, '
-      'Lipila: K${lipilaFee.toStringAsFixed(2)}, '
+      'Lenco: K${lipilaFee.toStringAsFixed(2)}, '
       'Total: K${totalPlatformFee.toStringAsFixed(2)})';
 }
 

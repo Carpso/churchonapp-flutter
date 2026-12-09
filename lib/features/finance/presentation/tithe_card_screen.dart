@@ -132,26 +132,34 @@ class _TitheCardScreenState extends ConsumerState<TitheCardScreen> {
             Icon(LucideIcons.creditCard, size: 64, color: Colors.grey.shade300),
             const SizedBox(height: 16),
             Text(
-              "No Tithe Card Yet",
+              tenant == null ? "No Church Selected" : "Tithe Card Not Ready",
               style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.grey.shade600),
             ),
             const SizedBox(height: 8),
             Text(
-              "Start your tithing journey to unlock your digital tithe card.",
+              tenant == null
+                  ? "Select your church to load your digital tithe card."
+                  : "We couldn't load or provision your tithe card yet. Retry, or give a tithe to start your record.",
               textAlign: TextAlign.center,
               style: TextStyle(color: Colors.grey.shade500),
             ),
             const SizedBox(height: 24),
             ElevatedButton.icon(
-              onPressed: () => context.go('/giving?category=Tithe'),
-              icon: const Icon(LucideIcons.gift),
-              label: const Text("Give Tithe"),
+              onPressed: () => ref.invalidate(currentTitheCardProvider),
+              icon: const Icon(LucideIcons.refreshCw),
+              label: const Text("Retry"),
               style: ElevatedButton.styleFrom(
                 backgroundColor: Theme.of(context).primaryColor,
                 foregroundColor: Colors.black,
                 minimumSize: const Size(200, 50),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
               ),
+            ),
+            const SizedBox(height: 12),
+            TextButton.icon(
+              onPressed: () => context.go('/giving?category=Tithe'),
+              icon: const Icon(LucideIcons.gift, size: 18),
+              label: const Text("Give Tithe"),
             ),
           ],
         ),
@@ -164,12 +172,19 @@ class _TitheCardScreenState extends ConsumerState<TitheCardScreen> {
     final accentColor = tenant?.accentColor ?? const Color(0xFF1A1A1A);
     final profileValue = ref.watch(profileProvider).value;
     final memberName = card?.memberName ?? (profileValue?.name ?? 'Believer');
-    final memberId = card?.memberId ?? 'CHN-2024-0001';
+    final profileMemberId = profileValue?.membershipId?.trim();
+    final memberId = (card?.memberId.trim().isNotEmpty ?? false)
+        ? card!.memberId.trim()
+        : ((profileMemberId != null && profileMemberId.isNotEmpty)
+            ? profileMemberId
+            : 'NOT ASSIGNED');
     final memberEmail = card?.memberEmail;
     final memberPhone = card?.memberPhone ?? profileValue?.phoneNumber;
     final churchName = tenant?.name ?? 'Church On App';
     final logoUrl = tenant?.logoUrl;
-    final qrData = 'coa://tithe/${tenant?.id ?? 'church'}/$memberId';
+    final qrData = memberId == 'NOT ASSIGNED'
+        ? 'coa://tithe/${tenant?.id ?? 'church'}/pending'
+        : 'coa://tithe/${tenant?.id ?? 'church'}/$memberId';
 
     return RepaintBoundary(
       key: _cardKey,

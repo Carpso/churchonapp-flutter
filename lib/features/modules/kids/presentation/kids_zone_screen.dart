@@ -84,7 +84,27 @@ class _KidsZoneScreenState extends ConsumerState<KidsZoneScreen> {
             const SizedBox(height: 24),
             _buildSectionTitle("Activities"),
             const SizedBox(height: 12),
-            _buildActivityGrid(context, activities),
+            resources.when(
+              data: (_) => _buildActivityGrid(context, activities),
+              loading: () => const Padding(
+                padding: EdgeInsets.all(24),
+                child: Center(child: CircularProgressIndicator()),
+              ),
+              error: (e, _) => Container(
+                padding: const EdgeInsets.all(20),
+                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(22)),
+                child: Column(
+                  children: [
+                    const Text("Couldn't load activities right now.", style: TextStyle(color: Colors.grey)),
+                    const SizedBox(height: 8),
+                    TextButton(
+                      onPressed: () => ref.invalidate(kidsResourcesProvider),
+                      child: const Text('Retry'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
             const SizedBox(height: 24),
             _buildSectionTitle("Bible Stories"),
             const SizedBox(height: 12),
@@ -151,7 +171,7 @@ class _KidsZoneScreenState extends ConsumerState<KidsZoneScreen> {
       return Container(
         padding: const EdgeInsets.all(30),
         decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(22)),
-        child: const Center(child: Text("Activities loading...", style: TextStyle(color: Colors.grey))),
+        child: const Center(child: Text("No activities available yet.", style: TextStyle(color: Colors.grey))),
       );
     }
     return Wrap(

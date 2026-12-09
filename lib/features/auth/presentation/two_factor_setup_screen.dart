@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import '../data/two_factor_service.dart';
+import 'package:church_on_app/core/providers/auth_provider.dart';
 import 'package:church_on_app/core/widgets/qr_code_with_logo.dart';
 
 class TwoFactorSetupScreen extends ConsumerStatefulWidget {
@@ -78,11 +80,13 @@ class _TwoFactorSetupScreenState extends ConsumerState<TwoFactorSetupScreen> {
       await ref
           .read(twoFactorServiceProvider)
           .verifyAndActivate(factorId: _factorId!, code: code);
+      ref.invalidate(mfaEnrolledProvider);
       setState(() => _isVerified = true);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text("2FA enabled successfully!"), backgroundColor: Colors.green),
         );
+        context.go('/');
       }
     } catch (e) {
       if (mounted) {
@@ -149,6 +153,15 @@ class _TwoFactorSetupScreenState extends ConsumerState<TwoFactorSetupScreen> {
         title: Text("Two-Factor Auth", style: TextStyle(fontWeight: FontWeight.bold, color: Theme.of(context).colorScheme.onSurface)),
         backgroundColor: Colors.transparent,
         iconTheme: IconThemeData(color: Theme.of(context).colorScheme.onSurface),
+        actions: [
+          TextButton(
+            onPressed: () async {
+              await ref.read(authProvider.notifier).signOut();
+              if (context.mounted) context.go('/login');
+            },
+            child: const Text('Sign out'),
+          ),
+        ],
       ),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(32),

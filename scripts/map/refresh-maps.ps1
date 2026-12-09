@@ -84,7 +84,7 @@ $manifest = [ordered]@{
   generated_at = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
   date_stamp   = $Stamp
   bucket       = 'church-on-app-maps'
-  base_url     = 'https://maps.churchonapp.com/'
+  base_url     = 'https://maps.carpsosolutions.store/'
   # Stable keys the app reads today. The app resolves which one to use from
   # bbox + zoom (see lib/core/widgets/maps/map_sources.dart).
   sources      = @($report.sources | ForEach-Object {
@@ -94,13 +94,13 @@ $manifest = [ordered]@{
       [ordered]@{
         id       = $_.id
         name     = $_.name
-        url      = "https://maps.churchonapp.com/$($_.key)"
+        url      = "https://maps.carpsosolutions.store/$($_.key)"
         bbox     = $_.bbox          # [south, west, north, east]
         min_zoom = $_.min_zoom
         max_zoom = $_.max_zoom
         bytes    = $_.bytes
         key      = $_.key
-        dated    = "https://maps.churchonapp.com/$dir/$stem/$Stamp.pmtiles"
+        dated    = "https://maps.carpsosolutions.store/$dir/$stem/$Stamp.pmtiles"
         built_at = $_.built_at
       }
     })
@@ -117,7 +117,7 @@ if (-not $SkipUpload) {
   $key = "$KeyPrefix/$ManifestKey"
   & node $R2Put $manifestPath $key
   if ($LASTEXITCODE -ne 0) { throw "r2-put failed for $key" }
-  Write-Host "  remote: https://maps.churchonapp.com/$key" -ForegroundColor Green
+  Write-Host "  remote: https://maps.carpsosolutions.store/$key" -ForegroundColor Green
 } else {
   Write-Host '  upload skipped (-SkipUpload)' -ForegroundColor DarkGray
 }

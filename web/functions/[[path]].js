@@ -48,8 +48,9 @@ function escapeHtml(value) {
 function normalizeImageUrl(value) {
   return String(value ?? '')
     .trim()
-    .replace(/media\.church-on-app\.com/g, 'pub-21d3ac216bf140caa31c8dbd2241eb61.r2.dev')
-    .replace(/media\.churchonapp\.com/g, 'pub-21d3ac216bf140caa31c8dbd2241eb61.r2.dev');
+    .replace(/media\.church-on-app\.com/g, 'media.carpsosolutions.store')
+    .replace(/media\.churchonapp\.com/g, 'media.carpsosolutions.store')
+    .replace(/pub-21d3ac216bf140caa31c8dbd2241eb61\.r2\.dev/g, 'media.carpsosolutions.store');
 }
 
 async function supa(env, path) {

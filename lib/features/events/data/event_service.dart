@@ -18,6 +18,10 @@ class ChurchEvent {
   final String organizerMomoName;
   final bool interchurch;
 
+  /// Owning church/tenant id (`events.tenant_id`) — needed so the Discover
+  /// feed can offer a "My church" filter and label another church's events.
+  final String? tenantId;
+
   ChurchEvent({
     required this.id,
     required this.title,
@@ -33,6 +37,7 @@ class ChurchEvent {
     required this.organizerMomoPhone,
     required this.organizerMomoName,
     this.interchurch = false,
+    this.tenantId,
   });
 
   factory ChurchEvent.fromMap(Map<String, dynamic> map) {
@@ -55,6 +60,7 @@ class ChurchEvent {
       organizerMomoPhone: map['organizer_momo_phone'] ?? '',
       organizerMomoName: map['organizer_momo_name'] ?? '',
       interchurch: map['is_inter_tenant'] == true,
+      tenantId: map['tenant_id']?.toString(),
     );
   }
 }

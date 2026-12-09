@@ -32,12 +32,12 @@ class UserSession {
     id: map['id']?.toString() ?? '',
     userId: map['user_id']?.toString() ?? '',
     deviceName: map['device_name']?.toString(),
-    deviceInfo: map['device_info']?.toString(),
-    ipAddress: map['ip_address']?.toString(),
-    lastActiveAt: DateTime.tryParse(map['last_active_at']?.toString() ?? '') ?? DateTime.now(),
+    deviceInfo: map['device_info']?.toString() ?? map['user_agent']?.toString(),
+    ipAddress: map['ip_address']?.toString() ?? map['ip']?.toString(),
+    lastActiveAt: DateTime.tryParse(map['last_active_at']?.toString() ?? map['updated_at']?.toString() ?? '') ?? DateTime.now(),
     createdAt: DateTime.tryParse(map['created_at']?.toString() ?? '') ?? DateTime.now(),
-    isActive: map['is_active'] == true,
-    isCurrentSession: currentSessionId != null && map['id']?.toString() == currentSessionId,
+    isActive: map['is_active'] == true || map['aal'] != null,
+    isCurrentSession: map['is_current'] == true || (currentSessionId != null && map['id']?.toString() == currentSessionId),
   );
 }
 
@@ -48,10 +48,12 @@ class SessionService {
 
   SessionService(this._client);
 
-  /// Gets a human-readable device name (e.g., "Samsung Galaxy A14", "MacBook Pro Chrome")
   Future<String> _getDeviceName() async {
     try {
-      if (Platform.isAndroid) {
+      if (kIsWeb) {
+        final info = await _deviceInfo.webBrowserInfo;
+        return '${info.browserName.name} on Web';
+      } else if (Platform.isAndroid) {
         final info = await _deviceInfo.androidInfo;
         return '${info.brand} ${info.model}';
       } else if (Platform.isIOS) {
@@ -66,9 +68,6 @@ class SessionService {
       } else if (Platform.isLinux) {
         final info = await _deviceInfo.linuxInfo;
         return '${info.name} (${info.version})';
-      } else if (kIsWeb) {
-        final info = await _deviceInfo.webBrowserInfo;
-        return '${info.browserName.name} on ${info.userAgent ?? "Web"}';
       }
     } catch (e) {
       log('Error getting device name: $e');
@@ -76,10 +75,12 @@ class SessionService {
     return 'Unknown Device';
   }
 
-  /// Gets detailed device info for the device_info column
   Future<String> _getDeviceInfo() async {
     try {
-      if (Platform.isAndroid) {
+      if (kIsWeb) {
+        final info = await _deviceInfo.webBrowserInfo;
+        return info.userAgent ?? 'Web browser';
+      } else if (Platform.isAndroid) {
         final info = await _deviceInfo.androidInfo;
         return 'Android ${info.version.release} | ${info.brand} ${info.model} | SDK ${info.version.sdkInt}';
       } else if (Platform.isIOS) {
@@ -94,9 +95,6 @@ class SessionService {
       } else if (Platform.isLinux) {
         final info = await _deviceInfo.linuxInfo;
         return '${info.name} ${info.version}';
-      } else if (kIsWeb) {
-        final info = await _deviceInfo.webBrowserInfo;
-        return '${info.browserName.name} ${info.appVersion ?? ""} on ${info.userAgent ?? "Web"}';
       }
     } catch (e) {
       log('Error getting device info: $e');
@@ -104,49 +102,35 @@ class SessionService {
     return Platform.operatingSystem;
   }
 
-  /// Records or updates the current session in Supabase
-  /// Call this on app start and after successful login
+  /// Best-effort local session record (legacy table). Never throws.
   Future<void> recordSession({String? ipAddress}) async {
     final user = _client.auth.currentUser;
     if (user == null) return;
-
-    final deviceName = await _getDeviceName();
-    final deviceInfo = await _getDeviceInfo();
-
     try {
-      // Upsert: update existing session for this device or create new
+      final deviceName = await _getDeviceName();
+      final deviceInfo = await _getDeviceInfo();
       final existingSession = await _client
           .from('user_sessions')
           .select('id')
           .eq('user_id', user.id)
           .eq('device_name', deviceName)
           .maybeSingle();
-
       if (existingSession != null) {
-        // Update existing session - mark as current
-        await _client
-            .from('user_sessions')
-            .update({
-              'device_info': deviceInfo,
-              'ip_address': ipAddress,
-              'last_active_at': DateTime.now().toIso8601String(),
-              'is_active': true,
-            })
-            .eq('id', existingSession['id']);
+        await _client.from('user_sessions').update({
+          'device_info': deviceInfo,
+          'ip_address': ipAddress,
+          'last_active_at': DateTime.now().toIso8601String(),
+          'is_active': true,
+        }).eq('id', existingSession['id']);
         _currentSessionId = existingSession['id']?.toString();
       } else {
-        // Create new session
-        final res = await _client
-            .from('user_sessions')
-            .insert({
-              'user_id': user.id,
-              'device_name': deviceName,
-              'device_info': deviceInfo,
-              'ip_address': ipAddress,
-              'is_active': true,
-            })
-            .select('id')
-            .single();
+        final res = await _client.from('user_sessions').insert({
+          'user_id': user.id,
+          'device_name': deviceName,
+          'device_info': deviceInfo,
+          'ip_address': ipAddress,
+          'is_active': true,
+        }).select('id').single();
         _currentSessionId = res['id']?.toString();
       }
     } catch (e) {
@@ -154,70 +138,131 @@ class SessionService {
     }
   }
 
-  /// Updates last_active_at for the current session (call periodically or on resume)
   Future<void> pingSession() async {
     if (_currentSessionId == null) return;
-    await _client
-        .from('user_sessions')
-        .update({'last_active_at': DateTime.now().toIso8601String()})
-        .eq('id', _currentSessionId!);
+    try {
+      await _client.from('user_sessions').update({'last_active_at': DateTime.now().toIso8601String()}).eq('id', _currentSessionId!);
+    } catch (_) {}
   }
 
-  /// Logs out a specific session by ID (other devices)
   Future<void> logoutSession(String sessionId) async {
+    // Prefer real auth-session revoke via Edge Function.
+    try {
+      final res = await _client.functions.invoke('manage-sessions', body: {'action': 'revoke', 'session_id': sessionId});
+      final data = res.data;
+      if (data is Map && data['error'] != null) throw Exception(data['error']);
+      return;
+    } catch (e) {
+      log('manage-sessions revoke failed, falling back to user_sessions: $e');
+    }
     await _client.from('user_sessions').update({
       'is_active': false,
       'last_active_at': DateTime.now().toIso8601String(),
     }).eq('id', sessionId);
   }
 
-  /// Logs out all other sessions except current
   Future<void> logoutOtherSessions() async {
     final user = _client.auth.currentUser;
-    if (user == null || _currentSessionId == null) return;
+    if (user == null) return;
+    try {
+      final res = await _client.functions.invoke('manage-sessions', body: {'action': 'revoke_others'});
+      final data = res.data;
+      if (data is Map && data['error'] != null) throw Exception(data['error']);
+      return;
+    } catch (e) {
+      log('manage-sessions revoke_others failed, falling back: $e');
+    }
+    if (_currentSessionId == null) return;
     await _client.from('user_sessions')
         .update({'is_active': false, 'last_active_at': DateTime.now().toIso8601String()})
         .eq('user_id', user.id)
         .neq('id', _currentSessionId!);
   }
 
-  /// Logs out all sessions including current
   Future<void> logoutAllSessions() async {
     final user = _client.auth.currentUser;
     if (user == null) return;
-    await _client.from('user_sessions')
-        .update({'is_active': false, 'last_active_at': DateTime.now().toIso8601String()})
-        .eq('user_id', user.id)
-        .eq('is_active', true);
+    try {
+      await _client.functions.invoke('manage-sessions', body: {'action': 'revoke_others', 'keep_session_id': ''});
+    } catch (_) {}
+    try {
+      await _client.from('user_sessions')
+          .update({'is_active': false, 'last_active_at': DateTime.now().toIso8601String()})
+          .eq('user_id', user.id)
+          .eq('is_active', true);
+    } catch (_) {}
     _currentSessionId = null;
   }
 
-  /// Gets all sessions for the current user (active + inactive)
-  Stream<List<UserSession>> getActiveSessions() {
-    final user = _client.auth.currentUser;
-    if (user == null) return const Stream.empty();
-    return _client
-        .from('user_sessions')
-        .stream(primaryKey: ['id'])
-        .eq('user_id', user.id)
-        .order('last_active_at', ascending: false)
-        .map((data) => data
-            .map((map) => UserSession.fromMap(map, currentSessionId: _currentSessionId))
-            .toList());
+  // Returns a best-effort stream; real source is getAllSessions() via edge fn.
+  Stream<List<UserSession>> getActiveSessions() async* {
+    yield await getAllSessions();
   }
 
-  /// One-time fetch of all sessions
   Future<List<UserSession>> getAllSessions({String? userId}) async {
     final targetUserId = userId ?? _client.auth.currentUser?.id;
     if (targetUserId == null) return [];
-    
-    final data = await _client
-        .from('user_sessions')
-        .select()
-        .eq('user_id', targetUserId)
-        .order('last_active_at', ascending: false);
-    
-    return data.map((map) => UserSession.fromMap(map, currentSessionId: _currentSessionId)).toList();
+
+    // Prefer real auth sessions from edge function.
+    try {
+      final res = await _client.functions.invoke('manage-sessions', body: {'action': 'list'});
+      final data = res.data;
+      if (data is Map && data['sessions'] is List) {
+        final sessions = (data['sessions'] as List).map((m) {
+          final map = Map<String, dynamic>.from(m as Map);
+          map['is_active'] = true;
+          map['last_active_at'] = map['updated_at'] ?? map['created_at'];
+          map['device_name'] = _friendlyUserAgent(map['user_agent']?.toString());
+          map['device_info'] = map['user_agent']?.toString();
+          return UserSession.fromMap(map, currentSessionId: _currentSessionId);
+        }).toList();
+        sessions.sort((a, b) => b.lastActiveAt.compareTo(a.lastActiveAt));
+        if (sessions.isNotEmpty) return sessions;
+      }
+    } catch (e) {
+      log('manage-sessions list failed, falling back to user_sessions: $e');
+    }
+
+    try {
+      final data = await _client
+          .from('user_sessions')
+          .select()
+          .eq('user_id', targetUserId)
+          .order('last_active_at', ascending: false);
+      return data.map((map) => UserSession.fromMap(map, currentSessionId: _currentSessionId)).toList();
+    } catch (e) {
+      log('user_sessions fallback failed: $e');
+      return [];
+    }
+  }
+
+  String _friendlyUserAgent(String? ua) {
+    if (ua == null || ua.isEmpty) return 'Unknown device';
+    final s = ua.toLowerCase();
+    String os = 'Device';
+    if (s.contains('android')) {
+      os = 'Android';
+    } else if (s.contains('iphone') || s.contains('ipad') || s.contains('ios')) {
+      os = 'iOS';
+    } else if (s.contains('windows')) {
+      os = 'Windows';
+    } else if (s.contains('mac os') || s.contains('macintosh')) {
+      os = 'Mac';
+    } else if (s.contains('linux')) {
+      os = 'Linux';
+    }
+    String browser = '';
+    if (s.contains('edg/')) {
+      browser = 'Edge';
+    } else if (s.contains('chrome/')) {
+      browser = 'Chrome';
+    } else if (s.contains('firefox/')) {
+      browser = 'Firefox';
+    } else if (s.contains('safari/') && !s.contains('chrome')) {
+      browser = 'Safari';
+    }
+    if (s.contains('dart/') || s.contains('flutter')) return '$os app';
+    return browser.isEmpty ? os : '$browser on $os';
   }
 
   String? get currentSessionId => _currentSessionId;

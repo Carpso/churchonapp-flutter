@@ -29,7 +29,19 @@ class TransactionAlertsScreen extends ConsumerWidget {
       ),
       body: alerts.when(
         loading: () => const Center(child: CircularProgressIndicator(color: Colors.amber)),
-        error: (e, _) => Center(child: Text("Failed to load transactions: $e")),
+        error: (e, _) => Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text("Failed to load transactions"),
+                const SizedBox(height: 12),
+                TextButton(onPressed: () => ref.invalidate(tenantAlertsProvider), child: const Text('Retry')),
+              ],
+            ),
+          ),
+        ),
         data: (transactions) {
           if (transactions.isEmpty) {
             return Center(
@@ -80,7 +92,7 @@ class _TransactionAlertCard extends ConsumerWidget {
     showModalBottomSheet(
       context: context,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(25))),
-      backgroundColor: Colors.white,
+      backgroundColor: Theme.of(context).colorScheme.surface,
       builder: (_) => Padding(
         padding: const EdgeInsets.all(25),
         child: Column(

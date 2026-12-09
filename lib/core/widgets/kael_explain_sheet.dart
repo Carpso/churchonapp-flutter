@@ -159,6 +159,92 @@ const Map<int, KaelTabHelp> kKaelTabHelp = {
   ),
 };
 
+/// One consistent "Draft with Kael" action for EVERY posting/creation surface
+/// (social posts, stories, klips, products, events, prayer requests, testimonies,
+/// jobs, fundraising, flyers, sermon uploads, community/ministry descriptions…).
+///
+/// Why a shared widget: the helper was previously hand-rolled per screen, so it
+/// looked different in each flow and was missing from most of them. This keeps
+/// the affordance identical everywhere and makes adding it a one-liner.
+///
+/// Drafts are NEVER auto-inserted — the sheet calls [onInsert] only when the
+/// member explicitly taps INSERT / USE THIS.
+class KaelDraftButton extends StatelessWidget {
+  /// Prompt sent to Kael. Build it from the current field content so a partially
+  /// typed draft is respected.
+  final String prompt;
+
+  /// Receives the chosen draft (already trimmed) to place into the field.
+  final ValueChanged<String> onInsert;
+
+  final String label;
+  final String title;
+  final String action;
+  final String insertLabel;
+
+  /// Horizontal padding for the row; defaults to a small inset.
+  final EdgeInsetsGeometry? padding;
+
+  /// Compact icon-only form for dense toolbars.
+  final bool iconOnly;
+
+  const KaelDraftButton({
+    super.key,
+    required this.prompt,
+    required this.onInsert,
+    this.label = 'Draft with Kael',
+    this.title = 'Kael AI writing helper',
+    this.action = 'caption',
+    this.insertLabel = 'USE THIS',
+    this.padding,
+    this.iconOnly = false,
+  });
+
+  void _open(BuildContext context) {
+    showKaelExplainSheet(
+      context,
+      prompt: prompt,
+      action: action,
+      title: title,
+      insertLabel: insertLabel,
+      onInsert: onInsert,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (iconOnly) {
+      return IconButton(
+        tooltip: label,
+        visualDensity: VisualDensity.compact,
+        icon: const Icon(LucideIcons.sparkles, size: 18, color: Colors.amber),
+        onPressed: () => _open(context),
+      );
+    }
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: TextButton.icon(
+        onPressed: () => _open(context),
+        icon: const Icon(LucideIcons.sparkles, size: 15, color: Colors.amber),
+        label: Text(
+          label,
+          style: const TextStyle(
+            color: Colors.amber,
+            fontWeight: FontWeight.bold,
+            fontSize: 12,
+          ),
+        ),
+        style: TextButton.styleFrom(
+          padding: padding ??
+              const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+          minimumSize: Size.zero,
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        ),
+      ),
+    );
+  }
+}
+
 /// A small, unobtrusive help affordance that opens Kael with the starter
 /// prompt for [tabIndex] (Home/Sermons/Give/Connect/Profile). Drop it into an
 /// AppBar's `actions` or the tab header.

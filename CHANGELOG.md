@@ -1,5 +1,131 @@
 # Changelog
 
+## Unreleased - 2026-12-08 (live console noise, profile integrity, anon RPC lockdown, media domain cutover)
+
+**Security / database**
+- Migration `20261286_revoke_anon_execute_secdef.sql` (applied live, in `deploy.ps1`): revoked anon EXECUTE on every SECURITY DEFINER function in `public` (over 100 were callable with the public anon key). Only `increment_website_view`, `get_event_ticket_inventory`, `get_marketplace_bookshop_tenants` and `increment_lyric_view` stay anon-callable. Authenticated and service_role access is unchanged.
+
+**Profile integrity (root cause of "profile not syncing")**
+- `profile_provider.dart`: a missing profile row without a live session no longer writes placeholder role/wallet/membership IDs. The upsert is insert-only (`ignoreDuplicates`), so an existing row is never overwritten. The minimal fallback column set now includes `membership_id`/`wallet_id`/`coins`, so a degraded read no longer triggers a false membership self-heal.
+
+**Console noise (401/42501 sources)**
+- Presence heartbeat and analytics skip when signed out; auth/RLS failures in presence, follower/social profile RPC fallbacks and church payment accounts are logged quietly instead of spamming.
+- Public profile deep link skips the RPC when signed out.
+
+**Bookshop / interchurch / communities**
+- Bookshop order search no longer uses `ilike` on the `uuid` `orders.id` (every search errored).
+- Connected churches, communities and groups now surface errors to the screens' error + RETRY states instead of returning empty lists.
+- Search terms are sanitised for PostgREST `or()` filters.
+- Pastor's Corner and Network Activity inserts now set `tenant_id` so tenant-scoped RLS reads see them.
+
+**Media domain cutover**
+- `media.carpsosolutions.store` attached to R2 bucket `choa-sermons-vault` (SSL and ownership active), CORS verified. `R2_PUBLIC_DOMAIN` and the compiled fallback now use it. Legacy `media.churchonapp.com` (no longer resolves) and `*.r2.dev` URLs are rewritten at read time, and the Pages SEO function and release download URLs use the new host.
+- `churchonapp.com` / `www.churchonapp.com` Pages certificates have expired and that zone is not in the Cloudflare account, so they cannot be renewed from here. Production is `churchonapp.carpsosolutions.store`.
+
+**Analysis**
+- `flutter analyze lib`: no issues. `key_flows_smoke_test` 5/5.
+
+## Unreleased - 2026-12-08 (Pastor dashboard command-center UI/UX + audit/fix wave)
+
+**Pastor dashboard (real implementation, analyzed)**
+- Reworked `lib/features/admin/presentation/pastor_dashboard_screen.dart` into a responsive church command-center layout: premium hero (greeting/scope/follow-ups context), care queue prioritized, section headers, ministry overview KPIs, side-by-side giving/attendance trends on wide screens, people/follow-up split (service report, recent members, top givers, upcoming events), and grouped command actions (Broadcast & Services, People & Care, Finance & Reporting, Governance).
+- KPI cards are responsive (4-up on wide desktop, 2-up on smaller widths) with month-to-date labeling; quick-action tiles use consistent icon badges/outcome subtitles and responsive wrapping.
+- Cleaned garbled/mojibake dashboard strings (sign-off/sermon-unavailable/comments) and removed duplicate/redundant section labels.
+
+**Audit/fix wave documented (real implementation, tested as noted)**
+- Web/auth: public web routes bypass splash/tenant hang; web initial route preserves browser URL; Supabase web `detectSessionInUri: false` with manual `getSessionFromUrl()` and stale PKCE code-verifier errors downgraded as non-fatal.
+- Church Social/profile: real names via safe `get_public_profile_cards` RPC (`id, full_name, avatar_url, role`) with fallback; Friends feed uses real `user_follows`; canonical post deep links; create-post image flow bytes-based.
+- Bible: reader settings persisted (font/translation/dark/red letters), KJV offline download-all progress UI, resilient per-book download, polished reader UI; parallel/deep-study/devotions/memory/verse-of-day dark-mode/UX/garbled-text fixes.
+- Finance/Give: group giving uses resolved collection recipient RPC/fallback chain; post-payment logging/recording wrapped safely with refs; QR/ref-code fixes; wallet top-up validation/feedback/refresh; buy-coins/pledge post-payment safety; giving history completed-only totals.
+- Marketplace: atomic/idempotent `create_marketplace_order` RPC (validates active items/prices/stock, inserts order/items/purchases, decrements stock; idempotent by `payment_reference`), RPC-first client with narrow missing-RPC fallback, checkout preflight/double-submit/polling/retry fixes, cart persistence.
+- Notifications: no mass-read on init, OS permission status/action in preferences, FCM type->channel mapping aligned, startup pre-prompt only when needed.
+- Kael: stop-generating, preserve partial streamed answer on stop/error, regenerate deletes old assistant only after success, assistant save retry with clear error.
+- Ride/map: geocode race/duplicate tracking guards, resume active ride/delivery, `/track/:id` deep route, tracking keeps running when profile temporarily null.
+- Profile/Klips: member card uses canonical `membership_id` (self-heals), QR encodes member code, profile sections reorganized; Klips create/mute/share UX fixes.
+
+**Verification (honest)**
+- `dart analyze --no-fatal-infos --no-fatal-warnings`: passed for touched files/batches (including `pastor_dashboard_screen.dart`, Bible/finance presentation fixes, wallet/receipt/audio fixes).
+- Web builds: passed (`flutter build web --release --dart-define=FLUTTER_WEB_CANVASKIT_URL=`).
+- Cloudflare Pages deploys: passed (latest https://becfd843.churchonapp.pages.dev, `churchonapp` / `main`, `--commit-dirty=true`, `web/functions` copied into `build/web/functions`).
+- Not run: real-device/E2E smoke (payments, camera/QR, background audio, offline downloads, push delivery on device, live ride tracking). No APK/AAB built (explicit confirmation required).
+
+**Internal**
+- Added reusable skills: `.agents/skills/churchonapp-pastor-dashboard/SKILL.md`, `.agents/skills/churchonapp-flutter-audit-fixes/SKILL.md`.
+
+
+## Unreleased - 2026-12-05 (Klips audit: deep links, likes, comments, permissions, wording)
+
+**A shared Klip or a Klip notification always showed "Klip not found"**
+- `KlipDetailScreen` selected `url` and `caption` from `klips` — columns that do not exist — so PostgREST rejected the whole query and every `/klips/:id` deep link rendered the not-found state. It now reads the real columns and shows the author, the KLIP badge, the caption and the Amen/comment counts.
+
+**Feed correctness**
+- `Amen` state was never loaded: the first tap on an already-liked Klip added another like (and incremented the count) instead of removing it. The player now loads the viewer's like on open.
+- Posting a comment updated a list the `FutureBuilder` had already resolved, so the new comment did not appear until reopen. The future is replaced with the fresh list.
+- Leaving the Klips feed re-applied immersive mode instead of restoring edge-to-edge, leaving the status bar and bottom navigation hidden across the rest of the app.
+- A video that failed to initialize showed the logo forever; it now shows "Video unavailable" with a RETRY.
+- Share used a hardcoded `churchonapp.pages.dev/klips/<id>` link; it now uses `DeepLinks.klip(id)` (`https://churchonapp.com/klips/<id>`).
+
+**Permissions now match what the UI says**
+- `klips` had two older permissive INSERT policies ("Authenticated users can create klips", "Users can create klips") that were OR'd with "Church leaders can create klips", so any member could post. They are dropped: leadership-only as stated in the app. Verified as real roles: a `member` insert is rejected (42501), a `pastor` insert succeeds.
+- The Create Klip screen gated on `isLeadershipTeam`, which excluded `worship_leader`, `praise_team_leader`, `treasurer` and `general_treasurer` even though the policy allows them. New `UserProfile.canPostKlips` mirrors the policy exactly.
+
+**Posting notifications scale**
+- The post flow fetched up to 500 member ids on the client and invoked push-notifications with them. That capped the congregation at 500 and hit the per-caller rate limit. It now uses `action: broadcast`, which resolves recipients server-side (cap 2000, sender excluded).
+
+**Wording**
+- Standardised on "posted": the success snackbar is now **"Klip posted!"** (was "Klip created!"), the push is **"New Klip from <name>"** (was "by"), the button stays **POST KLIP**, the screen stays **Create Klip**, the badge stays **KLIP** and the feed header stays **Klips**.
+
+**Audit findings left unchanged (documented, not bugs introduced here)**
+- Notification preference toggles are saved to `notification_preferences` but nothing reads them when sending pushes, and their ids (`coa_klips`) differ from the real Android channels (`coa_klips_v2`). This affects every notification type, not just Klips.
+- Create Klip picks from the gallery only (no in-app camera capture), and the web path cannot measure duration so the 30 s limit is not enforced there.
+- The feed loads the latest 50 Klips with no pagination, and there is no edit/delete control in the feed UI (the DB allows the author to delete).
+- The word "KLIP" is a UI badge/header, not burned into the video file.
+
+## Unreleased - 2026-12-05 (Streaming audit for every tenant and its members)
+
+**The streaming tables were keyed to a different id than the app uses**
+- `profiles.tenant_id` (what the studio, RLS and every query pass around) is a **tenants** id, but `live_streams`, `church_stream_config` and `streaming_usage` had foreign keys to `churches(id)`. For 27 churches those ids happen to be equal; 5 churches have distinct ids, so their leaders' stream inserts would fail with a foreign-key violation and their config row was invisible to `getStreamingConfig()`.
+- Migration `20261270` moves the 5 orphaned config rows onto their tenancy id and repoints those FKs to `tenants(id)`. Every streaming row now resolves to a real tenant.
+
+**New churches could never go live**
+- Nothing created a `church_stream_config` row when a church registered, and the server-side creation gate rejects a live/scheduled stream with `streaming_not_configured` when the row is missing. An `AFTER INSERT` trigger now provisions the config (trial grant applied, `is_paid=false`, paid-baseline functional limits). Verified in a rolled-back transaction: new church -> config created, `is_paid=false`, `trial_minutes_total=60`.
+
+**Members saw a church "LIVE" forever**
+- The deployed `sync_church_live_status()` was the old body that only ever sets `is_live = true`; the end-of-stream fix had never reached the database. The function now clears the indicator when the last live stream for a tenancy ends, and stale rows were healed.
+- Verified end to end in a rolled-back transaction: start -> `is_live=true` + one `started` outbox event; end -> `is_live=false` + one `ended` event.
+
+**Server-side broadcast detection never ran**
+- The `stream-broadcast-detect` cron read `current_setting('app.cron_secret')`, which is never configured, so it sent an empty secret. It now uses the vault-backed `private.get_cron_secret()`.
+- The Edge Function also rejected the cron with **403 "Service key may only archive recordings"** even with a correct secret, because `detect_broadcast` was not in the service allowlist. Fixed and deployed. Verified live through `pg_net`: `200 {"success":true,"checked":0,"started":0}`.
+
+**Every leader's stream start failed at the database**
+- `gate_stream_creation`, `gate_recording_upload` and `get_streaming_entitlement` called `private.is_platform_staff()`, but the function only exists as `public.is_platform_staff()`. Every authenticated insert into `live_streams` raised `42883: function does not exist` (cron/migrations never saw it because the service path returns before the call). All three call sites are fixed; verified with an authenticated pastor `INSERT` under RLS (rolled back): the row is accepted.
+
+**A confirmed broadcast could be expired after 4 minutes**
+- `expire_stale_live_streams(p_church_id)` ended any live row whose heartbeat was stale - including a real OBS broadcast with the app closed. The heartbeat rule now applies only before `broadcast_started_at`; confirmed broadcasts use the same 6-hour ceiling as the global variant.
+
+**Replays were hidden or unplayable**
+- The replay list required a Cloudflare live-input id, so every **record-only** service (no live input) was hidden forever; the hub also only enabled a replay when `archive_status='ready'` even though a Cloudflare recording can be playable. Replay selection is now a single `LiveStreamService.replayUrlFor()` (R2 master -> recording manifest -> last-resort live manifest), the list includes rows with a recording or archive, the per-church share link queries that church directly (`getRecentRecordingsForChurch`) instead of filtering a 12-row platform list, and `Start Now` is only offered on the leader's own church.
+- Edge `list_videos` no longer runs `select("*")` as the service role (it handed ingest credentials to any leader, bypassing the column allowlist).
+
+**Security - `church_live_status` writes are leadership-only**
+- Any member of a church could upsert its LIVE indicator (the policies checked only `church_id = profiles.tenant_id`, with no role predicate), so a rank-and-file member could mark the church live or clear a real broadcast. New INSERT/UPDATE policies allow platform staff, the tenant's owner tier (pastor/bishop/apostle/prophet/general secretary/treasurer/treasurer, plus active owner delegates) and broadcast-capable leadership roles. Verified as the real roles: a `member` write is rejected with 42501, a `pastor` write succeeds.
+
+**Mobile broadcast - the phone stays awake**
+- The studio now holds a wake lock while it is live/recording (and releases it on stop, pop and dispose). Without it the screen sleeps, Android suspends the app, and a phone broadcast silently stops mid-service. `wakelock_plus` is now a declared dependency.
+
+**Test suite - the 4 remaining failures fixed**
+- `church_map_test`: the automatic basemap retry was a bare `Future.delayed`, so a timer outlived the widget tree. It is a cancellable `Timer` cancelled in `dispose()`.
+- `connect_screen_test`: the screen opened real Supabase realtime sockets in a widget test. The social feed and stories providers are now overridden with empty values, so no socket is opened and teardown is deterministic.
+- `event_service_test` (2): the tests still mocked the pre-RPC registration flow. They now stub `register_for_event` and assert the success and already-registered jsonb contracts.
+
+**Verification**
+- `flutter analyze`: 0 errors, 0 warnings (3 pre-existing test infos).
+- Streaming unit tests + key-flow smoke tests green (new replay-selection tests).
+- Target test files: 12/12 green (previously 4 failures).
+- Cloudflare Stream authorization verified via the secret-free `?health=stream` probe.
+
+
 ## Unreleased - 2026-12-03 (Lenco-first payments; Lipila kept reversible)
 
 **Church On App money movement now uses the shared Lenco wallet (same as DropOff)**

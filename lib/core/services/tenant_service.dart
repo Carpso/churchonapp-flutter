@@ -216,7 +216,11 @@ class TenantService {
       final data = await _client
           .from('churches')
           .select(
-            'id, slug, name, logo_url, logo, banner_url, primary_color, accent_color, surface_color, font_family, dark_mode, settings, latitude, longitude, treasurer_phone, subscription_ends_at, payment_reference, payment_submitted_at, plan, onboarding_fee_paid, promotion_platinum_until',
+            // `onboarding_balance_due` MUST be selected: without it
+            // Tenant.onboardingBalanceDue always parsed to 0 and the paywall's
+            // "outstanding installment balance" banner could never render, even
+            // though the row held a real balance.
+            'id, slug, name, logo_url, logo, banner_url, primary_color, accent_color, surface_color, font_family, dark_mode, settings, latitude, longitude, treasurer_phone, subscription_ends_at, payment_reference, payment_submitted_at, plan, onboarding_fee_paid, onboarding_balance_due, promotion_platinum_until',
           )
           .eq('slug', slug.toLowerCase())
           .maybeSingle();
@@ -254,7 +258,7 @@ class TenantService {
           final churchData = await _client
               .from('churches')
               .select(
-                'id, slug, name, logo_url, logo, banner_url, primary_color, accent_color, surface_color, font_family, dark_mode, settings, latitude, longitude, treasurer_phone, subscription_ends_at, payment_reference, payment_submitted_at, onboarding_fee_paid, promotion_platinum_until, organization_id',
+                'id, slug, name, logo_url, logo, banner_url, primary_color, accent_color, surface_color, font_family, dark_mode, settings, latitude, longitude, treasurer_phone, subscription_ends_at, payment_reference, payment_submitted_at, onboarding_fee_paid, onboarding_balance_due, promotion_platinum_until, organization_id',
               )
               .eq('id', id)
               .maybeSingle();
@@ -317,7 +321,7 @@ class TenantService {
       final data = await _client
           .from('churches')
           .select(
-            'id, slug, name, logo_url, logo, banner_url, primary_color, accent_color, surface_color, font_family, dark_mode, settings, latitude, longitude, treasurer_phone, subscription_ends_at, payment_reference, payment_submitted_at, plan, onboarding_fee_paid, promotion_platinum_until',
+            'id, slug, name, logo_url, logo, banner_url, primary_color, accent_color, surface_color, font_family, dark_mode, settings, latitude, longitude, treasurer_phone, subscription_ends_at, payment_reference, payment_submitted_at, plan, onboarding_fee_paid, onboarding_balance_due, promotion_platinum_until',
           )
           .eq('id', id)
           .maybeSingle();
@@ -400,7 +404,14 @@ class TenantService {
       result.add({
         ...map,
         'type': 'church',
-        '_registered': map['is_verified'] == true,
+        // `_registered` means "this tenant is in OUR database and may be
+        // selected". It used to mean `is_verified`, which made a church that
+        // had just registered (still pending COA approval) look like it was NOT
+        // on the platform: every tile/pin for it opened "Register This Church"
+        // and created a DUPLICATE row at the same address. Verification is a
+        // separate badge (`_verified`) — selectable does not mean verified.
+        '_registered': true,
+        '_verified': map['is_verified'] == true,
       });
     }
 
@@ -412,14 +423,24 @@ class TenantService {
         'tenant_id': canonicalId,
         'bookshop_record_id': map['id'],
         'type': 'bookshop',
-        '_registered': map['is_active'] == true,
+        '_registered': true,
+        '_verified': map['is_active'] == true,
       });
     }
 
     if (result.isEmpty) {
       if (fallbackChurches.isNotEmpty) {
         return fallbackChurches
-            .map((c) => ({...c, '_registered': c['slug'] == 'rock-of-ages-kabulonga'}))
+            .map(
+              (c) => {
+                ...c,
+                // Hardcoded seed entries, not live rows — they are still
+                // selectable, so mark them registered (and verified, since
+                // they are the built-in seeds).
+                '_registered': true,
+                '_verified': true,
+              },
+            )
             .toList();
       }
       // Explicit empty — caller shows retry UI instead of infinite loader.
@@ -441,7 +462,7 @@ class TenantService {
       final data = await _client
           .from('churches')
           .select(
-            'id, slug, name, logo_url, logo, banner_url, primary_color, accent_color, surface_color, font_family, dark_mode, settings, latitude, longitude, treasurer_phone, subscription_ends_at, payment_reference, payment_submitted_at, onboarding_fee_paid, promotion_platinum_until, organization_id',
+            'id, slug, name, logo_url, logo, banner_url, primary_color, accent_color, surface_color, font_family, dark_mode, settings, latitude, longitude, treasurer_phone, subscription_ends_at, payment_reference, payment_submitted_at, onboarding_fee_paid, onboarding_balance_due, promotion_platinum_until, organization_id',
           )
           .not('latitude', 'is', null);
       rows = List<Map<String, dynamic>>.from(

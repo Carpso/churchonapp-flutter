@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:church_on_app/core/utils/location_permission_helper.dart';
 import 'package:intl/intl.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:lucide_icons/lucide_icons.dart';
@@ -45,6 +46,12 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
 
   Future<void> _ensureUserLocation() async {
     if (_userLat != null) return;
+    if (!mounted) return;
+    final allowed = await LocationPermissionHelper.showDisclosureIfNeeded(
+      context,
+      purpose: 'showing nearby services around your location',
+    );
+    if (!allowed) return;
     final p = await Geolocator.getCurrentPosition(
       locationSettings: const LocationSettings(accuracy: LocationAccuracy.medium),
     );

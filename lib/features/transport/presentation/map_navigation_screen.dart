@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:church_on_app/core/utils/location_permission_helper.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 
@@ -19,7 +20,7 @@ import 'widgets/route_steps_sheet.dart';
 ///
 /// Opened when the phone hands us a destination — the Android app chooser
 /// listing for `geo:` / `google.navigation:` intents, a `churchonapp://navigate`
-/// link, or `https://churchonapp.pages.dev/navigate?...`. Uses the exact same engines
+/// link, or `https://churchonapp.carpsosolutions.store/navigate?...`. Uses the exact same engines
 /// as the active-ride screen: OSRM routing ([RouteService]), the live guidance
 /// controller ([navigationProvider]), the maneuver banner and voice directions.
 class MapNavigationScreen extends ConsumerStatefulWidget {
@@ -85,12 +86,13 @@ class _MapNavigationScreenState extends ConsumerState<MapNavigationScreen> {
         return;
       }
 
-      var perm = await Geolocator.checkPermission();
-      if (perm == LocationPermission.denied) {
-        perm = await Geolocator.requestPermission();
-      }
-      if (perm == LocationPermission.denied ||
-          perm == LocationPermission.deniedForever) {
+      // Prominent disclosure before requesting location (Google Play User Data policy).
+      if (!mounted) return;
+      final allowed = await LocationPermissionHelper.showDisclosureIfNeeded(
+        context,
+        purpose: 'showing your position and turn-by-turn navigation',
+      );
+      if (!allowed) {
         if (mounted) {
           setState(() {
             _error =

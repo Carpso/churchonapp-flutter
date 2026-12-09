@@ -27,6 +27,7 @@ class UserProfile {
   final String? walletId;
   final String? membershipId;
   final DateTime? dateOfBirth;
+  final DateTime? createdAt;
 
   UserProfile({
     required this.id,
@@ -49,7 +50,18 @@ class UserProfile {
     this.walletId,
     this.membershipId,
     this.dateOfBirth,
+    this.createdAt,
   });
+
+  /// Parses a `date`/timestamptz column into a local `DateTime`.
+  /// `DateTime.parse('2020-05-01')` already yields midnight local, which is
+  /// what birthday/age maths expects.
+  static DateTime? _parseDate(Object? value) {
+    if (value == null) return null;
+    final text = value.toString().trim();
+    if (text.isEmpty) return null;
+    return DateTime.tryParse(text);
+  }
 
   factory UserProfile.fromMap(Map<String, dynamic> map) {
     return UserProfile(
@@ -76,8 +88,10 @@ class UserProfile {
       isVerified: map['is_verified'] == true,
       walletId: map['wallet_id']?.toString(),
       membershipId: map['membership_id']?.toString(),
-      dateOfBirth: map['date_of_birth'] != null
-          ? DateTime.tryParse(map['date_of_birth'].toString())
+      dateOfBirth:
+          _parseDate(map['birthday']) ?? _parseDate(map['date_of_birth']),
+      createdAt: map['created_at'] != null
+          ? DateTime.tryParse(map['created_at'].toString())
           : null,
     );
   }
@@ -85,9 +99,15 @@ class UserProfile {
   bool get isSuperadmin => role == 'superadmin';
   bool get isEmployee => role == 'coa_employee' || role == 'superadmin';
   bool get isBishopOrHigher =>
-      role == 'bishop' || role == 'apostle' || role == 'superadmin' || role == 'coa_employee';
+      role == 'bishop' ||
+      role == 'apostle' ||
+      role == 'superadmin' ||
+      role == 'coa_employee';
   bool get isPastorOrHigher =>
-      isBishopOrHigher || role == 'pastor' || role == 'prophet' || role == 'general_secretary';
+      isBishopOrHigher ||
+      role == 'pastor' ||
+      role == 'prophet' ||
+      role == 'general_secretary';
   bool get isAdminOrHigher =>
       isPastorOrHigher ||
       role == 'admin' ||
@@ -113,6 +133,7 @@ class UserProfile {
   ].contains(role);
   bool get isLeadershipTeam =>
       isAdminOrHigher || role == 'leader' || role == 'department_leader';
+  bool get canPostKlips => isLeadershipTeam || isEmployee;
   bool get isPraiseTeam =>
       role == 'praise_team_leader' ||
       role == 'worship_leader' ||
@@ -174,29 +195,75 @@ class ProfileNotifier extends Notifier<AsyncValue<UserProfile?>> {
   /// column additions.
   ///
   /// `date_of_birth` is deliberately NOT listed: it does not exist on
-  /// `profiles` (verified against information_schema), and naming a column
-  /// that isn't there is itself a 400. [UserProfile.fromMap] reads it
-  /// defensively and already falls back to null.
+  /// `profiles` (verified against information_schema). The real column is
+  /// `birthday` (date). Naming a column that isn't there is itself a 400, and
+  /// that 400 used to take the entire profile fetch down (null profile ->
+  /// header greeting + router guards breaking). [UserProfile.fromMap] also
+  /// accepts `date_of_birth` defensively for older row shapes.
   ///
   /// Keep in sync with [UserProfile.fromMap].
-  static const _profileColumns = 'id, full_name, role, coins, streak_count, '
+  static const _profileColumns =
+      'id, full_name, role, coins, streak_count, '
       'last_read_at, is_work_mode, driver_status, lat, lng, balance_cc, '
       'balance_zmw, phone_number, avatar_url, tenant_id, organization_id, '
-      'is_verified, wallet_id, membership_id';
+      'is_verified, wallet_id, membership_id, birthday, created_at';
 
-  Future<void> _fetchProfile(String userId, String? email) async {
-    final seq = ++_fetchSeq;
+  /// Last-resort column set: only columns that have existed since the first
+  /// `profiles` migration. Used when PostgREST reports 42703 (undefined_column)
+  /// so a single drifted column can never take the whole profile/header down
+  /// for a signed-in user.
+  static const _minimalProfileColumns =
+      'id, full_name, role, coins, avatar_url, tenant_id, organization_id, '
+      'wallet_id, membership_id, is_verified, created_at';
+
+  /// Reads the signed-in user's profile row with a graceful downgrade.
+  ///
+  /// Some deployments have a `profiles` table that lags the client's column
+  /// list (e.g. `42703 column profiles.date_of_birth does not exist`). That
+  /// used to make the whole profile read fail with HTTP 400, which in turn
+  /// left `profileProvider` null and could bounce the router (profile tab ->
+  /// splash/select-church). On 42703 we retry with the minimal column set.
+  Future<Map<String, dynamic>?> _selectProfileRow(String userId) async {
     try {
-      final res = await _client
+      return await _client
           .from('profiles')
           .select(_profileColumns)
           .eq('id', userId)
           .maybeSingle();
+    } on PostgrestException catch (e) {
+      final missingColumn =
+          e.code == '42703' ||
+          e.message.contains('does not exist') ||
+          e.message.contains('schema cache');
+      if (!missingColumn) rethrow;
+      debugPrint(
+        'Profile select hit a missing column (${e.message}); '
+        'retrying with the minimal column set.',
+      );
+      return await _client
+          .from('profiles')
+          .select(_minimalProfileColumns)
+          .eq('id', userId)
+          .maybeSingle();
+    }
+  }
+
+  Future<void> _fetchProfile(String userId, String? email) async {
+    final seq = ++_fetchSeq;
+    try {
+      final res = await _selectProfileRow(userId);
 
       Map<String, dynamic>? profileData;
 
       final selectedTenant = ref.read(currentTenantProvider);
       if (res == null) {
+        // No row visible is NOT proof of a new user: it also happens during a
+        // token refresh/expiry (every read is anon, so RLS hides the row). Never
+        // write placeholder role/wallet/membership IDs in that state, and keep
+        // the last good profile instead.
+        if (_client.auth.currentUser == null) {
+          throw StateError('profile row unreadable without a session');
+        }
         final user = ref.read(authProvider).user;
         final metadata = user?.userMetadata;
 
@@ -232,7 +299,10 @@ class ProfileNotifier extends Notifier<AsyncValue<UserProfile?>> {
           'wallet_id': walletId,
           'membership_id': membershipId,
         };
-        await _client.from('profiles').upsert(profileData);
+        // Insert-only: never overwrite an existing row (role/coins/IDs).
+        await _client
+            .from('profiles')
+            .upsert(profileData, onConflict: 'id', ignoreDuplicates: true);
 
         final iso = CodeGeneratorService.countryToISO(country);
         await codeGen.registerCode(
@@ -265,14 +335,17 @@ class ProfileNotifier extends Notifier<AsyncValue<UserProfile?>> {
           // /bookshop <-> / on every flip). While the switch is fresh the
           // LOCAL choice wins; stale restores (loadTenant) never set the
           // flag, so they still adopt the DB tenant.
-          final midSwitch = selectedTenant != null &&
+          final midSwitch =
+              selectedTenant != null &&
               ref.read(currentTenantProvider.notifier).isExplicitSwitchFresh;
           if (!midSwitch) {
             try {
               final service = ref.read(tenantServiceProvider);
               final tenant = await service.getTenantById(dbTenantId);
               if (tenant != null) {
-                await ref.read(currentTenantProvider.notifier).setTenant(tenant);
+                await ref
+                    .read(currentTenantProvider.notifier)
+                    .setTenant(tenant);
               }
             } catch (e) {
               debugPrint('Error syncing tenant from DB profile: $e');
@@ -298,12 +371,14 @@ class ProfileNotifier extends Notifier<AsyncValue<UserProfile?>> {
         // This ensures a user's role is scoped to their current tenant.
         // If Pastor John switches from Tenant1 to Tenant2, his role is
         // recalculated from Tenant2's role_assignments, not carried over.
-        final effectiveTenantId = selectedTenant?.id ?? profileData['tenant_id']?.toString();
-        // role_assignments.tenant_id is a uuid column — only query it with valid
+        final effectiveTenantId =
+            selectedTenant?.id ?? profileData['tenant_id']?.toString();
+        // role_assignments.tenant_id is a uuid column ΓÇö only query it with valid
         // UUIDs, otherwise PostgREST returns 400 and kills the whole profile.
-        final isUuidTenant = RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$')
-            .hasMatch(effectiveTenantId ?? '');
-        // Platform-level roles (superadmin / coa_employee) are global — they
+        final isUuidTenant = RegExp(
+          r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+        ).hasMatch(effectiveTenantId ?? '');
+        // Platform-level roles (superadmin / coa_employee) are global ΓÇö they
         // must NEVER be overridden or demoted by tenant-scoped role_assignments.
         final isPlatformRole =
             profileData['role'] == 'superadmin' ||
@@ -323,7 +398,9 @@ class ProfileNotifier extends Notifier<AsyncValue<UserProfile?>> {
                 .maybeSingle();
 
             final assignedRole = assignment?['role_name'] as String?;
-            if (assignedRole != null && assignedRole.isNotEmpty && assignedRole != profileData['role']) {
+            if (assignedRole != null &&
+                assignedRole.isNotEmpty &&
+                assignedRole != profileData['role']) {
               profileData['role'] = assignedRole;
               try {
                 await _client
@@ -338,7 +415,9 @@ class ProfileNotifier extends Notifier<AsyncValue<UserProfile?>> {
               // THIS tenant, user is plain member here (even if pastor
               // elsewhere). Platform roles are global and never demoted.
               final currentRole = profileData['role'] as String?;
-              if (currentRole != null && currentRole != 'member' && currentRole.isNotEmpty) {
+              if (currentRole != null &&
+                  currentRole != 'member' &&
+                  currentRole.isNotEmpty) {
                 profileData['role'] = 'member';
                 // NOTE: we deliberately do NOT write this back to `profiles`.
                 // Role changes are guarded server-side ("Only superadmins and
@@ -359,17 +438,84 @@ class ProfileNotifier extends Notifier<AsyncValue<UserProfile?>> {
             effectiveTenantId.isNotEmpty &&
             !isUuidTenant) {
           final currentRole = profileData['role'] as String?;
-          if (currentRole != null && currentRole != 'member' && currentRole.isNotEmpty) {
+          if (currentRole != null &&
+              currentRole != 'member' &&
+              currentRole.isNotEmpty) {
             profileData['role'] = 'member';
             try {
-              await _client.from('profiles').update({'role': 'member'}).eq('id', userId);
+              await _client
+                  .from('profiles')
+                  .update({'role': 'member'})
+                  .eq('id', userId);
             } catch (_) {}
           }
         }
       }
 
       if (seq == _fetchSeq) {
-        final profile = UserProfile.fromMap(profileData);
+        Map<String, dynamic> effective = profileData;
+
+        // Self-heal: every member must have a real, stable membership code for
+        // recognition (profile card / QR / check-in). Older rows may be null.
+        final existingMemberId =
+            profileData['membership_id']?.toString().trim() ?? '';
+        final sessionUserId = _client.auth.currentUser?.id;
+        final canSelfHealMembership =
+            sessionUserId != null &&
+            sessionUserId == profileData['id']?.toString();
+        if (existingMemberId.isEmpty && canSelfHealMembership) {
+          try {
+            // Re-read to avoid racing another writer (tithe card/service).
+            final fresh = await _client
+                .from('profiles')
+                .select('membership_id')
+                .eq('id', profileData['id'])
+                .maybeSingle();
+            final freshId = fresh?['membership_id']?.toString().trim() ?? '';
+            if (freshId.isNotEmpty) {
+              effective = {...profileData, 'membership_id': freshId};
+            } else {
+              final codeGen = CodeGeneratorService(_client);
+              final country = await _resolveCountryForCode(profileData);
+              final membershipId = await codeGen.generateMembershipId(country);
+              // Only write if still null to avoid overwriting a concurrent assignment.
+              final updated = await _client
+                  .from('profiles')
+                  .update({'membership_id': membershipId})
+                  .eq('id', profileData['id'])
+                  .filter('membership_id', 'is', null)
+                  .select('membership_id')
+                  .maybeSingle();
+              final resolved = updated?['membership_id']?.toString().trim();
+              if (resolved != null && resolved.isNotEmpty) {
+                try {
+                  await codeGen.registerCode(
+                    codeType: 'membership',
+                    codeValue: resolved,
+                    countryIso: CodeGeneratorService.countryToISO(country),
+                    userId: profileData['id']?.toString(),
+                  );
+                } catch (_) {}
+                effective = {...profileData, 'membership_id': resolved};
+              } else {
+                // Another writer won the race; use their value.
+                final winner = await _client
+                    .from('profiles')
+                    .select('membership_id')
+                    .eq('id', profileData['id'])
+                    .maybeSingle();
+                final winnerId = winner?['membership_id']?.toString().trim();
+                if (winnerId != null && winnerId.isNotEmpty) {
+                  effective = {...profileData, 'membership_id': winnerId};
+                }
+              }
+            }
+          } catch (e) {
+            debugPrint('ProfileNotifier: membership_id self-heal failed: $e');
+          }
+        }
+
+        final profile = UserProfile.fromMap(effective);
         _lastProfile = profile;
         state = AsyncValue.data(profile);
       }
@@ -380,6 +526,24 @@ class ProfileNotifier extends Notifier<AsyncValue<UserProfile?>> {
         state = AsyncValue.error(e, st);
       }
     }
+  }
+
+  Future<String> _resolveCountryForCode(
+    Map<String, dynamic> profileData,
+  ) async {
+    try {
+      final tenantId = profileData['tenant_id']?.toString();
+      if (tenantId != null && tenantId.isNotEmpty) {
+        final tenant = await _client
+            .from('tenants')
+            .select('country')
+            .filter('id::text', 'eq', tenantId)
+            .maybeSingle();
+        final c = tenant?['country']?.toString().trim();
+        if (c != null && c.isNotEmpty) return c;
+      }
+    } catch (_) {}
+    return 'Zambia';
   }
 
   /// Re-fetch the current profile WITHOUT dropping the value we already have.
@@ -421,10 +585,10 @@ class ProfileNotifier extends Notifier<AsyncValue<UserProfile?>> {
     // UPDATE grant is now revoked (migration 20261255), so the RPC is also the
     // only path that works.
     try {
-      await _client.rpc('add_coins', params: {
-        'user_id': profile.id,
-        'amount': amount,
-      });
+      await _client.rpc(
+        'add_coins',
+        params: {'user_id': profile.id, 'amount': amount},
+      );
     } catch (e) {
       debugPrint('ProfileNotifier.addCoins failed: $e');
     }

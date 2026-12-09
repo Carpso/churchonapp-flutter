@@ -4,15 +4,25 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/services/supabase_service.dart';
 
 String _resolveSocialName(dynamic profiles, dynamic userId) {
+  // PostgREST can return a joined row as a Map or as a single-item List.
+  Map<String, dynamic>? row;
   if (profiles is Map) {
-    final name = profiles['full_name'] ?? profiles['username'];
-    if (name != null && name.toString().trim().isNotEmpty) {
-      return name.toString().trim();
-    }
+    row = Map<String, dynamic>.from(profiles);
+  } else if (profiles is List && profiles.isNotEmpty && profiles.first is Map) {
+    row = Map<String, dynamic>.from(profiles.first as Map);
+  }
+  if (row != null) {
+    final name =
+        row['full_name'] ??
+        row['display_name'] ??
+        row['name'] ??
+        row['username'];
+    final text = name?.toString().trim() ?? '';
+    if (text.isNotEmpty && text.toLowerCase() != 'null') return text;
   }
   final uid = userId?.toString() ?? '';
-  if (uid.length >= 6) return 'User ${uid.substring(0, 6).toUpperCase()}';
-  return 'User';
+  if (uid.length >= 6) return 'Member ${uid.substring(0, 6).toUpperCase()}';
+  return 'Member';
 }
 
 class SocialPost {
@@ -31,10 +41,13 @@ class SocialPost {
   final bool isModerated;
   final double propheticWeight;
   final String category;
+
   /// Total unique views (one per user).
   final int viewsCount;
+
   /// How many times this post has been reposted.
   final int repostCount;
+
   /// When set, this post is a REPOST of another post (its id).
   final String? repostOf;
 
@@ -70,9 +83,24 @@ class SocialPost {
       mediaType: map['media_type'],
       likesCount: map['likes_count'] ?? 0,
       commentsCount: map['comments_count'] ?? 0,
-      createdAt: map['created_at'] != null ? DateTime.parse(map['created_at']) : DateTime.now(),
-      userName: _resolveSocialName(map['profiles'], map['user_id']),
-      userAvatar: map['profiles'] is Map ? map['profiles']['avatar_url'] : null,
+      createdAt: map['created_at'] != null
+          ? DateTime.parse(map['created_at'])
+          : DateTime.now(),
+      userName: _resolveSocialName(
+        map['profiles'] ??
+            {'full_name': map['user_name'] ?? map['author_name']},
+        map['user_id'],
+      ),
+      userAvatar:
+          (map['profiles'] is Map
+              ? map['profiles']['avatar_url']
+              : (map['profiles'] is List &&
+                        (map['profiles'] as List).isNotEmpty &&
+                        (map['profiles'] as List).first is Map
+                    ? ((map['profiles'] as List).first as Map)['avatar_url']
+                    : null)) ??
+          map['user_avatar'] ??
+          map['avatar_url'],
       isModerated: map['is_moderated'] ?? false,
       propheticWeight: (map['prophetic_weight'] as num?)?.toDouble() ?? 0.0,
       category: map['category'] ?? 'general',
@@ -108,9 +136,24 @@ class SocialComment {
       postId: map['post_id']?.toString() ?? '',
       userId: map['user_id']?.toString() ?? '',
       content: map['content'] ?? '',
-      createdAt: map['created_at'] != null ? DateTime.parse(map['created_at']) : DateTime.now(),
-      userName: _resolveSocialName(map['profiles'], map['user_id']),
-      userAvatar: map['profiles'] is Map ? map['profiles']['avatar_url'] : null,
+      createdAt: map['created_at'] != null
+          ? DateTime.parse(map['created_at'])
+          : DateTime.now(),
+      userName: _resolveSocialName(
+        map['profiles'] ??
+            {'full_name': map['user_name'] ?? map['author_name']},
+        map['user_id'],
+      ),
+      userAvatar:
+          (map['profiles'] is Map
+              ? map['profiles']['avatar_url']
+              : (map['profiles'] is List &&
+                        (map['profiles'] as List).isNotEmpty &&
+                        (map['profiles'] as List).first is Map
+                    ? ((map['profiles'] as List).first as Map)['avatar_url']
+                    : null)) ??
+          map['user_avatar'] ??
+          map['avatar_url'],
     );
   }
 }
@@ -119,7 +162,69 @@ class SocialService {
   final SupabaseClient _client;
   SocialService(this._client);
 
-  Future<List<SocialPost>> fetchPosts({String? tenantId, int limit = 15, int offset = 0}) async {
+  /// Fetches public display fields for profiles. Uses a SECURITY DEFINER RPC
+  /// (no phone/email/tokens exposed) so names resolve even when row-level
+  /// profile SELECT is restricted. Falls back to a direct select.
+  Future<Map<String, Map<String, dynamic>>> fetchProfileCards(
+    Iterable<String> userIds,
+  ) async {
+    final ids = userIds
+        .map((e) => e.toString())
+        .where((e) => e.isNotEmpty)
+        .toSet()
+        .toList();
+    if (ids.isEmpty) return {};
+    final out = <String, Map<String, dynamic>>{};
+
+    // 1) RPC: public card fields for any author, across tenants.
+    try {
+      final res = await _client.rpc(
+        'get_public_profile_cards',
+        params: {'p_user_ids': ids},
+      );
+      for (final row in (res as List)) {
+        final map = Map<String, dynamic>.from(row as Map);
+        final id = map['id']?.toString() ?? '';
+        if (id.isNotEmpty) out[id] = map;
+      }
+    } catch (e) {
+      final msg = e.toString().toLowerCase();
+      if (!(msg.contains('401') ||
+          msg.contains('403') ||
+          msg.contains('42501') ||
+          msg.contains('permission denied') ||
+          msg.contains('jwt'))) {
+        debugPrint('social_service: profile RPC error: $e');
+      }
+    }
+
+    // 2) Fill EVERY author the RPC did not return. Previously a partial RPC
+    //    result returned early, so those authors fell back to "Member XXXX".
+    //    The signed-in user's own row is always readable (profiles_select_own).
+    final missing = ids.where((id) => !out.containsKey(id)).toList();
+    if (missing.isNotEmpty) {
+      try {
+        final res = await _client
+            .from('profiles')
+            .select('id, full_name, avatar_url, role')
+            .inFilter('id', missing);
+        for (final row in (res as List)) {
+          final map = Map<String, dynamic>.from(row);
+          final id = map['id']?.toString() ?? '';
+          if (id.isNotEmpty) out[id] = map;
+        }
+      } catch (e) {
+        debugPrint('social_service: profile select fallback error: $e');
+      }
+    }
+    return out;
+  }
+
+  Future<List<SocialPost>> fetchPosts({
+    String? tenantId,
+    int limit = 15,
+    int offset = 0,
+  }) async {
     try {
       var query = _client
           .from('social_posts')
@@ -169,37 +274,33 @@ class SocialService {
               .whereType<String>()
               .where((id) => id.isNotEmpty)
               .toSet();
-          final profiles = <String, Map<String, dynamic>>{};
-          if (userIds.isNotEmpty) {
-            try {
-              final res = await _client
-                  .from('profiles')
-                  .select('id, full_name, avatar_url, role')
-                  .inFilter('id', userIds.toList());
-              for (final row in (res as List)) {
-                final map = Map<String, dynamic>.from(row);
-                profiles[map['id']?.toString() ?? ''] = map;
-              }
-            } catch (e) {
-              debugPrint('social_service: profile enrich error: $e');
-            }
-          }
+          final profiles = await fetchProfileCards(userIds);
           return capped.map((map) {
             final enriched = Map<String, dynamic>.from(map);
             final pid = map['user_id']?.toString() ?? '';
-            if (profiles.containsKey(pid)) {
-              enriched['profiles'] = profiles[pid];
+            final profile = profiles[pid];
+            if (profile != null) {
+              enriched['profiles'] = profile;
+              // Keep a stable key for avatar rendering fallbacks.
+              enriched['user_name'] ??= _resolveSocialName(profile, pid);
             }
             return SocialPost.fromMap(enriched);
           }).toList();
         })
         .handleError((error) {
-      debugPrint('social_service: Stream error (${hasTenant ? "tenant" : "global"}): $error');
-      return <SocialPost>[];
-    });
+          debugPrint(
+            'social_service: Stream error (${hasTenant ? "tenant" : "global"}): $error',
+          );
+          return <SocialPost>[];
+        });
   }
 
-  Future<void> createPost({String? content, String? mediaUrl, List<String>? images, String? mediaType}) async {
+  Future<void> createPost({
+    String? content,
+    String? mediaUrl,
+    List<String>? images,
+    String? mediaType,
+  }) async {
     final user = _client.auth.currentUser;
     if (user == null) throw Exception("User not authenticated");
 
@@ -248,7 +349,9 @@ class SocialService {
           .maybeSingle();
 
       if (existing != null) {
-        await _client.from('social_likes').delete()
+        await _client
+            .from('social_likes')
+            .delete()
             .eq('post_id', postId)
             .eq('user_id', user.id);
         await _bumpPostLikes(postId, -1);
@@ -271,10 +374,10 @@ class SocialService {
   // Atomic server-side counter so the like count survives concurrent taps.
   Future<void> _bumpPostLikes(String postId, int delta) async {
     try {
-      await _client.rpc('increment_post_likes', params: {
-        'p_post_id': postId,
-        'p_delta': delta,
-      });
+      await _client.rpc(
+        'increment_post_likes',
+        params: {'p_post_id': postId, 'p_delta': delta},
+      );
     } catch (e) {
       debugPrint("social_service: failed to sync like count: $e");
     }
@@ -307,7 +410,9 @@ class SocialService {
           .eq('user_id', user.id)
           .maybeSingle();
       if (existing != null) {
-        await _client.from('saved_posts').delete()
+        await _client
+            .from('saved_posts')
+            .delete()
             .eq('post_id', postId)
             .eq('user_id', user.id);
         return false;
@@ -322,15 +427,30 @@ class SocialService {
     }
   }
 
-  Future<List<SocialComment>> fetchComments(String postId, {int limit = 50}) async {
+  Future<List<SocialComment>> fetchComments(
+    String postId, {
+    int limit = 50,
+  }) async {
     try {
       final res = await _client
           .from('social_comments')
-          .select('*, profiles(full_name, avatar_url)')
+          .select('*, profiles(full_name, avatar_url, role)')
           .eq('post_id', postId)
           .order('created_at', ascending: true)
           .limit(limit);
-      return (res as List).map((m) => SocialComment.fromMap(m)).toList();
+      final rows = (res as List).cast<Map<String, dynamic>>();
+      final profiles = await fetchProfileCards(
+        rows
+            .map((m) => m['user_id']?.toString() ?? '')
+            .where((id) => id.isNotEmpty),
+      );
+      return rows.map((m) {
+        final enriched = Map<String, dynamic>.from(m);
+        final pid = m['user_id']?.toString() ?? '';
+        final profile = profiles[pid];
+        if (profile != null) enriched['profiles'] = profile;
+        return SocialComment.fromMap(enriched);
+      }).toList();
     } catch (e) {
       debugPrint("social_service: Error fetching comments: $e");
       return [];
@@ -350,10 +470,10 @@ class SocialService {
     // Keep the post's comment counter in sync so counts show everywhere.
     // Atomic server-side bump (the old read-modify-write lost updates).
     try {
-      await _client.rpc('increment_post_comments', params: {
-        'p_post_id': postId,
-        'p_delta': 1,
-      });
+      await _client.rpc(
+        'increment_post_comments',
+        params: {'p_post_id': postId, 'p_delta': 1},
+      );
     } catch (e) {
       debugPrint("social_service: failed to increment comment count: $e");
     }
@@ -362,7 +482,10 @@ class SocialService {
     _notifyPostOwner(postId, 'commented on your post');
   }
 
-  Future<List<SocialPost>> fetchUserPosts(String userId, {int limit = 50}) async {
+  Future<List<SocialPost>> fetchUserPosts(
+    String userId, {
+    int limit = 50,
+  }) async {
     try {
       final res = await _client
           .from('social_posts')
@@ -370,7 +493,19 @@ class SocialService {
           .eq('user_id', userId)
           .order('created_at', ascending: false)
           .limit(limit);
-      return (res as List).map((map) => SocialPost.fromMap(map)).toList();
+      final rows = (res as List).cast<Map<String, dynamic>>();
+      final profiles = await fetchProfileCards(
+        rows
+            .map((m) => m['user_id']?.toString() ?? '')
+            .where((id) => id.isNotEmpty),
+      );
+      return rows.map((map) {
+        final enriched = Map<String, dynamic>.from(map);
+        final pid = map['user_id']?.toString() ?? '';
+        final profile = profiles[pid];
+        if (profile != null) enriched['profiles'] = profile;
+        return SocialPost.fromMap(enriched);
+      }).toList();
     } catch (e) {
       debugPrint("social_service: Error fetching user posts: $e");
       return [];
@@ -390,10 +525,31 @@ class SocialService {
   Future<void> deletePost(String postId) async {
     final user = _client.auth.currentUser;
     if (user == null) throw Exception("Not authenticated");
-    // Delete associated likes and comments first
-    await _client.from('social_likes').delete().eq('post_id', postId);
-    await _client.from('social_comments').delete().eq('post_id', postId);
-    await _client.from('social_posts').delete().eq('id', postId).eq('user_id', user.id);
+    // Child cleanup is BEST-EFFORT: RLS lets a member delete only their own
+    // likes/comments, and FK cascade removes the rest with the post. A staff
+    // moderator (superadmin/coa_employee) deleting someone ELSE's post must
+    // not die here — the post-row delete below is the authoritative one.
+    try {
+      await _client.from('social_likes').delete().eq('post_id', postId);
+    } catch (e) {
+      debugPrint('deletePost: likes cleanup skipped (non-fatal): $e');
+    }
+    try {
+      await _client.from('social_comments').delete().eq('post_id', postId);
+    } catch (e) {
+      debugPrint('deletePost: comments cleanup skipped (non-fatal): $e');
+    }
+    // No `.eq('user_id', user.id)` filter: RLS decides (owner policy OR the
+    // staff-moderation policy from 20261287). Filtering by owner made staff
+    // deletes silently remove zero rows. `.select()` proves a row went.
+    final deleted = await _client
+        .from('social_posts')
+        .delete()
+        .eq('id', postId)
+        .select('id');
+    if ((deleted as List).isEmpty) {
+      throw Exception('Could not delete this post (no permission)');
+    }
   }
 
   bool isPostOwner(SocialPost post) {
@@ -414,13 +570,16 @@ class SocialService {
       final postAuthorId = postRow?['user_id']?.toString();
       if (postAuthorId == null || postAuthorId == currentUser.id) return;
       final myName = currentUser.userMetadata?['full_name'] ?? 'Someone';
-      await _client.functions.invoke('push-notifications', body: {
-        'userId': postAuthorId,
-        'title': myName,
-        'body': action,
-        'type': 'post',
-        'referenceId': postId,
-      });
+      await _client.functions.invoke(
+        'push-notifications',
+        body: {
+          'userId': postAuthorId,
+          'title': myName,
+          'body': action,
+          'type': 'post',
+          'referenceId': postId,
+        },
+      );
     } catch (_) {}
   }
 }
@@ -439,7 +598,10 @@ class SocialFilterNotifier extends Notifier<SocialFeedFilter> {
   void setFilter(SocialFeedFilter filter) => state = filter;
 }
 
-final socialFilterProvider = NotifierProvider<SocialFilterNotifier, SocialFeedFilter>(SocialFilterNotifier.new);
+final socialFilterProvider =
+    NotifierProvider<SocialFilterNotifier, SocialFeedFilter>(
+      SocialFilterNotifier.new,
+    );
 
 /// Posts provider with realtime updates
 final socialPostsProvider = StreamProvider<List<SocialPost>>((ref) async* {
@@ -462,29 +624,37 @@ final socialPostsProvider = StreamProvider<List<SocialPost>>((ref) async* {
   }
 
   // If user has no tenant_id for church/friends filter, yield empty
-  if ((filter == SocialFeedFilter.church || filter == SocialFeedFilter.friends) &&
+  if ((filter == SocialFeedFilter.church ||
+          filter == SocialFeedFilter.friends) &&
       (tenantId == null || tenantId.isEmpty)) {
     yield [];
     return;
   }
 
-  if (filter == SocialFeedFilter.friends && tenantId != null && tenantId.isNotEmpty && userId != null) {
-    final friendsRes = await client
-        .from('profiles')
-        .select('id')
-        .eq('tenant_id', tenantId)
-        .neq('id', userId);
-    final friendIds = (friendsRes as List).map((m) => m['id'].toString()).toList();
-    if (friendIds.isEmpty) {
+  if (filter == SocialFeedFilter.friends && userId != null) {
+    // "Friends" = people the user actually follows (not same-tenant strangers).
+    final followsRes = await client
+        .from('user_follows')
+        .select('following_id')
+        .eq('follower_id', userId);
+    final followedIds = (followsRes as List)
+        .map((m) => m['following_id']?.toString())
+        .whereType<String>()
+        .toSet();
+    if (followedIds.isEmpty) {
       yield [];
       return;
     }
-    yield* service.streamPosts(tenantId: tenantId).map(
-      (posts) => posts.where((p) => friendIds.contains(p.userId)).toList(),
+    // Stream global posts and keep only followed authors (includes cross-tenant
+    // follows, which matches the follow system).
+    yield* service.streamPosts().map(
+      (posts) => posts.where((p) => followedIds.contains(p.userId)).toList(),
     );
   } else {
     yield* service.streamPosts(tenantId: tenantId).handleError((error) {
-      debugPrint('socialPostsProvider: stream error for filter=$filter: $error');
+      debugPrint(
+        'socialPostsProvider: stream error for filter=$filter: $error',
+      );
       return <SocialPost>[];
     });
   }

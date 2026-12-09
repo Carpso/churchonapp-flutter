@@ -42,6 +42,7 @@ class _GivingScreenState extends ConsumerState<GivingScreen> with AutomaticKeepA
   String _selectedCategory = "Offering";
   String _selectedTitheRecipient = "Pastor";
   final TextEditingController _amountController = TextEditingController();
+  bool _isSubmittingGive = false;
 
   static const List<String> _defaultCategories = [
     "Offering",
@@ -72,6 +73,7 @@ class _GivingScreenState extends ConsumerState<GivingScreen> with AutomaticKeepA
   @override
   void dispose() {
     _amountController.dispose();
+    _groupAmountController.dispose();
     super.dispose();
   }
 
@@ -203,12 +205,14 @@ class _GivingScreenState extends ConsumerState<GivingScreen> with AutomaticKeepA
             ),
             const SizedBox(height: 40),
             FilledButton(
-              onPressed: () async {
+              onPressed: _isSubmittingGive ? null : () async {
                 if (_formKey.currentState == null ||
                     !_formKey.currentState!.validate()) {
                   return;
                 }
-final messenger = ScaffoldMessenger.of(context);
+                setState(() => _isSubmittingGive = true);
+                try {
+                  final messenger = ScaffoldMessenger.of(context);
                   final amount = double.tryParse(_amountController.text) ?? 0.0;
                   final tenant = ref.read(currentTenantProvider);
                   final isTithe = _selectedCategory.toLowerCase().contains('tithe');
@@ -272,6 +276,12 @@ final messenger = ScaffoldMessenger.of(context);
                       return;
                     }
 
+                    // Pin the account we actually resolved. This used to be
+                    // re-read from the tenant inside the sheet, which silently
+                    // discarded the server-resolved collection account (the
+                    // RPC fallback chain) and showed the wrong recipient.
+                    final resolvedRecipient = recipient;
+
                     // Be honest with the giver about where the money is going.
                     if (collectionNote != null) {
                       messenger.showSnackBar(
@@ -294,15 +304,12 @@ final messenger = ScaffoldMessenger.of(context);
                       description: 'Giving: $_selectedCategory',
                       category: _selectedCategory.toLowerCase(),
                      recipientName: tenant?.name ?? 'Local Church',
-                     recipientAccount: isTithe
-                         ? _titheRecipientPhone(tenant)
-                         : (tenant?.treasurerPhone ??
-                             tenant?.contactPhone ??
-                              ''),
+                     recipientAccount: resolvedRecipient,
                       paymentReason: '$_selectedCategory Support',
                       onComplete: (success, txId) async {
                         Navigator.pop(sheetCtx);
-                        if (success && txId != null) {
+                        if (!success || txId == null) return;
+                        try {
                           await ref
                               .read(financeServiceProvider)
                               .logTransaction(
@@ -310,30 +317,44 @@ final messenger = ScaffoldMessenger.of(context);
                                 _selectedCategory.toLowerCase(),
                                 txId,
                                 tenantId: tenant?.id,
-                                recipientPhone: tenant?.treasurerPhone,
+                                recipientPhone: resolvedRecipient,
                                 recipientName: tenant?.name,
                                 recipientRole: isTithe
                                     ? _selectedTitheRecipient
                                     : null,
                               );
                           if (activeSession != null) {
-                            await ref
-                                .read(offeringBasketServiceProvider)
-                                .recordContribution(
-                                  sessionId: activeSession.id,
-                                  amount: amount,
-                                  paymentRef: txId,
-                                );
-                            ref.invalidate(activeOfferingSessionProvider);
+                            try {
+                              await ref
+                                  .read(offeringBasketServiceProvider)
+                                  .recordContribution(
+                                    sessionId: activeSession.id,
+                                    amount: amount,
+                                    paymentRef: txId,
+                                  );
+                              ref.invalidate(activeOfferingSessionProvider);
+                            } catch (e) {
+                              debugPrint('[Give] Live-session contribution record failed: $e');
+                            }
                           }
                           ref.invalidate(transactionsStreamProvider);
                           ref.invalidate(profileProvider);
                           if (mounted) _showSuccessSheet(txId);
+                        } catch (e) {
+                          debugPrint('[Give] Transaction log failed after payment: $e');
+                          if (mounted) {
+                            messenger.showSnackBar(
+                              SnackBar(content: Text('Payment received, but recording failed. Reference: $txId')),
+                            );
+                          }
                         }
                       },
                     );
                   },
                 );
+                } finally {
+                  if (mounted) setState(() => _isSubmittingGive = false);
+                }
               },
               style: FilledButton.styleFrom(
                 minimumSize: const Size(double.infinity, 56),
@@ -477,7 +498,7 @@ final messenger = ScaffoldMessenger.of(context);
                     disabledBackgroundColor: Colors.white24,
                     disabledForegroundColor: Colors.white70,
                   ),
-                  child: Text(isCurrent ? 'SELECTED ▾' : 'GIVE TO THIS'),
+                  child: Text(isCurrent ? 'SELECTED' : 'GIVE TO THIS'),
                 ),
               ),
               if (isLeader) ...[
@@ -633,7 +654,7 @@ final messenger = ScaffoldMessenger.of(context);
       if (createdName != null && mounted) {
         setState(() => _selectedCategory = createdName!);
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text('"$createdName" added — you can now give to it.'),
+          content: Text('"$createdName" added - you can now give to it.'),
           backgroundColor: Colors.green,
         ));
       }
@@ -1051,26 +1072,37 @@ final messenger = ScaffoldMessenger.of(context);
 
   void _showQrPaymentDialog() {
     final controller = TextEditingController();
-    showDialog(
+    showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('QR Payment'),
         content: TextField(
           controller: controller,
-          keyboardType: TextInputType.number,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          inputFormatters: [
+            FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}')),
+          ],
           decoration: const InputDecoration(
             hintText: 'Enter amount (K)',
             prefixIcon: Icon(LucideIcons.qrCode),
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
           FilledButton(
             onPressed: () {
               final amount = double.tryParse(controller.text.trim()) ?? 0;
-              if (amount <= 0) return;
-              Navigator.pop(ctx);
+              if (amount <= 0) {
+                ScaffoldMessenger.of(ctx).showSnackBar(
+                  const SnackBar(content: Text('Enter a valid amount.')),
+                );
+                return;
+              }
               final tenant = ref.read(currentTenantProvider);
+              Navigator.pop(ctx);
               context.push('/qr-payment', extra: {
                 'amount': amount,
                 'description': 'Giving: $_selectedCategory',
@@ -1081,7 +1113,7 @@ final messenger = ScaffoldMessenger.of(context);
           ),
         ],
       ),
-    );
+    ).whenComplete(controller.dispose);
   }
 
   double _calculateFee(double amount) {
@@ -1250,56 +1282,70 @@ final messenger = ScaffoldMessenger.of(context);
   }
 
   void _openGroupGivingSheet(String type) {
+    _groupAmountController.clear();
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (sheetCtx) {
         final tenant = ref.read(currentTenantProvider);
-        return ClipRRect(
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-          child: Container(
-            padding: EdgeInsets.fromLTRB(24, 24, 24, 24 + MediaQuery.of(sheetCtx).viewPadding.bottom + 30),
-            color: Theme.of(sheetCtx).colorScheme.surface,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text("$type Giving",
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Theme.of(sheetCtx).colorScheme.onSurface)),
-                const SizedBox(height: 4),
-                Text("Enter amount to give as a $type",
-                    style: TextStyle(color: Theme.of(sheetCtx).colorScheme.onSurface.withValues(alpha: 0.6), fontSize: 12)),
-                const SizedBox(height: 16),
-                TextFormField(
-                  controller: _groupAmountController,
-                  keyboardType: TextInputType.number,
-                  decoration: InputDecoration(
-                    hintText: "0.00",
-                    prefixText: "K ",
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(16)),
-                  ),
-                  style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
+        return StatefulBuilder(
+          builder: (sheetCtx, setSheetState) {
+            return ClipRRect(
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+              child: Container(
+                padding: EdgeInsets.fromLTRB(24, 24, 24, 24 + MediaQuery.of(sheetCtx).viewPadding.bottom + 30),
+                color: Theme.of(sheetCtx).colorScheme.surface,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text("$type Giving",
+                        style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Theme.of(sheetCtx).colorScheme.onSurface)),
+                    const SizedBox(height: 4),
+                    Text("Enter amount to give as a $type",
+                        style: TextStyle(color: Theme.of(sheetCtx).colorScheme.onSurface.withValues(alpha: 0.6), fontSize: 12)),
+                    const SizedBox(height: 16),
+                    TextFormField(
+                      controller: _groupAmountController,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      inputFormatters: [
+                        FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}')),
+                      ],
+                      onChanged: (_) => setSheetState(() {}),
+                      decoration: InputDecoration(
+                        hintText: "0.00",
+                        prefixText: "K ",
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(16)),
+                      ),
+                      style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 24),
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton(
+                        onPressed: _groupAmountController.text.trim().isNotEmpty
+                            ? () {
+                                final amount = double.tryParse(_groupAmountController.text.trim()) ?? 0.0;
+                                if (amount <= 0) {
+                                  ScaffoldMessenger.of(sheetCtx).showSnackBar(
+                                    const SnackBar(content: Text('Enter a valid amount.')),
+                                  );
+                                  return;
+                                }
+                                Navigator.pop(sheetCtx);
+                                _proceedGroupPayment(type, amount, tenant);
+                              }
+                            : null,
+                        style: FilledButton.styleFrom(minimumSize: const Size(double.infinity, 52)),
+                        child: const Text("PROCEED TO SECURE PAYMENT"),
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 24),
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton(
-                    onPressed: _groupAmountController.text.isNotEmpty
-                        ? () {
-                            final amount = double.tryParse(_groupAmountController.text) ?? 0.0;
-                            if (amount <= 0) return;
-                            Navigator.pop(sheetCtx);
-                            _proceedGroupPayment(sheetCtx, type, amount, tenant);
-                          }
-                        : null,
-                    style: FilledButton.styleFrom(minimumSize: const Size(double.infinity, 52)),
-                    child: const Text("PROCEED TO SECURE PAYMENT"),
-                  ),
-                ),
-              ],
-            ),
-          ),
+              ),
+            );
+          },
         );
       },
     );
@@ -1307,9 +1353,41 @@ final messenger = ScaffoldMessenger.of(context);
 
   final TextEditingController _groupAmountController = TextEditingController();
 
-  void _proceedGroupPayment(BuildContext ctx, String type, double amount, Tenant? tenant) {
+  Future<String?> _resolveGivingRecipient(Tenant? tenant, {required bool isTithe}) async {
+    String? recipient;
+    try {
+      final resolved = await Supabase.instance.client.rpc(
+        'resolve_church_collection_account',
+        params: {'p_church_id': tenant?.id},
+      );
+      final row = resolved is List && resolved.isNotEmpty ? resolved.first : null;
+      recipient = row?['phone']?.toString();
+    } catch (e) {
+      debugPrint('giving: collection account lookup failed: $e');
+    }
+    final tithePhone = isTithe ? _titheRecipientPhone(tenant) : null;
+    if (tithePhone != null && tithePhone.isNotEmpty) {
+      recipient = tithePhone;
+    }
+    if (recipient == null || recipient.isEmpty) {
+      recipient = tenant?.treasurerPhone ?? tenant?.contactPhone ?? tenant?.pastorPhone;
+    }
+    return (recipient != null && recipient.isNotEmpty) ? recipient : null;
+  }
+
+  void _proceedGroupPayment(String type, double amount, Tenant? tenant) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final resolvedRecipient = await _resolveGivingRecipient(tenant, isTithe: false);
+    if (!mounted) return;
+    if (resolvedRecipient == null) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Payments are not available right now. Please contact your church administrator.')),
+      );
+      return;
+    }
+
     showModalBottomSheet(
-      context: ctx,
+      context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (sheetCtx) {
@@ -1318,31 +1396,55 @@ final messenger = ScaffoldMessenger.of(context);
           description: '$type Giving',
           category: 'offering',
           recipientName: tenant?.name ?? 'Local Church',
-          recipientAccount: tenant?.treasurerPhone ?? tenant?.contactPhone ?? '',
+          recipientAccount: resolvedRecipient,
           paymentReason: '$type Giving',
           onComplete: (success, txId) async {
             Navigator.pop(sheetCtx);
-            if (success && txId != null) {
+            if (!success || txId == null) return;
+            try {
               await ref.read(financeServiceProvider).logTransaction(
                     amount,
                     'offering',
                     txId,
                     tenantId: tenant?.id,
-                    recipientPhone: tenant?.treasurerPhone,
+                    recipientPhone: resolvedRecipient,
                     recipientName: tenant?.name,
                   );
               ref.invalidate(transactionsStreamProvider);
               ref.invalidate(profileProvider);
-              var linked = false;
-              try {
-                await _linkGroupGiving(type, amount, tenant);
-                linked = true;
-              } catch (e) {
-                debugPrint('[Give] Group giving link failed: $e');
+              final activeSession = ref.read(activeOfferingSessionProvider).value;
+              if (activeSession != null) {
+                try {
+                  await ref
+                      .read(offeringBasketServiceProvider)
+                      .recordContribution(
+                        sessionId: activeSession.id,
+                        amount: amount,
+                        paymentRef: txId,
+                      );
+                  ref.invalidate(activeOfferingSessionProvider);
+                } catch (e) {
+                  debugPrint('[Give] Group live-session contribution record failed: $e');
+                }
               }
-              _groupAmountController.clear();
-              if (mounted) _showSuccessSheet(txId, groupLinked: linked, groupLabel: '$type Giving');
+            } catch (e) {
+              debugPrint('[Give] Group giving transaction log failed: $e');
+              if (mounted) {
+                messenger.showSnackBar(
+                  SnackBar(content: Text('Payment received, but recording failed. Reference: $txId')),
+                );
+              }
+              return;
             }
+            var linked = false;
+            try {
+              await _linkGroupGiving(type, amount, tenant);
+              linked = true;
+            } catch (e) {
+              debugPrint('[Give] Group giving link failed: $e');
+            }
+            _groupAmountController.clear();
+            if (mounted) _showSuccessSheet(txId, groupLinked: linked, groupLabel: '$type Giving');
           },
         );
       },

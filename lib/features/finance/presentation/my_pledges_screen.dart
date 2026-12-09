@@ -93,7 +93,8 @@ class _MyPledgesScreenState extends ConsumerState<MyPledgesScreen> {
           paymentReason: "${pledge.category} Pledge Installment",
           onComplete: (success, txId) async {
             if (ctx.mounted) Navigator.pop(ctx);
-            if (success && txId != null) {
+            if (!success || txId == null) return;
+            try {
               await ref.read(pledgeServiceProvider).recordInstallmentPayment(pledge.id, pledge.amountPerCycle);
               await ref.read(financeServiceProvider).logTransaction(
                 pledge.amountPerCycle,
@@ -106,6 +107,13 @@ class _MyPledgesScreenState extends ConsumerState<MyPledgesScreen> {
               ref.invalidate(myPledgesProvider);
               if (mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Installment paid. Thank you!")));
+              }
+            } catch (e) {
+              debugPrint('[Pledge] Post-payment record failed: $e');
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text('Payment received, but recording failed. Reference: $txId')),
+                );
               }
             }
           },

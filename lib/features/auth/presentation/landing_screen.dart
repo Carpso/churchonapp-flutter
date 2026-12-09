@@ -10,6 +10,19 @@ import 'package:url_launcher/url_launcher.dart';
 class LandingScreen extends ConsumerWidget {
   const LandingScreen({super.key});
 
+  // Use the available desktop canvas instead of keeping the website at a
+  // mobile-sized 1200px column. On phones the viewport still constrains this
+  // to the available width, so the compact layout is unchanged.
+  static const double _pageMaxWidth = 1440;
+
+  Widget _pageWrap(Widget child, {EdgeInsetsGeometry? padding}) {
+    return Responsive.wrap(
+      child,
+      maxWidth: _pageMaxWidth,
+      padding: padding,
+    );
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     return Scaffold(
@@ -33,13 +46,28 @@ class LandingScreen extends ConsumerWidget {
   }
 
   Widget _buildStickyNav(BuildContext context) {
+    final compact = Responsive.isCompact(context);
+    final horizontalPadding = Responsive.hPadding(context, maxWidth: _pageMaxWidth);
+    // Four mixed-width actions left one orphaned button on narrow browsers.
+    // Give them equal widths on compact screens so they form a clean 2x2 grid.
+    final actionWidth = compact
+        ? (MediaQuery.sizeOf(context).width - 2 * horizontalPadding - 10) / 2
+        : null;
+
+    Widget navAction(String label, VoidCallback onTap, {bool primary = false}) {
+      return SizedBox(
+        width: actionWidth,
+        child: _buildSmallButton(label, onTap, isPrimary: primary),
+      );
+    }
+
     return Container(
       padding: EdgeInsets.symmetric(
-        horizontal: Responsive.hPadding(context),
+        horizontal: horizontalPadding,
         vertical: 25,
       ),
       color: Colors.white,
-      child: Responsive.wrap(
+      child: _pageWrap(
         Wrap(
           alignment: WrapAlignment.spaceBetween,
           crossAxisAlignment: WrapCrossAlignment.center,
@@ -57,7 +85,11 @@ class LandingScreen extends ConsumerWidget {
                   ),
                   child: Padding(
                     padding: const EdgeInsets.all(8.0),
-                    child: Image.asset("assets/app_logo.png", errorBuilder: (c, e, s) => const Icon(Icons.church, color: Colors.black)),
+                    child: Image.asset(
+                      "assets/app_logo.png",
+                      errorBuilder: (c, e, s) =>
+                          const Icon(Icons.church, color: Colors.black),
+                    ),
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -72,22 +104,33 @@ class LandingScreen extends ConsumerWidget {
                 ),
               ],
             ),
-            Wrap(
-              spacing: 10,
-              runSpacing: 10,
-              alignment: WrapAlignment.end,
-              children: [
-                _buildSmallButton("Sign Up", () => context.go('/signup')),
-                _buildSmallButton("Member Login", () => context.go('/login')),
-                _buildSmallButton("Join Ecosystem", () => context.go('/register-church'), isPrimary: true),
-                _buildSmallButton("Get the App", () async {
-                  final url = Uri.parse(
-                      'https://pub-21d3ac216bf140caa31c8dbd2241eb61.r2.dev/builds/latest/ChurchOnApp.apk');
-                  if (await canLaunchUrl(url)) {
-                    await launchUrl(url, mode: LaunchMode.externalApplication);
-                  }
-                }),
-              ],
+            SizedBox(
+              width: compact ? double.infinity : null,
+              child: Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                alignment: compact ? WrapAlignment.center : WrapAlignment.end,
+                children: [
+                  navAction("Create Account", () => context.go('/signup')),
+                  navAction("Member Login", () => context.go('/login')),
+                  navAction(
+                    "Register Church",
+                    () => context.go('/register-church'),
+                    primary: true,
+                  ),
+                  navAction("Download App", () async {
+                    final url = Uri.parse(
+                      'https://pub-21d3ac216bf140caa31c8dbd2241eb61.r2.dev/builds/latest/ChurchOnApp.apk',
+                    );
+                    if (await canLaunchUrl(url)) {
+                      await launchUrl(
+                        url,
+                        mode: LaunchMode.externalApplication,
+                      );
+                    }
+                  }),
+                ],
+              ),
             ),
           ],
         ),
@@ -103,7 +146,7 @@ class LandingScreen extends ConsumerWidget {
         top: Responsive.isCompact(context) ? 60 : 100,
         bottom: Responsive.isCompact(context) ? 60 : 80,
       ),
-      child: Responsive.wrap(
+      child: _pageWrap(
         Column(
           children: [
             Container(
@@ -111,7 +154,9 @@ class LandingScreen extends ConsumerWidget {
               decoration: BoxDecoration(
                 color: const Color(0xFFFFF7E6),
                 borderRadius: BorderRadius.circular(100),
-                border: Border.all(color: const Color(0xFFFFCC00).withValues(alpha: 0.3)),
+                border: Border.all(
+                  color: const Color(0xFFFFCC00).withValues(alpha: 0.3),
+                ),
               ),
               child: const Text(
                 "✨ CONNECTING CHURCHES THROUGH TECHNOLOGY",
@@ -163,11 +208,20 @@ class LandingScreen extends ConsumerWidget {
               spacing: 20,
               runSpacing: 16,
               children: [
-                _buildBigButton(context, "Explore Churches", () => context.go('/select-church')),
-                _buildOutlineBigButton(context, "Register Church", () => context.go('/register-church')),
+                _buildBigButton(
+                  context,
+                  "Explore Churches",
+                  () => context.go('/select-church'),
+                ),
+                _buildOutlineBigButton(
+                  context,
+                  "Register Church",
+                  () => context.go('/register-church'),
+                ),
                 _buildOutlineBigButton(context, "Download Android App", () async {
                   final url = Uri.parse(
-                      'https://pub-21d3ac216bf140caa31c8dbd2241eb61.r2.dev/builds/latest/ChurchOnApp.apk');
+                    'https://pub-21d3ac216bf140caa31c8dbd2241eb61.r2.dev/builds/latest/ChurchOnApp.apk',
+                  );
                   if (await canLaunchUrl(url)) {
                     await launchUrl(url, mode: LaunchMode.externalApplication);
                   }
@@ -197,7 +251,10 @@ class LandingScreen extends ConsumerWidget {
       (Icons.videocam, 'Klips', Color(0xFF9C27B0)),
       (Icons.favorite, 'Prayer', Color(0xFFFF5722)),
     ];
-    final phoneWidth = (MediaQuery.of(context).size.width * 0.8).clamp(280.0, 340.0);
+    final phoneWidth = (MediaQuery.of(context).size.width * 0.8).clamp(
+      280.0,
+      340.0,
+    );
     final phoneHeight = phoneWidth * 2.0;
     return Center(
       child: Container(
@@ -208,7 +265,11 @@ class LandingScreen extends ConsumerWidget {
           borderRadius: BorderRadius.circular(phoneWidth * 0.15),
           border: Border.all(color: Colors.white10, width: 8),
           boxShadow: [
-            BoxShadow(color: Colors.black.withValues(alpha: 0.3), blurRadius: 100, spreadRadius: 10),
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.3),
+              blurRadius: 100,
+              spreadRadius: 10,
+            ),
           ],
         ),
         child: ClipRRect(
@@ -235,22 +296,32 @@ class LandingScreen extends ConsumerWidget {
                     const SizedBox(height: 14),
                     Expanded(
                       child: GridView.builder(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: 3,
-                          mainAxisSpacing: 14,
-                          crossAxisSpacing: 14,
-                          childAspectRatio: 0.8,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
                         ),
+                        gridDelegate:
+                            const SliverGridDelegateWithFixedCrossAxisCount(
+                              crossAxisCount: 3,
+                              mainAxisSpacing: 14,
+                              crossAxisSpacing: 14,
+                              childAspectRatio: 0.8,
+                            ),
                         itemCount: appIcons.length,
                         itemBuilder: (context, i) {
                           return Container(
                             decoration: BoxDecoration(
                               color: const Color(0xFF1E1E1E),
                               borderRadius: BorderRadius.circular(18),
-                              border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
+                              border: Border.all(
+                                color: Colors.white.withValues(alpha: 0.06),
+                              ),
                               boxShadow: [
-                                BoxShadow(color: Colors.black.withValues(alpha: 0.3), blurRadius: 6, offset: const Offset(0, 3)),
+                                BoxShadow(
+                                  color: Colors.black.withValues(alpha: 0.3),
+                                  blurRadius: 6,
+                                  offset: const Offset(0, 3),
+                                ),
                               ],
                             ),
                             child: Column(
@@ -263,14 +334,27 @@ class LandingScreen extends ConsumerWidget {
                                     gradient: LinearGradient(
                                       begin: Alignment.topLeft,
                                       end: Alignment.bottomRight,
-                                      colors: [appIcons[i].$3, appIcons[i].$3.withValues(alpha: 0.7)],
+                                      colors: [
+                                        appIcons[i].$3,
+                                        appIcons[i].$3.withValues(alpha: 0.7),
+                                      ],
                                     ),
                                     borderRadius: BorderRadius.circular(12),
                                     boxShadow: [
-                                      BoxShadow(color: appIcons[i].$3.withValues(alpha: 0.4), blurRadius: 8, offset: const Offset(0, 3)),
+                                      BoxShadow(
+                                        color: appIcons[i].$3.withValues(
+                                          alpha: 0.4,
+                                        ),
+                                        blurRadius: 8,
+                                        offset: const Offset(0, 3),
+                                      ),
                                     ],
                                   ),
-                                  child: Icon(appIcons[i].$1, color: Colors.white, size: 22),
+                                  child: Icon(
+                                    appIcons[i].$1,
+                                    color: Colors.white,
+                                    size: 22,
+                                  ),
                                 ),
                                 const SizedBox(height: 6),
                                 Text(
@@ -295,11 +379,16 @@ class LandingScreen extends ConsumerWidget {
               Center(
                 child: Container(
                   margin: const EdgeInsets.all(18),
-                  padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 30),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 24,
+                    vertical: 30,
+                  ),
                   decoration: BoxDecoration(
                     color: Colors.black.withValues(alpha: 0.55),
                     borderRadius: BorderRadius.circular(28),
-                    border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: 0.08),
+                    ),
                   ),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -309,20 +398,42 @@ class LandingScreen extends ConsumerWidget {
                         decoration: BoxDecoration(
                           color: const Color(0xFFFFDA03),
                           borderRadius: BorderRadius.circular(24),
-                          boxShadow: [BoxShadow(color: const Color(0xFFFFDA03).withValues(alpha: 0.4), blurRadius: 24)],
+                          boxShadow: [
+                            BoxShadow(
+                              color: const Color(
+                                0xFFFFDA03,
+                              ).withValues(alpha: 0.4),
+                              blurRadius: 24,
+                            ),
+                          ],
                         ),
-                        child: Image.asset("assets/app_logo.png", width: 64, height: 64, errorBuilder: (c, e, s) => const Icon(Icons.church, size: 40)),
+                        child: Image.asset(
+                          "assets/app_logo.png",
+                          width: 64,
+                          height: 64,
+                          errorBuilder: (c, e, s) =>
+                              const Icon(Icons.church, size: 40),
+                        ),
                       ),
                       const SizedBox(height: 16),
                       Text(
                         "Church On App",
-                        style: GoogleFonts.plusJakartaSans(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w900),
+                        style: GoogleFonts.plusJakartaSans(
+                          color: Colors.white,
+                          fontSize: 22,
+                          fontWeight: FontWeight.w900,
+                        ),
                       ),
                       const SizedBox(height: 8),
                       const Text(
                         "Connecting Churches Through Technology",
                         textAlign: TextAlign.center,
-                        style: TextStyle(color: Colors.white70, fontSize: 12, letterSpacing: 1.2, height: 1.5),
+                        style: TextStyle(
+                          color: Colors.white70,
+                          fontSize: 12,
+                          letterSpacing: 1.2,
+                          height: 1.5,
+                        ),
                       ),
                     ],
                   ),
@@ -340,7 +451,15 @@ class LandingScreen extends ConsumerWidget {
       padding: const EdgeInsets.symmetric(vertical: 80),
       child: Column(
         children: [
-          const Text("JOINING FORCES ACROSS SOUTHERN AFRICA", style: TextStyle(letterSpacing: 3, fontSize: 12, fontWeight: FontWeight.bold, color: Colors.black26)),
+          const Text(
+            "JOINING FORCES ACROSS SOUTHERN AFRICA",
+            style: TextStyle(
+              letterSpacing: 3,
+              fontSize: 12,
+              fontWeight: FontWeight.bold,
+              color: Colors.black26,
+            ),
+          ),
           const SizedBox(height: 40),
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
@@ -381,7 +500,12 @@ class LandingScreen extends ConsumerWidget {
   Widget _paymentLogo(String asset) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 40),
-      child: Image.asset(asset, height: 40, color: Colors.black.withValues(alpha: 0.1), errorBuilder: (c,e,s) => Container()),
+      child: Image.asset(
+        asset,
+        height: 40,
+        color: Colors.black.withValues(alpha: 0.1),
+        errorBuilder: (c, e, s) => Container(),
+      ),
     );
   }
 
@@ -391,7 +515,7 @@ class LandingScreen extends ConsumerWidget {
         vertical: Responsive.isCompact(context) ? 60 : 100,
       ),
       color: Colors.white,
-      child: Responsive.wrap(
+      child: _pageWrap(
         LayoutBuilder(
           builder: (context, constraints) {
             final avail = constraints.maxWidth;
@@ -403,9 +527,27 @@ class LandingScreen extends ConsumerWidget {
               runSpacing: 32,
               alignment: WrapAlignment.center,
               children: [
-                _valueItem(Icons.security, "Security First", "Your congregation's data is protected by enterprise-grade encryption.", itemWidth, itemPadding),
-                _valueItem(Icons.flash_on, "Real-time Sync", "Instant updates for sermons, events, and community chats.", itemWidth, itemPadding),
-                _valueItem(Icons.public, "Borderless", "Connect with members whether they are in the pews or abroad.", itemWidth, itemPadding),
+                _valueItem(
+                  Icons.security,
+                  "Security First",
+                  "Your congregation's data is protected by enterprise-grade encryption.",
+                  itemWidth,
+                  itemPadding,
+                ),
+                _valueItem(
+                  Icons.flash_on,
+                  "Real-time Sync",
+                  "Instant updates for sermons, events, and community chats.",
+                  itemWidth,
+                  itemPadding,
+                ),
+                _valueItem(
+                  Icons.public,
+                  "Borderless",
+                  "Connect with members whether they are in the pews or abroad.",
+                  itemWidth,
+                  itemPadding,
+                ),
               ],
             );
           },
@@ -414,7 +556,13 @@ class LandingScreen extends ConsumerWidget {
     );
   }
 
-  Widget _valueItem(IconData icon, String title, String desc, double width, double padding) {
+  Widget _valueItem(
+    IconData icon,
+    String title,
+    String desc,
+    double width,
+    double padding,
+  ) {
     return Container(
       width: width,
       padding: EdgeInsets.all(padding),
@@ -422,29 +570,65 @@ class LandingScreen extends ConsumerWidget {
         children: [
           Icon(icon, size: 48, color: const Color(0xFFFFCC00)),
           const SizedBox(height: 25),
-          Text(title, style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.bold, fontSize: 22)),
+          Text(
+            title,
+            style: GoogleFonts.plusJakartaSans(
+              fontWeight: FontWeight.bold,
+              fontSize: 22,
+            ),
+          ),
           const SizedBox(height: 15),
-          Text(desc, textAlign: TextAlign.center, style: const TextStyle(color: Colors.black45, height: 1.5)),
+          Text(
+            desc,
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: Colors.black45, height: 1.5),
+          ),
         ],
       ),
     );
   }
 
   Widget _buildFeatures(BuildContext context) {
-    final titleSize = Responsive.displayFont(context, 48, tablet: 40, phone: 30);
+    final titleSize = Responsive.displayFont(
+      context,
+      48,
+      tablet: 40,
+      phone: 30,
+    );
     return Container(
       padding: EdgeInsets.symmetric(
         vertical: Responsive.isCompact(context) ? 70 : 120,
-        horizontal: Responsive.hPadding(context),
+        horizontal: Responsive.hPadding(context, maxWidth: _pageMaxWidth),
       ),
-      child: Responsive.wrap(
+      child: _pageWrap(
         Column(
           children: [
-            Text("CHURCH OPERATING SYSTEM", style: TextStyle(letterSpacing: 2, color: const Color(0xFF7A5C00), fontWeight: FontWeight.bold, fontSize: 12)),
+            Text(
+              "CHURCH OPERATING SYSTEM",
+              style: TextStyle(
+                letterSpacing: 2,
+                color: const Color(0xFF7A5C00),
+                fontWeight: FontWeight.bold,
+                fontSize: 12,
+              ),
+            ),
             const SizedBox(height: 20),
-            Text("Uniting the Faithful.", style: GoogleFonts.plusJakartaSans(fontSize: titleSize, fontWeight: FontWeight.w900)),
+            Text(
+              "Uniting the Faithful.",
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: titleSize,
+                fontWeight: FontWeight.w900,
+              ),
+            ),
             const SizedBox(height: 15),
-            Text("Everything your church needs—in one digital ecosystem.", style: TextStyle(fontSize: Responsive.isCompact(context) ? 15 : 18, color: Colors.black45, height: 1.5)),
+            Text(
+              "Everything your church needs—in one digital ecosystem.",
+              style: TextStyle(
+                fontSize: Responsive.isCompact(context) ? 15 : 18,
+                color: Colors.black45,
+                height: 1.5,
+              ),
+            ),
             const SizedBox(height: 80),
             LayoutBuilder(
               builder: (context, constraints) {
@@ -456,21 +640,111 @@ class LandingScreen extends ConsumerWidget {
                   runSpacing: 30,
                   alignment: WrapAlignment.center,
                   children: [
-                    _featureCard(context, Icons.menu_book, "Holy Bible", "Read, study, and memorize Scripture with multiple translations, cross-references, parallel reading, and audio.", cardWidth),
-                    _featureCard(context, Icons.play_circle, "Live Streaming & Sermons", "Stream a service live from a phone in seconds, with automatic replays in Sermons — no extra hardware.", cardWidth),
-                    _featureCard(context, Icons.wallet, "Digital Giving", "Tithes, offerings, and live offering baskets via MTN, Airtel, and Zamtel mobile money — with instant church payouts.", cardWidth),
-                    _featureCard(context, Icons.calendar_today, "Events & Ticketing", "Never miss a conference or fellowship again — with Ticketmaster-grade ticketing, QR check-in, and waitlists.", cardWidth),
-                    _featureCard(context, Icons.store, "Marketplace", "Buy and sell within your church community — books, crafts, and more, with door-to-door Carpso delivery.", cardWidth),
-                    _featureCard(context, Icons.quiz, "Bible Quiz Engine", "PvP duels, wagered matches, daily challenges, and church-vs-church tournaments with brackets and prizes.", cardWidth),
-                    _featureCard(context, Icons.navigation, "Offline Maps & Navigation", "Turn-by-turn voice navigation on self-hosted maps of Zambia, Zimbabwe and six cities — working even with no signal.", cardWidth),
-                    _featureCard(context, Icons.auto_awesome, "Kael AI Assistant", "Study Scripture with AI — verse explanations, chapter summaries, exegesis, and a quiz opponent that plays back.", cardWidth),
-                    _featureCard(context, Icons.directions_car, "Carpso Ride", "Safe, affordable church commutes and deliveries with live driver tracking and proof of delivery.", cardWidth),
-                    _featureCard(context, Icons.radio, "Kingdom Radio", "Broadcasting the Word 24/7 with worship music across the continent.", cardWidth),
-                    _featureCard(context, Icons.forum, "Church Social", "Stories, Klips (short video), prayer walls, testimonies, follow friends, and pastor-led groups.", cardWidth),
-                    _featureCard(context, Icons.edit_note, "Notebook & Study", "Sermon notes, personal journaling, and deep study tools for every book and chapter.", cardWidth),
-                    _featureCard(context, Icons.dashboard, "Church Micro-sites", "Every branch gets its own digital home with a website builder and public church pages.", cardWidth),
-                    _featureCard(context, Icons.volunteer_activism, "Charity & Missions", "Organize giving and track impact for those who need it most.", cardWidth),
-                    _featureCard(context, Icons.shield, "Bank-Grade Security", "Server-verified payments, encrypted KYC, multi-factor auth, and full audit trails protect every kwacha.", cardWidth),
+                    _featureCard(
+                      context,
+                      Icons.menu_book,
+                      "Holy Bible",
+                      "Read, study, and memorize Scripture with multiple translations, cross-references, parallel reading, and audio.",
+                      cardWidth,
+                    ),
+                    _featureCard(
+                      context,
+                      Icons.play_circle,
+                      "Live Streaming & Sermons",
+                      "Stream a service live from a phone in seconds, with automatic replays in Sermons — no extra hardware.",
+                      cardWidth,
+                    ),
+                    _featureCard(
+                      context,
+                      Icons.wallet,
+                      "Digital Giving",
+                      "Tithes, offerings, and live offering baskets via MTN, Airtel, and Zamtel mobile money — with instant church payouts.",
+                      cardWidth,
+                    ),
+                    _featureCard(
+                      context,
+                      Icons.calendar_today,
+                      "Events & Ticketing",
+                      "Never miss a conference or fellowship again — with Ticketmaster-grade ticketing, QR check-in, and waitlists.",
+                      cardWidth,
+                    ),
+                    _featureCard(
+                      context,
+                      Icons.store,
+                      "Marketplace",
+                      "Buy and sell within your church community — books, crafts, and more, with door-to-door Carpso delivery.",
+                      cardWidth,
+                    ),
+                    _featureCard(
+                      context,
+                      Icons.quiz,
+                      "Bible Quiz Engine",
+                      "PvP duels, wagered matches, daily challenges, and church-vs-church tournaments with brackets and prizes.",
+                      cardWidth,
+                    ),
+                    _featureCard(
+                      context,
+                      Icons.navigation,
+                      "Offline Maps & Navigation",
+                      "Turn-by-turn voice navigation on self-hosted maps of Zambia, Zimbabwe and six cities — working even with no signal.",
+                      cardWidth,
+                    ),
+                    _featureCard(
+                      context,
+                      Icons.auto_awesome,
+                      "Kael AI Assistant",
+                      "Study Scripture with AI — verse explanations, chapter summaries, exegesis, and a quiz opponent that plays back.",
+                      cardWidth,
+                    ),
+                    _featureCard(
+                      context,
+                      Icons.directions_car,
+                      "Carpso Ride",
+                      "Safe, affordable church commutes and deliveries with live driver tracking and proof of delivery.",
+                      cardWidth,
+                    ),
+                    _featureCard(
+                      context,
+                      Icons.radio,
+                      "Kingdom Radio",
+                      "Broadcasting the Word 24/7 with worship music across the continent.",
+                      cardWidth,
+                    ),
+                    _featureCard(
+                      context,
+                      Icons.forum,
+                      "Church Social",
+                      "Stories, Klips (short video), prayer walls, testimonies, follow friends, and pastor-led groups.",
+                      cardWidth,
+                    ),
+                    _featureCard(
+                      context,
+                      Icons.edit_note,
+                      "Notebook & Study",
+                      "Sermon notes, personal journaling, and deep study tools for every book and chapter.",
+                      cardWidth,
+                    ),
+                    _featureCard(
+                      context,
+                      Icons.dashboard,
+                      "Church Micro-sites",
+                      "Every branch gets its own digital home with a website builder and public church pages.",
+                      cardWidth,
+                    ),
+                    _featureCard(
+                      context,
+                      Icons.volunteer_activism,
+                      "Charity & Missions",
+                      "Organize giving and track impact for those who need it most.",
+                      cardWidth,
+                    ),
+                    _featureCard(
+                      context,
+                      Icons.shield,
+                      "Bank-Grade Security",
+                      "Server-verified payments, encrypted KYC, multi-factor auth, and full audit trails protect every kwacha.",
+                      cardWidth,
+                    ),
                   ],
                 );
               },
@@ -481,7 +755,13 @@ class LandingScreen extends ConsumerWidget {
     );
   }
 
-  Widget _featureCard(BuildContext context, IconData icon, String title, String desc, double width) {
+  Widget _featureCard(
+    BuildContext context,
+    IconData icon,
+    String title,
+    String desc,
+    double width,
+  ) {
     return Container(
       width: width,
       padding: EdgeInsets.all(Responsive.isCompact(context) ? 26 : 40),
@@ -492,9 +772,15 @@ class LandingScreen extends ConsumerWidget {
           colors: [Color(0xFFFFF9E3), Color(0xFFFFF0C2)],
         ),
         borderRadius: BorderRadius.circular(40),
-        border: Border.all(color: const Color(0xFFFFDA03).withValues(alpha: 0.4)),
+        border: Border.all(
+          color: const Color(0xFFFFDA03).withValues(alpha: 0.4),
+        ),
         boxShadow: [
-          BoxShadow(color: const Color(0xFFFFDA03).withValues(alpha: 0.15), blurRadius: 40, offset: const Offset(0, 20)),
+          BoxShadow(
+            color: const Color(0xFFFFDA03).withValues(alpha: 0.15),
+            blurRadius: 40,
+            offset: const Offset(0, 20),
+          ),
         ],
       ),
       child: Column(
@@ -502,13 +788,30 @@ class LandingScreen extends ConsumerWidget {
         children: [
           Container(
             padding: const EdgeInsets.all(20),
-            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20)),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(20),
+            ),
             child: Icon(icon, color: const Color(0xFFFFB800), size: 32),
           ),
           const SizedBox(height: 30),
-          Text(title, style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.bold, fontSize: 24, color: const Color(0xFF1A1A1A))),
+          Text(
+            title,
+            style: GoogleFonts.plusJakartaSans(
+              fontWeight: FontWeight.bold,
+              fontSize: 24,
+              color: const Color(0xFF1A1A1A),
+            ),
+          ),
           const SizedBox(height: 15),
-          Text(desc, style: const TextStyle(color: Color(0xFF5A5240), fontSize: 16, height: 1.6)),
+          Text(
+            desc,
+            style: const TextStyle(
+              color: Color(0xFF5A5240),
+              fontSize: 16,
+              height: 1.6,
+            ),
+          ),
         ],
       ),
     );
@@ -518,7 +821,7 @@ class LandingScreen extends ConsumerWidget {
     final dense = Responsive.isCompact(context);
     return Container(
       padding: EdgeInsets.symmetric(vertical: dense ? 60 : 100),
-      child: Responsive.wrap(
+      child: _pageWrap(
         Wrap(
           alignment: WrapAlignment.center,
           spacing: 24,
@@ -538,20 +841,43 @@ class LandingScreen extends ConsumerWidget {
       padding: EdgeInsets.symmetric(horizontal: dense ? 16 : 60),
       child: Column(
         children: [
-          Text(val, style: GoogleFonts.plusJakartaSans(fontSize: dense ? 34 : 48, fontWeight: FontWeight.w900, color: const Color(0xFFFFDA03))),
-          Text(label, style: const TextStyle(color: Colors.black26, fontWeight: FontWeight.bold, fontSize: 14)),
+          Text(
+            val,
+            style: GoogleFonts.plusJakartaSans(
+              fontSize: dense ? 34 : 48,
+              fontWeight: FontWeight.w900,
+              color: const Color(0xFFFFDA03),
+            ),
+          ),
+          Text(
+            label,
+            style: const TextStyle(
+              color: Colors.black26,
+              fontWeight: FontWeight.bold,
+              fontSize: 14,
+            ),
+          ),
         ],
       ),
     );
   }
 
   Widget _buildPricing(BuildContext context, WidgetRef ref) {
-    final titleSize = Responsive.displayFont(context, 48, tablet: 40, phone: 30);
+    final titleSize = Responsive.displayFont(
+      context,
+      48,
+      tablet: 40,
+      phone: 30,
+    );
     // Live plan pricing from platform_settings (synced with the admin
     // Subscription Pricing editor) so the landing page never shows stale
     // hardcoded amounts.
     final cfg = ref.watch(remoteConfigProvider).value;
-    final onboardingFee = cfg?.getDouble('onboarding_fee', 500) ?? 500;
+    // Match the server-side K500 floor and the paywall: remote config may
+    // raise the fee, but a stale/tampered value can never advertise less.
+    final onboardingFee = (cfg?.getDouble('onboarding_fee', 500) ?? 500)
+        .clamp(500, 1000000)
+        .toDouble();
     final goldMonthly = cfg?.getDouble('gold_monthly_fee', 100) ?? 100;
     final platinumMonthly = cfg?.getDouble('platinum_monthly_fee', 500) ?? 500;
     final goldText = 'K${goldMonthly.toStringAsFixed(0)}/mo';
@@ -560,15 +886,29 @@ class LandingScreen extends ConsumerWidget {
     return Container(
       padding: EdgeInsets.symmetric(
         vertical: Responsive.isCompact(context) ? 70 : 120,
-        horizontal: Responsive.hPadding(context),
+        horizontal: Responsive.hPadding(context, maxWidth: _pageMaxWidth),
       ),
       color: Theme.of(context).scaffoldBackgroundColor,
-      child: Responsive.wrap(
+      child: _pageWrap(
         Column(
           children: [
-            Text("CHURCH PROMO 🚀", style: TextStyle(letterSpacing: 2, color: const Color(0xFF7A5C00), fontWeight: FontWeight.bold, fontSize: 12)),
+            Text(
+              "CHURCH PROMO 🚀",
+              style: TextStyle(
+                letterSpacing: 2,
+                color: const Color(0xFF7A5C00),
+                fontWeight: FontWeight.bold,
+                fontSize: 12,
+              ),
+            ),
             const SizedBox(height: 20),
-            Text("Invest in Your Digital Future.", style: GoogleFonts.plusJakartaSans(fontSize: titleSize, fontWeight: FontWeight.w900)),
+            Text(
+              "Invest in Your Digital Future.",
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: titleSize,
+                fontWeight: FontWeight.w900,
+              ),
+            ),
             const SizedBox(height: 80),
             LayoutBuilder(
               builder: (context, constraints) {
@@ -581,27 +921,55 @@ class LandingScreen extends ConsumerWidget {
                   alignment: WrapAlignment.center,
                   children: [
                     _pricingCard(
-                      "Churches", goldText, "Free setup",
-                      ["Free Silver plan forever", "Gold $goldText • Platinum $platinumText", "One-time $onboardingText onboarding fee", "Digital Tithes & Offerings"],
+                      "Churches",
+                      goldText,
+                      "$onboardingText one-time setup",
+                      [
+                        "30-day free trial",
+                        "Gold $goldText • Platinum $platinumText",
+                        "One-time $onboardingText onboarding fee after the trial",
+                        "Digital Tithes & Offerings",
+                      ],
                       isFeatured: true,
                       onTap: () => context.go('/register-church'),
                       width: cardWidth,
                     ),
                     _pricingCard(
-                      "Bookshops", "K0", "onboarding",
-                      ["Digital Storefront", "Inventory Management", "Secure Payments", "10% Commission"],
+                      "Bookshops",
+                      "K0",
+                      "onboarding",
+                      [
+                        "Digital Storefront",
+                        "Inventory Management",
+                        "Secure Payments",
+                        "10% Commission",
+                      ],
                       onTap: () => context.go('/signup'),
                       width: cardWidth,
                     ),
                     _pricingCard(
-                      "Vendors", "K0", "onboarding",
-                      ["Sell Goods & Services", "Integrated Delivery", "Instant Payouts", "10% Commission"],
+                      "Vendors",
+                      "K0",
+                      "onboarding",
+                      [
+                        "Sell Goods & Services",
+                        "Integrated Delivery",
+                        "Instant Payouts",
+                        "10% Commission",
+                      ],
                       onTap: () => context.go('/signup'),
                       width: cardWidth,
                     ),
                     _pricingCard(
-                      "Drivers", "K0", "onboarding",
-                      ["Flexible Hours", "In-App Navigation", "Instant Payouts", "10% Commission"],
+                      "Drivers",
+                      "K0",
+                      "onboarding",
+                      [
+                        "Flexible Hours",
+                        "In-App Navigation",
+                        "Instant Payouts",
+                        "10% Commission",
+                      ],
                       onTap: () => context.go('/signup'),
                       width: cardWidth,
                     ),
@@ -615,7 +983,15 @@ class LandingScreen extends ConsumerWidget {
     );
   }
 
-  Widget _pricingCard(String title, String price, String period, List<String> features, {bool isFeatured = false, VoidCallback? onTap, double? width}) {
+  Widget _pricingCard(
+    String title,
+    String price,
+    String period,
+    List<String> features, {
+    bool isFeatured = false,
+    VoidCallback? onTap,
+    double? width,
+  }) {
     return Container(
       width: width ?? 280,
       padding: const EdgeInsets.all(35),
@@ -623,45 +999,92 @@ class LandingScreen extends ConsumerWidget {
         color: isFeatured ? Colors.black : Colors.white.withValues(alpha: 0.9),
         borderRadius: BorderRadius.circular(30),
         boxShadow: [
-          BoxShadow(color: Colors.black.withValues(alpha: 0.1), blurRadius: 30, offset: const Offset(0, 15)),
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.1),
+            blurRadius: 30,
+            offset: const Offset(0, 15),
+          ),
         ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(title, style: TextStyle(fontWeight: FontWeight.w900, fontSize: 18, color: isFeatured ? Colors.white : Colors.black)),
+          Text(
+            title,
+            style: TextStyle(
+              fontWeight: FontWeight.w900,
+              fontSize: 18,
+              color: isFeatured ? Colors.white : Colors.black,
+            ),
+          ),
           const SizedBox(height: 15),
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(price, style: TextStyle(fontWeight: FontWeight.w900, fontSize: 32, height: 1.1, color: isFeatured ? const Color(0xFFFFDA03) : Colors.black)),
+              Text(
+                price,
+                style: TextStyle(
+                  fontWeight: FontWeight.w900,
+                  fontSize: 32,
+                  height: 1.1,
+                  color: isFeatured ? const Color(0xFFFFDA03) : Colors.black,
+                ),
+              ),
               const SizedBox(height: 4),
-              Text(period, style: TextStyle(fontSize: 13, color: isFeatured ? Colors.white70 : Colors.black45, fontWeight: FontWeight.bold)),
+              Text(
+                period,
+                style: TextStyle(
+                  fontSize: 13,
+                  color: isFeatured ? Colors.white70 : Colors.black45,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
             ],
           ),
           const SizedBox(height: 30),
-          ...features.map((f) => Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: Row(
-              children: [
-                Icon(Icons.check_circle, size: 16, color: isFeatured ? const Color(0xFFFFDA03) : Colors.green),
-                const SizedBox(width: 10),
-                Expanded(child: Text(f, style: TextStyle(fontSize: 13, color: isFeatured ? Colors.white70 : Colors.black87))),
-              ],
+          ...features.map(
+            (f) => Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.check_circle,
+                    size: 16,
+                    color: isFeatured ? const Color(0xFFFFDA03) : Colors.green,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      f,
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: isFeatured ? Colors.white70 : Colors.black87,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
-          )),
+          ),
           const SizedBox(height: 30),
           SizedBox(
             width: double.infinity,
             child: ElevatedButton(
               onPressed: onTap,
               style: ElevatedButton.styleFrom(
-                backgroundColor: isFeatured ? const Color(0xFFFFDA03) : Colors.black,
+                backgroundColor: isFeatured
+                    ? const Color(0xFFFFDA03)
+                    : Colors.black,
                 foregroundColor: isFeatured ? Colors.black : Colors.white,
                 padding: const EdgeInsets.symmetric(vertical: 20),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15)),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(15),
+                ),
               ),
-              child: const Text("Get Started", style: TextStyle(fontWeight: FontWeight.bold)),
+              child: const Text(
+                "Get Started",
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
             ),
           ),
         ],
@@ -671,7 +1094,7 @@ class LandingScreen extends ConsumerWidget {
 
   Widget _buildRegistrationBanner(BuildContext context) {
     final dense = Responsive.isCompact(context);
-    return Responsive.wrap(
+    return _pageWrap(
       Container(
         margin: EdgeInsets.symmetric(vertical: dense ? 16 : 60),
         padding: EdgeInsets.all(dense ? 28 : 80),
@@ -684,23 +1107,38 @@ class LandingScreen extends ConsumerWidget {
             Text(
               "Ready to digitalize your ministry?",
               textAlign: TextAlign.center,
-              style: GoogleFonts.plusJakartaSans(fontSize: dense ? 24 : 36, fontWeight: FontWeight.w900, color: Colors.black),
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: dense ? 24 : 36,
+                fontWeight: FontWeight.w900,
+                color: Colors.black,
+              ),
             ),
             const SizedBox(height: 20),
-            const Text("Join the fastest growing ecosystem today.", style: TextStyle(fontSize: 18, color: Colors.black54)),
+            const Text(
+              "Join the fastest growing ecosystem today.",
+              style: TextStyle(fontSize: 18, color: Colors.black54),
+            ),
             const SizedBox(height: 40),
             ElevatedButton(
               onPressed: () => context.go('/register-church'),
               style: ElevatedButton.styleFrom(
                 backgroundColor: Colors.black,
                 foregroundColor: Colors.white,
-                padding: EdgeInsets.symmetric(horizontal: dense ? 26 : 50, vertical: dense ? 18 : 25),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                padding: EdgeInsets.symmetric(
+                  horizontal: dense ? 26 : 50,
+                  vertical: dense ? 18 : 25,
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(20),
+                ),
               ),
               child: Text(
                 "REGISTER YOUR CHURCH NOW",
                 textAlign: TextAlign.center,
-                style: const TextStyle(fontWeight: FontWeight.bold, letterSpacing: 1.5),
+                style: const TextStyle(
+                  fontWeight: FontWeight.bold,
+                  letterSpacing: 1.5,
+                ),
               ),
             ),
           ],
@@ -714,11 +1152,11 @@ class LandingScreen extends ConsumerWidget {
       padding: EdgeInsets.only(
         top: 100,
         bottom: 40,
-        left: Responsive.hPadding(context),
-        right: Responsive.hPadding(context),
+        left: Responsive.hPadding(context, maxWidth: _pageMaxWidth),
+        right: Responsive.hPadding(context, maxWidth: _pageMaxWidth),
       ),
       color: const Color(0xFF1A1A1A),
-      child: Responsive.wrap(
+      child: _pageWrap(
         Column(
           children: [
             Wrap(
@@ -732,13 +1170,30 @@ class LandingScreen extends ConsumerWidget {
                   children: [
                     Row(
                       children: [
-                        Image.asset("assets/app_logo.png", height: 30, errorBuilder: (c,e,s) => const Icon(Icons.church, color: Colors.white)),
+                        Image.asset(
+                          "assets/app_logo.png",
+                          height: 30,
+                          errorBuilder: (c, e, s) =>
+                              const Icon(Icons.church, color: Colors.white),
+                        ),
                         const SizedBox(width: 10),
-                        Text("Church On App", style: GoogleFonts.plusJakartaSans(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold)),
+                        Text(
+                          "Church On App",
+                          style: GoogleFonts.plusJakartaSans(
+                            color: Colors.white,
+                            fontSize: 24,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
                       ],
                     ),
                     const SizedBox(height: 10),
-                    Text("Connecting Churches Through Technology.", style: TextStyle(color: Colors.white.withValues(alpha: 0.4))),
+                    Text(
+                      "Connecting Churches Through Technology.",
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.4),
+                      ),
+                    ),
                     const SizedBox(height: 25),
                     _footerContact(Icons.phone, "+260 968 551 110"),
                     _footerContact(Icons.mail, "hello@churchonapp.com"),
@@ -753,33 +1208,80 @@ class LandingScreen extends ConsumerWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         _footerHeading("Features"),
-                        _footerLink("Sermons & Teachings", onTap: () => context.push('/sermons')),
-                        _footerLink("Events & Calendars", onTap: () => context.push('/events')),
-                        _footerLink("Klips", onTap: () => context.push('/kingdom-klips')),
-                        _footerLink("Bible Quiz", onTap: () => context.push('/quiz')),
-                        _footerLink("Carpso Ride", onTap: () => context.push('/ride')),
-                        _footerLink("Jobs Portal", onTap: () => context.push('/jobs')),
+                        _footerLink(
+                          "Sermons & Teachings",
+                          onTap: () => context.push('/sermons'),
+                        ),
+                        _footerLink(
+                          "Events & Calendars",
+                          onTap: () => context.push('/events'),
+                        ),
+                        _footerLink(
+                          "Klips",
+                          onTap: () => context.push('/kingdom-klips'),
+                        ),
+                        _footerLink(
+                          "Bible Quiz",
+                          onTap: () => context.push('/quiz'),
+                        ),
+                        _footerLink(
+                          "Carpso Ride",
+                          onTap: () => context.push('/ride'),
+                        ),
+                        _footerLink(
+                          "Jobs Portal",
+                          onTap: () => context.push('/jobs'),
+                        ),
                       ],
                     ),
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         _footerHeading("Resources"),
-                        _footerLink("Download Android App", onTap: () async {
-                          final url = Uri.parse(
-                              'https://pub-21d3ac216bf140caa31c8dbd2241eb61.r2.dev/builds/latest/ChurchOnApp.apk');
-                          if (await canLaunchUrl(url)) {
-                            await launchUrl(url, mode: LaunchMode.externalApplication);
-                          }
-                        }),
-                        _footerLink("Privacy Policy", onTap: () => context.push('/privacy')),
-                        _footerLink("Terms of Service", onTap: () => context.push('/terms')),
-                        _footerLink("About Us", onTap: () => context.push('/about')),
-                        _footerLink("Support", onTap: () => context.push('/support')),
-                        _footerLink("Contact Us", onTap: () async {
-                          final url = Uri.parse("mailto:hello@churchonapp.com");
-                          if (await canLaunchUrl(url)) await launchUrl(url, mode: LaunchMode.inAppWebView);
-                        }),
+                        _footerLink(
+                          "Download Android App",
+                          onTap: () async {
+                            final url = Uri.parse(
+                              'https://pub-21d3ac216bf140caa31c8dbd2241eb61.r2.dev/builds/latest/ChurchOnApp.apk',
+                            );
+                            if (await canLaunchUrl(url)) {
+                              await launchUrl(
+                                url,
+                                mode: LaunchMode.externalApplication,
+                              );
+                            }
+                          },
+                        ),
+                        _footerLink(
+                          "Privacy Policy",
+                          onTap: () => context.push('/privacy'),
+                        ),
+                        _footerLink(
+                          "Terms of Service",
+                          onTap: () => context.push('/terms'),
+                        ),
+                        _footerLink(
+                          "About Us",
+                          onTap: () => context.push('/about'),
+                        ),
+                        _footerLink(
+                          "Support",
+                          onTap: () => context.push('/support'),
+                        ),
+                        _footerLink(
+                          "Contact Us",
+                          onTap: () async {
+                            final url = Uri.parse(
+                              "mailto:hello@churchonapp.com",
+                            );
+                            if (await canLaunchUrl(url)) {
+                              await launchUrl(
+                                url,
+                                mode: LaunchMode.inAppWebView,
+                              );
+                            }
+                          },
+                        ),
                       ],
                     ),
                   ],
@@ -791,13 +1293,22 @@ class LandingScreen extends ConsumerWidget {
               child: TextButton.icon(
                 onPressed: () => _showExpansionDialog(context),
                 icon: const Icon(Icons.add_location_alt, color: Colors.amber),
-                label: const Text("Tell us which church to add next", style: TextStyle(color: Colors.white)),
+                label: const Text(
+                  "Tell us which church to add next",
+                  style: TextStyle(color: Colors.white),
+                ),
               ),
             ),
             const SizedBox(height: 40),
             const Divider(color: Colors.white12),
             const SizedBox(height: 20),
-            Text("© 2026 Church On App Global. Powered by Carpso Solutions.", style: TextStyle(color: Colors.white.withValues(alpha: 0.3), fontSize: 12)),
+            Text(
+              "© 2026 Church On App Global. Powered by Carpso Solutions.",
+              style: TextStyle(
+                color: Colors.white.withValues(alpha: 0.3),
+                fontSize: 12,
+              ),
+            ),
           ],
         ),
       ),
@@ -820,7 +1331,15 @@ class LandingScreen extends ConsumerWidget {
   Widget _footerHeading(String text) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 15),
-      child: Text(text, style: const TextStyle(color: Colors.amber, fontSize: 13, fontWeight: FontWeight.bold, letterSpacing: 1.5)),
+      child: Text(
+        text,
+        style: const TextStyle(
+          color: Colors.amber,
+          fontSize: 13,
+          fontWeight: FontWeight.bold,
+          letterSpacing: 1.5,
+        ),
+      ),
     );
   }
 
@@ -829,26 +1348,59 @@ class LandingScreen extends ConsumerWidget {
       padding: const EdgeInsets.only(bottom: 10),
       child: GestureDetector(
         onTap: onTap,
-        child: Text(text, style: const TextStyle(color: Colors.white60, fontSize: 13)),
+        child: Text(
+          text,
+          style: const TextStyle(color: Colors.white60, fontSize: 13),
+        ),
       ),
     );
   }
 
-  Widget _buildSmallButton(String text, VoidCallback onTap, {bool isPrimary = false}) {
+  Widget _buildSmallButton(
+    String text,
+    VoidCallback onTap, {
+    bool isPrimary = false,
+  }) {
+    const radius = BorderRadius.all(Radius.circular(12));
+    const padding = EdgeInsets.symmetric(horizontal: 20, vertical: 15);
+    const textStyle = TextStyle(fontWeight: FontWeight.bold);
+
+    // Transparent ElevatedButtons looked like plain, misaligned text links on
+    // the website. Give secondary actions a real, consistent button boundary
+    // and keep ONE yellow primary action (Register Church).
+    if (!isPrimary) {
+      return OutlinedButton(
+        onPressed: onTap,
+        style: OutlinedButton.styleFrom(
+          backgroundColor: Colors.white,
+          foregroundColor: Colors.black,
+          side: const BorderSide(color: Color(0xFFD8D8D8)),
+          minimumSize: const Size(0, 48),
+          shape: const RoundedRectangleBorder(borderRadius: radius),
+          padding: padding,
+        ),
+        child: Text(text, style: textStyle),
+      );
+    }
     return ElevatedButton(
       onPressed: onTap,
       style: ElevatedButton.styleFrom(
-        backgroundColor: isPrimary ? const Color(0xFFFFDA03) : Colors.transparent,
+        backgroundColor: const Color(0xFFFFDA03),
         foregroundColor: Colors.black,
         elevation: 0,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 15),
+        minimumSize: const Size(0, 48),
+        shape: const RoundedRectangleBorder(borderRadius: radius),
+        padding: padding,
       ),
-      child: Text(text, style: const TextStyle(fontWeight: FontWeight.bold)),
+      child: Text(text, style: textStyle),
     );
   }
 
-  Widget _buildBigButton(BuildContext context, String text, VoidCallback onTap) {
+  Widget _buildBigButton(
+    BuildContext context,
+    String text,
+    VoidCallback onTap,
+  ) {
     return ElevatedButton(
       onPressed: onTap,
       style: ElevatedButton.styleFrom(
@@ -861,7 +1413,11 @@ class LandingScreen extends ConsumerWidget {
     );
   }
 
-  Widget _buildOutlineBigButton(BuildContext context, String text, VoidCallback onTap) {
+  Widget _buildOutlineBigButton(
+    BuildContext context,
+    String text,
+    VoidCallback onTap,
+  ) {
     return OutlinedButton(
       onPressed: onTap,
       style: OutlinedButton.styleFrom(
@@ -882,19 +1438,28 @@ class LandingScreen extends ConsumerWidget {
           final churchCtrl = TextEditingController();
           final locCtrl = TextEditingController();
           return AlertDialog(
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(30)),
-            title: const Text("Join the Expansion", style: TextStyle(fontWeight: FontWeight.bold)),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(30),
+            ),
+            title: const Text(
+              "Join the Expansion",
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
             content: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Text("Don't see your church? Let us know and we'll prioritize bringing them online!"),
+                const Text(
+                  "Don't see your church? Let us know and we'll prioritize bringing them online!",
+                ),
                 const SizedBox(height: 20),
                 TextField(
                   controller: churchCtrl,
                   decoration: InputDecoration(
                     labelText: "Church Name",
                     prefixIcon: const Icon(Icons.church),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(15)),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(15),
+                    ),
                   ),
                 ),
                 const SizedBox(height: 15),
@@ -903,31 +1468,42 @@ class LandingScreen extends ConsumerWidget {
                   decoration: InputDecoration(
                     labelText: "Location (City/Country)",
                     prefixIcon: const Icon(Icons.map),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(15)),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(15),
+                    ),
                   ),
                 ),
               ],
             ),
             actions: [
-              TextButton(onPressed: () => Navigator.pop(context), child: const Text("Later")),
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text("Later"),
+              ),
               ElevatedButton(
                 onPressed: () async {
                   if (churchCtrl.text.isNotEmpty) {
-                    await ref.read(expansionServiceProvider).trackChurchInterest(
-                      churchName: churchCtrl.text,
-                      location: locCtrl.text,
-                    );
+                    await ref
+                        .read(expansionServiceProvider)
+                        .trackChurchInterest(
+                          churchName: churchCtrl.text,
+                          location: locCtrl.text,
+                        );
                     if (!context.mounted) return;
                     Navigator.pop(context);
                     ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text("Thanks! We've logged your interest.")),
+                      const SnackBar(
+                        content: Text("Thanks! We've logged your interest."),
+                      ),
                     );
                   }
                 },
                 style: ElevatedButton.styleFrom(
                   backgroundColor: Colors.black,
                   foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15)),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(15),
+                  ),
                 ),
                 child: const Text("Notify Me"),
               ),

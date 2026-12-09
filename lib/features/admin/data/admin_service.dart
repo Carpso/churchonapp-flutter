@@ -393,7 +393,7 @@ class AdminService {
         }).eq('id', insertRes['id']);
         return {'success': true, 'reference': data['reference'] ?? ''};
       } else {
-        throw Exception(data?['error'] ?? 'Lipila payout rejected');
+        throw Exception(data?['error'] ?? 'Lenco payout rejected');
       }
     } catch (e) {
       await _client.from('lenco_payouts').update({

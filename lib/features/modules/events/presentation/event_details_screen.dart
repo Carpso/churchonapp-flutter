@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons/lucide_icons.dart';
+import 'package:church_on_app/core/config/app_constants.dart';
 import 'package:church_on_app/core/widgets/app_image.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:share_plus/share_plus.dart';
@@ -88,7 +89,7 @@ class _EventDetailsScreenState extends ConsumerState<EventDetailsScreen> {
                 icon: const Icon(LucideIcons.share2), 
                 onPressed: () {
                   SharePlus.instance.share(ShareParams(
-                    text: "Join us at ${event['title'] ?? 'this event'}! Location: ${event['location'] ?? 'TBA'}, Date: ${event['date'] ?? 'TBA'}. Details: https://churchonapp.pages.dev/events/${event['id']}",
+                    text: "Join us at ${event['title'] ?? 'this event'}! Location: ${event['location'] ?? 'TBA'}, Date: ${event['date'] ?? 'TBA'}. Details: https://churchonapp.carpsosolutions.store/events/${event['id']}",
                     subject: event['title']?.toString() ?? 'Church On App Event',
                   ));
                 }
@@ -103,10 +104,29 @@ class _EventDetailsScreenState extends ConsumerState<EventDetailsScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                      decoration: BoxDecoration(color: Theme.of(context).primaryColor.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(8)),
-                      child: Text((event['type'] ?? 'Event').toUpperCase(), style: TextStyle(color: Theme.of(context).primaryColor, fontSize: 11, fontWeight: FontWeight.bold)),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                          decoration: BoxDecoration(color: Theme.of(context).primaryColor.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(8)),
+                          child: Text((event['type'] ?? 'Event').toUpperCase(), style: TextStyle(color: Theme.of(context).primaryColor, fontSize: 11, fontWeight: FontWeight.bold)),
+                        ),
+                        if (event['interchurch'] == true)
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                            decoration: BoxDecoration(color: AppConstants.sunflowerYellow.withValues(alpha: 0.2), borderRadius: BorderRadius.circular(8)),
+                            child: const Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(LucideIcons.globe, size: 11, color: Color(0xFF1F1B00)),
+                                SizedBox(width: 5),
+                                Text('INTERCHURCH', style: TextStyle(color: Color(0xFF1F1B00), fontSize: 11, fontWeight: FontWeight.w800)),
+                              ],
+                            ),
+                          ),
+                      ],
                     ),
                     const SizedBox(height: 15),
                     Text(event['title']?.toString() ?? 'Event', style: GoogleFonts.plusJakartaSans(fontSize: 28, fontWeight: FontWeight.w900, height: 1.2)),

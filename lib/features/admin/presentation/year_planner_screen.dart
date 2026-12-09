@@ -29,12 +29,11 @@ class _YearPlannerScreenState extends ConsumerState<YearPlannerScreen> {
     bool isAdmin = false;
     userProfileAsync.whenData((p) { isAdmin = p?.isAdminOrHigher ?? false; });
 
+    final theme = Theme.of(context);
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
+      backgroundColor: theme.scaffoldBackgroundColor,
       appBar: AppBar(
         title: Text("Yearly Program Planner", style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.bold)),
-        backgroundColor: Colors.white,
-        foregroundColor: Colors.black,
         elevation: 0,
         actions: [
           if (isAdmin)
@@ -50,6 +49,23 @@ class _YearPlannerScreenState extends ConsumerState<YearPlannerScreen> {
             .stream(primaryKey: ['id'])
             .eq('tenant_id', tenant.id),
         builder: (context, snapshot) {
+          if (snapshot.hasError) {
+            return Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(LucideIcons.alertCircle, size: 42, color: Colors.grey),
+                    const SizedBox(height: 12),
+                    const Text('Could not load yearly planner', style: TextStyle(fontWeight: FontWeight.w700)),
+                    const SizedBox(height: 8),
+                    Text('${snapshot.error}', textAlign: TextAlign.center, style: TextStyle(color: Colors.grey.shade600, fontSize: 12)),
+                  ],
+                ),
+              ),
+            );
+          }
           if (snapshot.connectionState == ConnectionState.waiting) {
             return const Center(child: CircularProgressIndicator());
           }
@@ -98,9 +114,9 @@ class _YearPlannerScreenState extends ConsumerState<YearPlannerScreen> {
       margin: const EdgeInsets.only(bottom: 15),
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: Theme.of(context).colorScheme.surface,
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: const Color(0xFFF1F5F9)),
+        border: Border.all(color: Theme.of(context).dividerColor.withValues(alpha: 0.12)),
       ),
       child: Row(
         children: [

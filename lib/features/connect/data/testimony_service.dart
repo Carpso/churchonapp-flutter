@@ -34,10 +34,12 @@ class Testimony {
       content: map['content'] ?? '',
       imageUrl: map['image_url'],
       praiseCount: map['praise_count'] ?? map['likes'] ?? 0,
-      praisedBy: map['praised_by'] != null 
-          ? List<String>.from(map['praised_by']) 
+      praisedBy: map['praised_by'] != null
+          ? List<String>.from(map['praised_by'])
           : <String>[],
-      createdAt: map['created_at'] != null ? DateTime.parse(map['created_at']) : DateTime.now(),
+      createdAt: map['created_at'] != null
+          ? DateTime.parse(map['created_at'])
+          : DateTime.now(),
     );
   }
 }
@@ -50,38 +52,49 @@ class TestimonyService {
   final Set<String> _localPraisedTestimonies = {};
 
   Stream<List<Testimony>> getTestimoniesStream() {
-    return _client
-        .from('testimonies')
-        .stream(primaryKey: ['id'])
-        .asyncMap((data) async {
-          // Enrich with live profile avatar when snapshot missing — profile
-          // photo first, then email/Google photo fallback (matches prayer wall).
-          final userIds = data.map((m) => m['user_id']?.toString()).whereType<String>().toSet().toList();
-          Map<String, Map<String, dynamic>> profiles = {};
-          if (userIds.isNotEmpty) {
-            try {
-              final res = await _client.from('profiles').select('id, full_name, avatar_url').inFilter('id', userIds);
-              for (final row in (res as List)) {
-                profiles[row['id']?.toString() ?? ''] = Map<String, dynamic>.from(row);
-              }
-            } catch (_) {}
+    return _client.from('testimonies').stream(primaryKey: ['id']).asyncMap((
+      data,
+    ) async {
+      // Enrich with live profile avatar when snapshot missing — profile
+      // photo first, then email/Google photo fallback (matches prayer wall).
+      final userIds = data
+          .map((m) => m['user_id']?.toString())
+          .whereType<String>()
+          .toSet()
+          .toList();
+      Map<String, Map<String, dynamic>> profiles = {};
+      if (userIds.isNotEmpty) {
+        try {
+          final res = await _client
+              .from('profiles')
+              .select('id, full_name, avatar_url')
+              .inFilter('id', userIds);
+          for (final row in (res as List)) {
+            profiles[row['id']?.toString() ?? ''] = Map<String, dynamic>.from(
+              row,
+            );
           }
-          return data.map((map) {
-            final enriched = Map<String, dynamic>.from(map);
-            final prof = profiles[map['user_id']?.toString() ?? ''];
-            if ((enriched['user_photo'] == null || (enriched['user_photo'] as String).isEmpty) && prof != null) {
-              final pa = prof['avatar_url']?.toString();
-              if (pa != null && pa.isNotEmpty) enriched['user_photo'] = pa;
-            }
-            if ((enriched['user_name'] == null || (enriched['user_name'] as String).isEmpty || enriched['user_name'] == 'Believer') &&
-                prof != null) {
-              final pn = prof['full_name']?.toString().trim();
-              if (pn != null && pn.isNotEmpty) enriched['user_name'] = pn;
-            }
-            return Testimony.fromMap(enriched);
-          }).toList()
-            ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
-        });
+        } catch (_) {}
+      }
+      return data.map((map) {
+        final enriched = Map<String, dynamic>.from(map);
+        final prof = profiles[map['user_id']?.toString() ?? ''];
+        if ((enriched['user_photo'] == null ||
+                (enriched['user_photo'] as String).isEmpty) &&
+            prof != null) {
+          final pa = prof['avatar_url']?.toString();
+          if (pa != null && pa.isNotEmpty) enriched['user_photo'] = pa;
+        }
+        // Live profile name wins over the name snapshot stored at post time,
+        // so a renamed member is shown correctly on older posts. Anonymous
+        // posts keep their marker.
+        if (enriched['user_name'] != 'Anonymous' && prof != null) {
+          final pn = prof['full_name']?.toString().trim();
+          if (pn != null && pn.isNotEmpty) enriched['user_name'] = pn;
+        }
+        return Testimony.fromMap(enriched);
+      }).toList()..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    });
   }
 
   Future<void> submitTestimony(String content, String? imageUrl) async {
@@ -106,9 +119,17 @@ class TestimonyService {
       resolvedName = '';
     }
     if (resolvedName.isEmpty) {
-      resolvedName = (user.userMetadata?['full_name'] ?? user.userMetadata?['name'] ?? 'Believer').toString();
+      resolvedName =
+          (user.userMetadata?['full_name'] ??
+                  user.userMetadata?['name'] ??
+                  'Believer')
+              .toString();
     }
-    resolvedAvatar ??= (user.userMetadata?['avatar_url'] ?? user.userMetadata?['picture'] ?? user.userMetadata?['avatar'])?.toString();
+    resolvedAvatar ??=
+        (user.userMetadata?['avatar_url'] ??
+                user.userMetadata?['picture'] ??
+                user.userMetadata?['avatar'])
+            ?.toString();
 
     try {
       // 1. Try to insert using new columns
@@ -145,28 +166,35 @@ class TestimonyService {
             .neq('id', user.id)
             .limit(200)
             .then((members) {
-          for (final m in (members as List)) {
-            final uid = m['id']?.toString();
-            if (uid == null) continue;
-            try {
-              _client.functions.invoke('push-notifications', body: {
-                'userId': uid,
-                'title': 'New Testimony',
-                'body': '$resolvedName shared a testimony.',
-                'type': 'testimony',
-              });
-            } catch (_) {}
-          }
-        });
+              for (final m in (members as List)) {
+                final uid = m['id']?.toString();
+                if (uid == null) continue;
+                try {
+                  _client.functions.invoke(
+                    'push-notifications',
+                    body: {
+                      'userId': uid,
+                      'title': 'New Testimony',
+                      'body': '$resolvedName shared a testimony.',
+                      'type': 'testimony',
+                    },
+                  );
+                } catch (_) {}
+              }
+            });
       } catch (_) {}
     }
   }
 
-  Future<void> praiseTestimony(String testimonyId, List<String> currentPraises) async {
+  Future<void> praiseTestimony(
+    String testimonyId,
+    List<String> currentPraises,
+  ) async {
     final user = _client.auth.currentUser;
     if (user == null) return;
 
-    if (currentPraises.contains(user.id) || _localPraisedTestimonies.contains(testimonyId)) {
+    if (currentPraises.contains(user.id) ||
+        _localPraisedTestimonies.contains(testimonyId)) {
       return;
     }
 
@@ -174,19 +202,29 @@ class TestimonyService {
 
     try {
       // 1. Try to update using new columns
-      await _client.from('testimonies').update({
-        'praise_count': currentPraises.length + 1,
-        'praised_by': [...currentPraises, user.id],
-      }).eq('id', testimonyId);
+      await _client
+          .from('testimonies')
+          .update({
+            'praise_count': currentPraises.length + 1,
+            'praised_by': [...currentPraises, user.id],
+          })
+          .eq('id', testimonyId);
     } catch (e) {
-      debugPrint('Praising testimony using new columns failed, falling back to likes: $e');
+      debugPrint(
+        'Praising testimony using new columns failed, falling back to likes: $e',
+      );
       // 2. Fallback: update likes column
       try {
-        final record = await _client.from('testimonies').select('likes').eq('id', testimonyId).single();
+        final record = await _client
+            .from('testimonies')
+            .select('likes')
+            .eq('id', testimonyId)
+            .single();
         final currentLikes = (record['likes'] as int?) ?? 0;
-        await _client.from('testimonies').update({
-          'likes': currentLikes + 1,
-        }).eq('id', testimonyId);
+        await _client
+            .from('testimonies')
+            .update({'likes': currentLikes + 1})
+            .eq('id', testimonyId);
       } catch (err) {
         debugPrint('Fallback to likes failed: $err');
       }
@@ -194,9 +232,10 @@ class TestimonyService {
   }
 }
 
-final testimonyServiceProvider = Provider((ref) => TestimonyService(Supabase.instance.client));
+final testimonyServiceProvider = Provider(
+  (ref) => TestimonyService(Supabase.instance.client),
+);
 
 final testimonyStreamProvider = StreamProvider<List<Testimony>>((ref) {
   return ref.watch(testimonyServiceProvider).getTestimoniesStream();
 });
-

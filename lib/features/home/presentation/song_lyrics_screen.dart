@@ -35,7 +35,7 @@ class SongLyricsScreen extends ConsumerWidget {
                   children: [
                     Icon(LucideIcons.music, color: Colors.orange),
                     SizedBox(width: 15),
-                    Text("Worship along with the COA family!", style: TextStyle(color: Colors.white, fontSize: 12)),
+                    Expanded(child: Text("Worship along with the COA family!", style: TextStyle(color: Colors.white, fontSize: 12))),
                   ],
                 ),
               ),
@@ -43,7 +43,25 @@ class SongLyricsScreen extends ConsumerWidget {
           ),
         ),
         loading: () => const Center(child: CircularProgressIndicator(color: Colors.orange)),
-        error: (e, s) => Center(child: Text("Offline: Load cached lyrics?", style: TextStyle(color: Colors.white))),
+        error: (e, s) => Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(LucideIcons.music2, color: Colors.white54, size: 40),
+                const SizedBox(height: 12),
+                const Text("Couldn't load lyrics right now.", style: TextStyle(color: Colors.white), textAlign: TextAlign.center),
+                const SizedBox(height: 12),
+                TextButton.icon(
+                  onPressed: () => ref.invalidate(currentLyricProvider),
+                  icon: const Icon(LucideIcons.refreshCw, color: Colors.orange),
+                  label: const Text('Retry', style: TextStyle(color: Colors.orange)),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

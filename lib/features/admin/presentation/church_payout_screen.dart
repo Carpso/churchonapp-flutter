@@ -143,7 +143,7 @@ class _ChurchPayoutScreenState extends ConsumerState<ChurchPayoutScreen> {
                         const _EmptyNote(
                           icon: LucideIcons.inbox,
                           text: 'No churches with a withdrawable giving balance yet.\n'
-                              'Collections appear here after they are confirmed by the Lipila webhook.',
+                              'Collections appear here after they are confirmed by the payment webhook.',
                         )
                       else
                         ..._balances.map((b) => _balanceCard(theme, b)),

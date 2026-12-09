@@ -10,7 +10,7 @@ import 'package:church_on_app/core/providers/auth_provider.dart';
 import 'package:church_on_app/core/services/tenant_service.dart';
 import 'package:church_on_app/core/widgets/premium_toast.dart';
 import 'package:church_on_app/features/finance/data/finance_service.dart';
-import 'package:church_on_app/features/give/presentation/lipila_payment_gateway.dart';
+import 'package:church_on_app/features/finance/presentation/lipila_payment_gateway.dart';
 import 'widgets/progress_card.dart';
 
 class ContributeScreen extends ConsumerStatefulWidget {
@@ -436,7 +436,7 @@ class _ContributeScreenState extends ConsumerState<ContributeScreen> with Single
                 child: ElevatedButton.icon(
                   onPressed: () {
                     SharePlus.instance.share(ShareParams(
-                      text: 'I just contributed ${_venture!.currency} ${(_selectedAmount ?? 0).toStringAsFixed(0)} to ${_venture!.title}! Support this cause too: https://churchonapp.pages.dev/fundraising/${_venture!.id}',
+                      text: 'I just contributed ${_venture!.currency} ${(_selectedAmount ?? 0).toStringAsFixed(0)} to ${_venture!.title}! Support this cause too: https://churchonapp.carpsosolutions.store/fundraising/${_venture!.id}',
                       subject: 'Support ${_venture!.title}',
                     ));
                   },

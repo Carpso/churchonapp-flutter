@@ -27,10 +27,10 @@ class _SubscriptionPricingScreenState extends ConsumerState<SubscriptionPricingS
 
   final _feeFields = [
     {'key': 'coa_fee_percent', 'label': 'COA Fee % (e.g. 0.01 = 1%)', 'default': '0.01'},
-    {'key': 'momo_fee_percent', 'label': 'MoMo Lipila Fee % (e.g. 0.025 = 2.5%)', 'default': '0.025'},
-    {'key': 'card_fee_percent', 'label': 'Card Lipila Fee % (e.g. 0.025 = 2.5%)', 'default': '0.025'},
+    {'key': 'momo_fee_percent', 'label': 'MoMo Lenco Fee % (e.g. 0.025 = 2.5%)', 'default': '0.025'},
+    {'key': 'card_fee_percent', 'label': 'Card Lenco Fee % (e.g. 0.025 = 2.5%)', 'default': '0.025'},
     {'key': 'business_cut_percent', 'label': 'Business Cut % (e.g. 0.10 = 10%)', 'default': '0.10'},
-    {'key': 'lipila_disbursement_fee_percent', 'label': 'Lipila Disbursement Fee % (e.g. 0.015 = 1.5%)', 'default': '0.015'},
+    {'key': 'lipila_disbursement_fee_percent', 'label': 'Lenco Disbursement Fee % (e.g. 0.015 = 1.5%)', 'default': '0.015'},
     {'key': 'coa_payout_fee_percent', 'label': 'COA Payout Fee % (e.g. 0.01 = 1%, min K3)', 'default': '0.01'},
     {'key': 'min_fee_kwacha', 'label': 'Min Platform Fee (K)', 'default': '3.0'},
   ];
@@ -200,10 +200,10 @@ class _SubscriptionPricingScreenState extends ConsumerState<SubscriptionPricingS
           const Text("Platform fees are remote-configurable. Changes take effect immediately for all users.", style: TextStyle(fontSize: 12, color: Colors.grey)),
           const SizedBox(height: 16),
           _buildField('coa_fee_percent', 'COA Fee % (e.g. 0.01 = 1%)'),
-          _buildField('momo_fee_percent', 'MoMo Lipila Fee % (e.g. 0.025 = 2.5%)'),
-          _buildField('card_fee_percent', 'Card Lipila Fee % (e.g. 0.025 = 2.5%)'),
+          _buildField('momo_fee_percent', 'MoMo Lenco Fee % (e.g. 0.025 = 2.5%)'),
+          _buildField('card_fee_percent', 'Card Lenco Fee % (e.g. 0.025 = 2.5%)'),
           _buildField('business_cut_percent', 'Business/Seller Cut % (e.g. 0.10 = 10%)'),
-          _buildField('lipila_disbursement_fee_percent', 'Lipila Disbursement Fee % (e.g. 0.015 = 1.5%)'),
+          _buildField('lipila_disbursement_fee_percent', 'Lenco Disbursement Fee % (e.g. 0.015 = 1.5%)'),
           _buildField('coa_payout_fee_percent', 'COA Payout Fee % (e.g. 0.01 = 1%, min K3)'),
           _buildField('min_fee_kwacha', 'Min Platform Fee (K)'),
           const SizedBox(height: 8),
@@ -219,7 +219,7 @@ class _SubscriptionPricingScreenState extends ConsumerState<SubscriptionPricingS
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    "Customer Platform Fee = COA Fee + Lipila Fee. Business Cut is deducted from sellers/drivers at payout. Churches are exempt from business cut.",
+                    "Customer Platform Fee = COA Fee + Lenco Fee. Business Cut is deducted from sellers/drivers at payout. Churches are exempt from business cut.",
                     style: const TextStyle(fontSize: 11, color: Color(0xFF7A5C00)),
                   ),
                 ),
@@ -263,7 +263,7 @@ class _SubscriptionPricingScreenState extends ConsumerState<SubscriptionPricingS
                 Text("Quiz Lease: ${_controllers['quiz_lease_fee_cc']?.text ?? '1500'} CC (buy CC with MoMo/card)"),
                 const Divider(height: 20),
                 Text("Onboarding: K${_controllers['onboarding_fee']?.text ?? '500'} (one-time, includes 30 days free Platinum)"),
-                Text("Platform fee: 1% COA + Lipila (1.5% MoMo / 2.5% Card, min K3)"),
+                Text("Platform fee: 1% COA + Lenco (1.5% MoMo / 2.5% Card, min K3)"),
               ],
             ),
           ),

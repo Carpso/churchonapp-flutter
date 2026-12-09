@@ -1,10 +1,12 @@
-import 'dart:typed_data';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:universal_io/io.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:file_picker/file_picker.dart';
 import '../../../core/services/r2_service.dart';
+import '../../../core/widgets/media_source_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:church_on_app/core/services/tenant_service.dart';
 import 'package:church_on_app/core/services/vod_upload_service.dart';
@@ -23,6 +25,25 @@ class _MediaUploadScreenState extends ConsumerState<MediaUploadScreen> {
   String _mediaType = 'video';
   Uint8List? _selectedBytes;
   String? _selectedName;
+
+  /// On-disk path of the picked file (mobile only; null on web where picks
+  /// are blob URLs). When present, uploads STREAM from disk instead of
+  /// buffering a whole sermon video in RAM.
+  String? _selectedPath;
+
+  /// URL mode: media already hosted elsewhere (YouTube/direct file/CDN) —
+  /// stored by reference, no R2/VOD upload. File mode streams to R2 (+ CF
+  /// Stream VOD for sermon video). Both modes preview before publishing.
+  bool _useUrl = false;
+  final _urlCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _titleController.dispose();
+    _speakerController.dispose();
+    _urlCtrl.dispose();
+    super.dispose();
+  }
   final _titleController = TextEditingController();
   final _speakerController = TextEditingController();
 
@@ -55,10 +76,14 @@ class _MediaUploadScreenState extends ConsumerState<MediaUploadScreen> {
         file = await picker.pickVideo(source: ImageSource.gallery);
       }
       if (file != null && mounted) {
-        final bytes = await file.readAsBytes();
+        // Keep the path on mobile so large sermon videos stream from disk
+        // (uploadVideoFile/uploadLargeFile) instead of readAsBytes() into RAM.
+        final path = (!kIsWeb && file.path.isNotEmpty) ? file.path : null;
+        final bytes = path == null ? await file.readAsBytes() : null;
         setState(() {
           _selectedBytes = bytes;
           _selectedName = file!.name;
+          _selectedPath = path;
         });
       }
     } catch (e) {
@@ -69,7 +94,37 @@ class _MediaUploadScreenState extends ConsumerState<MediaUploadScreen> {
   }
 
   Future<void> _startUpload() async {
-    if (_titleController.text.isEmpty || _selectedBytes == null) {
+    if (_useUrl) {
+      final u = _urlCtrl.text.trim();
+      final uri = Uri.tryParse(u);
+      if (u.isEmpty ||
+          uri == null ||
+          !(uri.scheme == 'http' || uri.scheme == 'https') ||
+          uri.host.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Paste a full http(s) media URL')),
+        );
+        return;
+      }
+      final kind = mediaKindForUrl(u);
+      final kindOk = switch (_mediaType) {
+        'image' => kind == MediaKind.image,
+        'audio' => kind == MediaKind.audio,
+        _ => kind == MediaKind.video,
+      };
+      if (!kindOk) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'That link does not look like ${_mediaType == 'image' ? 'an image' : _mediaType}. Pick a matching URL or switch to File mode.',
+            ),
+          ),
+        );
+        return;
+      }
+    }
+    if (_titleController.text.isEmpty ||
+        (!_useUrl && _selectedBytes == null && _selectedPath == null)) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Title and File are required")));
       return;
     }
@@ -126,14 +181,21 @@ class _MediaUploadScreenState extends ConsumerState<MediaUploadScreen> {
       int? cfDurationMinutes;
       final isSermonVideo = _targetFolder == 'sermons' && _mediaType == 'video';
 
-      if (isSermonVideo) {
+      if (isSermonVideo && !_useUrl) {
         setState(() => _progress = 0.35);
         try {
-          final vod = await ref.read(vodUploadServiceProvider).uploadVideo(
-                _selectedBytes!,
-                filename: fileName,
-                churchId: tenant?.id,
-              );
+          final vodService = ref.read(vodUploadServiceProvider);
+          final vod = _selectedPath != null
+              ? await vodService.uploadVideoFile(
+                  File(_selectedPath!),
+                  filename: fileName,
+                  churchId: tenant?.id,
+                )
+              : await vodService.uploadVideo(
+                  _selectedBytes!,
+                  filename: fileName,
+                  churchId: tenant?.id,
+                );
           if (vod != null && vod.hasPlayback) {
             publicUrl = vod.hlsUrl;
             cfVideoId = vod.uid;
@@ -148,16 +210,29 @@ class _MediaUploadScreenState extends ConsumerState<MediaUploadScreen> {
       }
 
       setState(() => _progress = 0.6);
-      final uploaded = await r2Service.uploadBytes(
-        _selectedBytes!,
-        "$_targetFolder/$fileName",
-        contentType: contentType,
-      );
-      if (uploaded != null) {
-        r2ArchiveUrl = uploaded;
-        if (publicUrl.isEmpty) publicUrl = uploaded;
-      } else if (publicUrl.isEmpty) {
-        throw Exception("Upload Failed");
+      if (_useUrl) {
+        // Already-hosted media: stored by reference (validated above).
+        // No R2 archive copy — the external host IS the master copy.
+        publicUrl = _urlCtrl.text.trim();
+      } else {
+        // Stream from disk on mobile (no whole-file RAM buffer, no 100MB clip
+        // guard); bytes path on web / when no path was captured.
+        final uploaded = _selectedPath != null
+            ? await r2Service.uploadLargeFile(
+                File(_selectedPath!),
+                "$_targetFolder/$fileName",
+              )
+            : await r2Service.uploadBytes(
+                _selectedBytes!,
+                "$_targetFolder/$fileName",
+                contentType: contentType,
+              );
+        if (uploaded != null) {
+          r2ArchiveUrl = uploaded;
+          if (publicUrl.isEmpty) publicUrl = uploaded;
+        } else if (publicUrl.isEmpty) {
+          throw Exception("Upload Failed");
+        }
       }
       setState(() => _progress = 0.85);
 
@@ -165,9 +240,25 @@ class _MediaUploadScreenState extends ConsumerState<MediaUploadScreen> {
       final churchId = tenant?.id;
 
       if (_targetFolder == 'klips') {
+        // Display name snapshot = the author's REAL profile name (the feed
+        // overlays live profile data, but the snapshot must never be the
+        // user's email address).
+        String? authorName;
+        if (user != null) {
+          try {
+            final prof = await client
+                .from('profiles')
+                .select('full_name')
+                .eq('id', user.id)
+                .maybeSingle();
+            authorName = prof?['full_name']?.toString();
+          } catch (e) {
+            debugPrint('Media Manager: author name lookup failed: $e');
+          }
+        }
         await client.from('klips').insert({
           'user_id': user?.id,
-          'user_name': user?.email,
+          'user_name': authorName ?? 'Member',
           'title': _titleController.text,
           'video_url': publicUrl,
           'speaker': _speakerController.text.isEmpty ? 'Member' : _speakerController.text,
@@ -285,11 +376,40 @@ class _MediaUploadScreenState extends ConsumerState<MediaUploadScreen> {
             _buildInputLabel("TARGET FOLDER"),
             _buildFolderSelector(),
 
-            const SizedBox(height: 40),
-            GestureDetector(
-              onTap: _pickFile,
-              child: _buildUploadZone(),
+            const SizedBox(height: 30),
+            _buildInputLabel("SOURCE"),
+            SegmentedButton<bool>(
+              segments: const [
+                ButtonSegment(
+                  value: false,
+                  icon: Icon(LucideIcons.upload, size: 15),
+                  label: Text('Upload file'),
+                ),
+                ButtonSegment(
+                  value: true,
+                  icon: Icon(LucideIcons.link, size: 15),
+                  label: Text('Paste URL'),
+                ),
+              ],
+              selected: {_useUrl},
+              onSelectionChanged: (s) => setState(() => _useUrl = s.first),
             ),
+            const SizedBox(height: 16),
+            if (_useUrl) ...[
+              _buildTextField(
+                _urlCtrl,
+                "https://… (direct MP4/MP3/image or YouTube link)",
+                onChanged: (_) => setState(() {}),
+              ),
+              if (_urlCtrl.text.trim().startsWith('http')) ...[
+                const SizedBox(height: 14),
+                MediaPreview(url: _urlCtrl.text.trim(), height: 170),
+              ],
+            ] else
+              GestureDetector(
+                onTap: _pickFile,
+                child: _buildUploadZone(),
+              ),
 
             const SizedBox(height: 50),
             if (_isUploading)
@@ -360,12 +480,17 @@ class _MediaUploadScreenState extends ConsumerState<MediaUploadScreen> {
     );
   }
 
-  Widget _buildTextField(TextEditingController controller, String hint) {
+  Widget _buildTextField(
+    TextEditingController controller,
+    String hint, {
+    ValueChanged<String>? onChanged,
+  }) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 20),
       decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20)),
       child: TextField(
         controller: controller,
+        onChanged: onChanged,
         decoration: InputDecoration(
           hintText: hint,
           border: InputBorder.none,
@@ -415,6 +540,7 @@ class _MediaUploadScreenState extends ConsumerState<MediaUploadScreen> {
 
   Widget _buildUploadZone() {
     final isImage = _mediaType == 'image';
+    final hasFile = _selectedBytes != null || _selectedPath != null;
     final displayName = _selectedName ?? '';
     return Container(
       width: double.infinity,
@@ -427,7 +553,7 @@ class _MediaUploadScreenState extends ConsumerState<MediaUploadScreen> {
       child: Column(
         children: [
           Icon(
-            _selectedBytes == null
+            !hasFile
                 ? (isImage
                     ? LucideIcons.image
                     : _mediaType == 'audio'
@@ -435,18 +561,18 @@ class _MediaUploadScreenState extends ConsumerState<MediaUploadScreen> {
                         : LucideIcons.fileVideo)
                 : LucideIcons.checkCircle,
             size: 50,
-            color: _selectedBytes == null ? Theme.of(context).primaryColor : Colors.green,
+            color: !hasFile ? Theme.of(context).primaryColor : Colors.green,
           ),
           const SizedBox(height: 20),
           const Text("TAP TO SELECT MEDIA", style: TextStyle(fontWeight: FontWeight.bold)),
           Text(
-            _selectedBytes != null
+            hasFile
                 ? displayName
                 : (isImage
-                    ? "Supports JPG, PNG"
+                    ? "Supports JPG, PNG, WebP, HEIC"
                     : _mediaType == 'audio'
-                        ? "Supports MP3, M4A, WAV"
-                        : "Supports MP4, MKV"),
+                        ? "Supports MP3, M4A, WAV, OGG"
+                        : "Supports MP4, MOV, WebM"),
             style: const TextStyle(color: Colors.grey, fontSize: 11),
           ),
         ],

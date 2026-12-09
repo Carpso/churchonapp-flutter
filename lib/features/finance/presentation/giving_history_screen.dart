@@ -21,7 +21,9 @@ class GivingHistoryScreen extends ConsumerWidget {
         data: (transactions) {
           final currentYear = DateTime.now().year;
           final annualTotal = transactions
-              .where((t) => t.createdAt.year == currentYear)
+              .where((t) =>
+                  t.createdAt.year == currentYear &&
+                  t.status == 'completed')
               .fold(0.0, (sum, t) => sum + t.amount);
 
           return RefreshIndicator(

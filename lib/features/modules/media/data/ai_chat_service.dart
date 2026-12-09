@@ -209,13 +209,13 @@ static const _fallbackResponses = [
   }
 
   /// Re-fetches the last assistant message for regeneration.
-  /// Does NOT duplicate the user message — it reuses the last user row.
+  /// Does NOT duplicate the user message - it reuses the last user row.
   Stream<String> regenerateStreaming(
     String sessionId, {
     Map<String, dynamic>? options,
     String? system,
   }) async* {
-    // Find and delete the last assistant message
+    // Find the last assistant message (delete only after a successful regen).
     final lastMsg = await _client
         .from('ai_chat_messages')
         .select('id, content')
@@ -224,10 +224,6 @@ static const _fallbackResponses = [
         .order('created_at', ascending: false)
         .limit(1)
         .maybeSingle();
-
-    if (lastMsg != null) {
-      await _client.from('ai_chat_messages').delete().eq('id', lastMsg['id']);
-    }
 
     // Find the last user message to regenerate from
     final lastUserMsg = await _client
@@ -241,9 +237,18 @@ static const _fallbackResponses = [
 
     if (lastUserMsg == null) return;
 
-    // Re-send using the streaming pipeline without re-inserting the user row
+    // Re-send using the streaming pipeline without re-inserting the user row.
+    // If this throws, keep the previous assistant message.
     yield* _send(sessionId, lastUserMsg['content'] as String,
         insertUserMessage: false, options: options, system: system);
+
+    if (lastMsg != null) {
+      try {
+        await _client.from('ai_chat_messages').delete().eq('id', lastMsg['id']);
+      } catch (e) {
+        debugPrint('[Kael] regenerate cleanup failed: $e');
+      }
+    }
   }
 
   Stream<String> _send(
@@ -301,18 +306,39 @@ static const _fallbackResponses = [
       if (fullResponse.startsWith(_errorPrefix)) isError = true;
     } catch (e) {
       debugPrint('[Kael] request failed: $e');
-      fullResponse = '$_errorPrefix: $e';
       isError = true;
-      yield fullResponse;
+      if (fullResponse.trim().isEmpty) {
+        throw Exception(e.toString());
+      }
+      // Keep partial content already yielded; surface the failure so UI can
+      // preserve it instead of silently dropping the unsaved response.
+      throw Exception('Kael response interrupted: $e');
     }
 
-    // Save the clean assistant response to DB (never persist error text)
+    // Save the clean assistant response to DB (never persist error text).
+    // Retry transient save failures so a completed answer isn't lost.
     if (!isError && fullResponse.trim().isNotEmpty) {
-      await _client.from('ai_chat_messages').insert({
-        'session_id': sessionId,
-        'role': 'assistant',
-        'content': fullResponse.trim(),
-      });
+      Object? saveError;
+      for (var attempt = 0; attempt < 3; attempt++) {
+        try {
+          await _client.from('ai_chat_messages').insert({
+            'session_id': sessionId,
+            'role': 'assistant',
+            'content': fullResponse.trim(),
+          });
+          saveError = null;
+          break;
+        } catch (e) {
+          saveError = e;
+          if (attempt < 2) {
+            await Future.delayed(Duration(milliseconds: 500 * (attempt + 1)));
+          }
+        }
+      }
+      if (saveError != null) {
+        debugPrint('[Kael] failed to persist assistant message: $saveError');
+        throw Exception('Kael response was generated but could not be saved. Please try again.');
+      }
     }
   }
 

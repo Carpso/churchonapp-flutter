@@ -4,6 +4,7 @@ import 'package:lucide_icons/lucide_icons.dart';
 import '../data/job_model.dart';
 import '../data/jobs_service.dart';
 import 'package:church_on_app/core/providers/auth_provider.dart';
+import 'package:church_on_app/core/widgets/kael_explain_sheet.dart';
 import 'package:go_router/go_router.dart';
 
 class PostJobScreen extends ConsumerStatefulWidget {
@@ -87,6 +88,21 @@ class _PostJobScreenState extends ConsumerState<PostJobScreen> {
             const SizedBox(height: 15),
             _buildTextField("Contact Email / Phone", _contactCtrl, LucideIcons.mail),
             const SizedBox(height: 15),
+            KaelDraftButton(
+              title: 'Kael AI job description',
+              prompt:
+                  'Write a professional, welcoming job description for a church or ministry role'
+                  '${_titleCtrl.text.trim().isEmpty ? '' : ' titled "${_titleCtrl.text.trim()}"'}'
+                  '${_companyCtrl.text.trim().isEmpty ? '' : ' at ${_companyCtrl.text.trim()}'}'
+                  ' in ${_jobType.toLowerCase()} capacity. '
+                  'Under 600 characters: a 1-line summary, 3-4 responsibilities as short lines, '
+                  'and who should apply. Plain text only, no markdown, no preamble.',
+              onInsert: (text) {
+                _descCtrl.text = text;
+                setState(() {});
+              },
+            ),
+            const SizedBox(height: 6),
             TextField(
               controller: _descCtrl,
               maxLines: 5,
