@@ -349,6 +349,21 @@ delivered minutes. Worst realistic trial abuse: 60 min × ~20 viewers =
 1,200 delivered min ≈ $1.20 per church. Paid caps (default 480 min/week)
 bound the tail; COA top-ups are explicit, ledgered decisions.
 
+> **⚠️ STORAGE QUOTA EXHAUSTED (found 2026-12-09, owner action required):**
+> Cloudflare Stream answers `10011 Storage capacity exceeded` on
+> `create_upload_url` even with ZERO videos on the account — the prepaid
+> storage-minutes balance itself is depleted. Until more storage minutes are
+> purchased (Cloudflare dashboard → Stream → purchase storage capacity):
+> sermon VOD uploads fall back to R2-only playback (graceful by design), and
+> RTMPS recordings cannot be stored by Cloudflare (phone local-recording →
+> R2 replay path is unaffected and proven). The 6 orphaned September test
+> uploads squatting the account were pruned via the new staff actions.
+> **Storage hygiene (built 2026-12-09):** Edge actions `storage_inventory`
+> (staff) and `prune_storage` (staff/cron secret; `dry_run` supported) —
+> deletes archived sermon CF copies older than 90d (playback falls back to
+> the R2 master) and orphan videos older than 7d. Run monthly; buy storage
+> minutes before the balance hits zero, not after.
+
 ---
 
 ## 9. Tenant identity, provisioning and detection (20261270)

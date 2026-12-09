@@ -358,6 +358,49 @@ serve(async (req) => {
           });
         }
         return await deleteVideo(params, corsHeaders);
+      case "storage_inventory": {
+        // Staff-only storage inventory (2026-12-09): the account hit its
+        // prepaid storage quota (CF 10011) from undeleted test/orphan
+        // videos, silently breaking VOD uploads + live recordings.
+        const isStaff = isService ||
+          ["superadmin", "coa_employee"].includes(profile?.role ?? "");
+        if (!isStaff) {
+          return new Response(JSON.stringify({ error: "Staff only" }), {
+            status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" },
+          });
+        }
+        const videos = await listAllVideos();
+        return new Response(
+          JSON.stringify({
+            success: true,
+            count: videos.length,
+            total_duration_seconds: videos.reduce((s: number, v: any) => s + (v.duration ?? 0), 0),
+            videos: videos.map((v: any) => ({
+              uid: v.uid,
+              name: v.meta?.name ?? v.name ?? null,
+              created: v.created ?? null,
+              duration: v.duration ?? 0,
+              ready: v.readyToStream === true,
+              church_id: v.meta?.church_id ?? null,
+            })),
+          }),
+          { headers: { ...corsHeaders, "Content-Type": "application/json" } },
+        );
+      }
+      case "prune_storage": {
+        // Staff/cron storage hygiene: delete (a) archived sermon copies whose
+        // R2 master exists and are older than the cutoff (playback falls
+        // back to R2 automatically), and (b) orphan videos (no sermon, no
+        // live_streams link) older than 7 days. dry_run=true reports only.
+        const isStaff = isService ||
+          ["superadmin", "coa_employee"].includes(profile?.role ?? "");
+        if (!isStaff) {
+          return new Response(JSON.stringify({ error: "Staff only" }), {
+            status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" },
+          });
+        }
+        return await pruneStorage(supabaseAuth, params ?? {}, corsHeaders);
+      }
       case "create_upload_url": {
         // VOD (sermon) upload via Cloudflare Stream Direct Creator Upload. The
         // client PUTs the file straight to Cloudflare, which transcodes it into
@@ -1179,6 +1222,114 @@ async function deleteVideo(params: any, corsHeaders: Record<string, string>) {
   return new Response(
     JSON.stringify(data),
     { headers: { ...corsHeaders, "Content-Type": "application/json" } }
+  );
+}
+
+// ── Storage inventory + prune (2026-12-09) ──────────────────────────────────
+// The account's prepaid storage minutes are finite; undeleted test/orphan
+// videos exhausted them (CF error 10011), which silently broke VOD uploads
+// and live-recording storage. Sermon VODs keep their CF copy as the playback
+// layer and an R2 master as archive — once archived, the CF copy can be
+// pruned and playback falls back to R2 (player candidate chain).
+async function listAllVideos(): Promise<any[]> {
+  const all: any[] = [];
+  for (let page = 1; page <= 20; page++) {
+    const response = await fetch(
+      `https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/stream?per_page=100&page=${page}`,
+      { headers: { Authorization: `Bearer ${CLOUDFLARE_API_TOKEN}` } },
+    );
+    const data = await response.json();
+    if (!data.success) {
+      throw new Error(data.errors?.[0]?.message ?? "Failed to list videos");
+    }
+    const results = data.result ?? [];
+    all.push(...results);
+    if (results.length < 100) break;
+  }
+  return all;
+}
+
+async function pruneStorage(supabase: any, params: any, corsHeaders: Record<string, string>) {
+  const dryRun = params?.dry_run === true;
+  const archivedCutoffDays = Number(params?.older_than_days ?? 90);
+  const now = Date.now();
+  const archivedCutoff = now - archivedCutoffDays * 86400000;
+  const orphanCutoff = now - 7 * 86400000;
+
+  const videos = await listAllVideos();
+
+  const { data: sermonRows } = await supabase
+    .from("sermons")
+    .select("cloudflare_video_id, archive_url")
+    .not("cloudflare_video_id", "is", null)
+    .limit(1000);
+  const archivedByUid = new Map<string, boolean>();
+  for (const r of sermonRows ?? []) {
+    if (r.cloudflare_video_id) {
+      archivedByUid.set(r.cloudflare_video_id, !!(r.archive_url && String(r.archive_url).trim() !== ""));
+    }
+  }
+
+  const { data: liveRows } = await supabase
+    .from("live_streams")
+    .select("cloudflare_video_id, cloudflare_stream_id")
+    .not("cloudflare_video_id", "is", null)
+    .limit(1000);
+  const liveVideoIds = new Set<string>();
+  for (const r of liveRows ?? []) {
+    if (r.cloudflare_video_id) liveVideoIds.add(r.cloudflare_video_id);
+  }
+
+  let prunedArchived = 0;
+  let prunedOrphans = 0;
+  let kept = 0;
+  const errors: string[] = [];
+
+  for (const v of videos) {
+    const uid = v.uid as string;
+    const createdMs = v.created ? Date.parse(v.created) : NaN;
+    const isArchivedSermon = archivedByUid.get(uid) === true;
+    const isOrphan = !archivedByUid.has(uid) && !liveVideoIds.has(uid);
+    let action: "archived" | "orphan" | null = null;
+    if (isArchivedSermon && createdMs < archivedCutoff) action = "archived";
+    else if (isOrphan && createdMs < orphanCutoff) action = "orphan";
+    if (!action) {
+      kept++;
+      continue;
+    }
+    if (dryRun) {
+      if (action === "archived") prunedArchived++; else prunedOrphans++;
+      continue;
+    }
+    try {
+      const del = await fetch(
+        `https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/stream/${uid}`,
+        { method: "DELETE", headers: { Authorization: `Bearer ${CLOUDFLARE_API_TOKEN}` } },
+      );
+      if (!del.ok) {
+        const ej = await del.json().catch(() => ({}));
+        errors.push(`${uid}: ${ej.errors?.[0]?.message ?? del.status}`);
+        kept++;
+        continue;
+      }
+      if (action === "archived") prunedArchived++; else prunedOrphans++;
+    } catch (e) {
+      errors.push(`${uid}: ${(e as Error).message}`);
+      kept++;
+    }
+  }
+
+  return new Response(
+    JSON.stringify({
+      success: true,
+      dry_run: dryRun,
+      scanned: videos.length,
+      pruned_archived: prunedArchived,
+      pruned_orphans: prunedOrphans,
+      kept,
+      errors: errors.slice(0, 20),
+    }),
+    { headers: { ...corsHeaders, "Content-Type": "application/json" } },
   );
 }
 
