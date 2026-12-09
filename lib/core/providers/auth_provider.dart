@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../config/env.dart';
+import '../services/fresh_auth_header.dart';
 import '../services/tenant_service.dart';
 
 class AuthState {
@@ -29,6 +30,8 @@ class AuthState {
 class AuthNotifier extends Notifier<AuthState> {
   SupabaseClient get _client => Supabase.instance.client;
 
+  bool _recoveringSession = false;
+
   /// Redirect target for OAuth flows.
   /// Web uses the current origin so localhost, pages.dev and custom domains
   /// all round-trip correctly (the origin must be allowed in Supabase Auth).
@@ -52,6 +55,30 @@ class AuthNotifier extends Notifier<AuthState> {
         // On web, ignore null-session events during the initial restore window
         // so a late-arriving INITIAL_SESSION (with null) doesn't log the user out.
         if (kIsWeb && data.session == null && state.isLoading) {
+          return;
+        }
+        // Mid-session loss (typically a rate-limited token refresh, 429):
+        // do NOT instantly drop the signed-in user — that cascades into
+        // profile loss + 401s on every surface ("Member…" names, empty
+        // marketplace). Keep the user, mark loading, attempt ONE deduped
+        // recovery refresh; only clear the user if it truly fails.
+        if (data.session == null && state.user != null && !state.isLoading) {
+          if (_recoveringSession) return;
+          _recoveringSession = true;
+          state = state.copyWith(isLoading: true);
+          Future(() async {
+            try {
+              await FreshAuthHeader.refreshNow(client);
+            } catch (e) {
+              debugPrint('Session recovery refresh failed: $e');
+            }
+            _recoveringSession = false;
+            if (client.auth.currentSession == null) {
+              state = AuthState(user: null, isLoading: false);
+            } else if (state.isLoading) {
+              state = state.copyWith(isLoading: false);
+            }
+          });
           return;
         }
         state = state.copyWith(

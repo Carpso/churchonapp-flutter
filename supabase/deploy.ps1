@@ -422,7 +422,8 @@ $migrations = @(
   "20261285_marketplace_order_atomic.sql",
  "20261286_revoke_anon_execute_secdef.sql",
   "20261287_staff_moderate_social_posts.sql",
-  "20261288_streaming_governance.sql"
+  "20261288_streaming_governance.sql",
+  "20261289_fix_stream_notification_trigger.sql"
 )
 
 

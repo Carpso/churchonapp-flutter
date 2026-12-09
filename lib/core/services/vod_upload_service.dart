@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:universal_io/io.dart';
 
+import 'fresh_auth_header.dart';
 import 'supabase_service.dart';
 
 /// Result of a Cloudflare Stream VOD upload.
@@ -31,26 +32,10 @@ class VodUploadService {
   final SupabaseClient _client;
   VodUploadService(this._client);
 
-  /// Fresh bearer header for Edge invokes. A synchronously-read
-  /// `currentSession.accessToken` can be expired (restored session, refresh
-  /// not yet run) → the function 401s a fully signed-in user. Refresh first
-  /// when expired (same fix as UnifiedStreamService, 2026-12-09).
-  Future<Map<String, String>?> _authHeaders() async {
-    var session = _client.auth.currentSession;
-    if (session == null) return null;
-    if (session.isExpired) {
-      try {
-        await _client.auth.refreshSession();
-      } catch (e) {
-        debugPrint('VOD: session refresh failed: $e');
-      }
-      session = _client.auth.currentSession;
-      if (session == null) return null;
-    }
-    final token = session.accessToken;
-    if (token.isEmpty) return null;
-    return {'Authorization': 'Bearer $token'};
-  }
+  /// Fresh bearer header for Edge invokes — deduped/throttled refresh via
+  /// the shared helper (per-call refreshes raced the refresh rate limit).
+  Future<Map<String, String>?> _authHeaders() =>
+      FreshAuthHeader.headers(_client);
 
   Future<({String uploadURL, String uid})?> _createUpload(
     String filename,

@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/providers/auth_provider.dart';
 import '../../../core/services/supabase_service.dart';
 
 String _resolveSocialName(dynamic profiles, dynamic userId) {
@@ -605,6 +606,11 @@ final socialFilterProvider =
 
 /// Posts provider with realtime updates
 final socialPostsProvider = StreamProvider<List<SocialPost>>((ref) async* {
+  // Restart the stream (and its name enrichment) when the signed-in user
+  // changes — including session recovery after a lost/expired token — so
+  // posts re-resolve real names instead of staying on "Member…" placeholders
+  // fetched while unauthenticated (2026-12-09).
+  ref.watch(authProvider.select((a) => a.user?.id));
   final service = ref.watch(socialServiceProvider);
   final filter = ref.watch(socialFilterProvider);
   final client = Supabase.instance.client;

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'fresh_auth_header.dart';
 
 /// Unified streaming service for Church On App
 /// Cloudflare Stream (ingest + delivery) + R2 (recordings) + Supabase (metadata)
@@ -246,7 +247,9 @@ class UnifiedStreamService {
     // Gate check: ensure church is within limits
     final gate = await checkStreamGate(tenantId);
     if (!gate.allowed) {
-      throw StreamLimitException(gate.reason!);
+      throw StreamLimitException(
+        gate.reason ?? 'Streaming is not available for this church right now.',
+      );
     }
 
     final config = await getStreamingConfig(tenantId);
@@ -746,28 +749,11 @@ class UnifiedStreamService {
     );
   }
 
-  /// Belt-and-braces: attach the current access token explicitly — but only
-  /// after making sure it is FRESH. Reading `currentSession.accessToken`
-  /// synchronously can hand back an expired token (session restored from
-  /// storage, refresh not yet run); the Edge Function's `getUser(token)`
-  /// then 401s and the studio told a fully signed-in broadcaster/viewer to
-  /// "sign in again" (2026-12-09). Refresh first when expired.
-  Future<Map<String, String>?> _cloudflareHeaders() async {
-    var session = _client.auth.currentSession;
-    if (session == null) return null;
-    if (session.isExpired) {
-      try {
-        await _client.auth.refreshSession();
-      } catch (e) {
-        debugPrint('[Stream] session refresh before Edge call failed: $e');
-      }
-      session = _client.auth.currentSession;
-      if (session == null) return null;
-    }
-    final token = session.accessToken;
-    if (token.isEmpty) return null;
-    return {'Authorization': 'Bearer $token'};
-  }
+  /// Belt-and-braces: attach a FRESH access token explicitly (deduped +
+  /// throttled refresh — see FreshAuthHeader; per-call refreshes raced the
+  /// refresh-token rate limit and killed sessions, 2026-12-09).
+  Future<Map<String, String>?> _cloudflareHeaders() =>
+      FreshAuthHeader.headers(_client);
 }
 
 /// Streaming configuration for a church

@@ -176,8 +176,27 @@ void main() async {
     debugPrint('Services initialized successfully.');
 
     runApp(
-      const ProviderScope(
-        child: ChurchOnApp(),
+      UncontrolledProviderScope(
+        // Bounded retry policy (2026-12-09): the Riverpod default retries a
+        // failing provider up to 10× — against a dead/rate-limited session
+        // that became a 401+429 storm (every surface failing at once).
+        // Auth failures are NEVER auto-retried here (session recovery is the
+        // auth listener's job); everything else caps at 3 backoff retries.
+        container: ProviderContainer(
+          retry: (retryCount, error) {
+            final msg = error.toString().toLowerCase();
+            final isAuthError = error is AuthException ||
+                (error is PostgrestException &&
+                    (error.code == '401' || error.code == 'PGRST301')) ||
+                msg.contains('session missing') ||
+                msg.contains('"code":"401"') ||
+                msg.contains('401 (unauthorized)');
+            if (isAuthError) return null;
+            if (retryCount >= 3) return null;
+            return Duration(seconds: 1 << retryCount);
+          },
+        ),
+        child: const ChurchOnApp(),
       ),
     );
   }, (error, stack) {

@@ -1443,6 +1443,15 @@ class _LiveStreamStudioScreenState extends ConsumerState<LiveStreamStudioScreen>
 
   Future<bool> _startWhipIngest(String whipUrl) async {
     _whipError = null;
+    // Null-check crash guard (2026-12-09 log): if camera init failed or was
+    // torn down, there are no tracks to publish — fail soft to OBS/RTMP
+    // instead of throwing on `_localStream!`.
+    final localStream = _localStream;
+    if (localStream == null) {
+      debugPrint('WHIP ingest aborted: no local camera stream');
+      _whipError = 'Camera is not ready — allow camera access, then retry.';
+      return false;
+    }
     try {
       await _loadTurnCredentials();
 
@@ -1471,8 +1480,9 @@ class _LiveStreamStudioScreenState extends ConsumerState<LiveStreamStudioScreen>
         {'trickle': false},
       );
 
-      for (final track in _localStream!.getTracks()) {
-        _pc!.addTrack(track, _localStream!);
+      final pc = _pc!;
+      for (final track in localStream.getTracks()) {
+        pc.addTrack(track, localStream);
       }
 
       var candidates = 0;
