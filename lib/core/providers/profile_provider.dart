@@ -133,7 +133,34 @@ class UserProfile {
   ].contains(role);
   bool get isLeadershipTeam =>
       isAdminOrHigher || role == 'leader' || role == 'department_leader';
-  bool get canPostKlips => isLeadershipTeam || isEmployee;
+  /// Roles the `klips` INSERT policy allows — "Church leaders can create
+  /// klips" in `supabase/migrations/20261208_klips_is_audio_and_post_policy.sql`.
+  ///
+  /// Keep this list in sync with that policy: the UI gate must never hide the
+  /// composer from a role the server accepts (that mismatch meant
+  /// `worship_leader`, `praise_team_leader`, `treasurer`, `general_treasurer`,
+  /// `super_admin` and legacy `employee` accounts could not post at all).
+  static const Set<String> _klipPosterRoles = {
+    'superadmin',
+    'super_admin',
+    'coa_employee',
+    'employee',
+    'pastor',
+    'bishop',
+    'apostle',
+    'prophet',
+    'general_secretary',
+    'general_treasurer',
+    'treasurer',
+    'admin',
+    'leader',
+    'department_leader',
+    'worship_leader',
+    'praise_team_leader',
+  };
+
+  bool get canPostKlips =>
+      _klipPosterRoles.contains(role) || isLeadershipTeam || isEmployee;
   bool get isPraiseTeam =>
       role == 'praise_team_leader' ||
       role == 'worship_leader' ||

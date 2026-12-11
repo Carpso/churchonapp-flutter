@@ -490,8 +490,24 @@ final routerProvider = Provider<GoRouter>((ref) {
       final isMfaVerify = state.uri.path == '/two-factor-verify';
 
       // Enforce MFA enrollment for all signed-in users (covers password + OAuth).
+      //
+      // ⚠ NEVER `ref.watch()` INSIDE THIS REDIRECT. `redirect` is a closure
+      // owned by `routerProvider`, so a `watch` here registers the watched
+      // provider as a dependency OF THE ROUTER: every emission rebuilds
+      // `routerProvider`, which hands `MaterialApp.router` a BRAND-NEW
+      // `GoRouter`. A new router restarts at `initialLocation`, so the
+      // `StatefulShellRoute.indexedStack` is remounted on branch 0 — the
+      // "tap a bottom-nav tab and the app flickers back to Home" bug
+      // (reproduced 2026-12-11: one auth emission while sitting on /sermons
+      // created router build #3 and rendered HOME again).
+      //
+      // `ref.read` keeps the router identity stable for the whole session.
+      // The gate still re-evaluates when MFA state changes because
+      // `_RouterRefresh` already listens to `mfaEnrolledProvider` (line 300)
+      // and pings `GoRouter.refresh()` — which re-runs this redirect WITHOUT
+      // recreating the router.
       if (loggedIn) {
-        final mfaAsync = ref.watch(mfaEnrolledProvider);
+        final mfaAsync = ref.read(mfaEnrolledProvider);
         if (mfaAsync.hasValue && mfaAsync.value == false && !isMfaSetup && !isMfaVerify && !isResetPassword) {
           return '/two-factor-setup';
         }

@@ -1,8 +1,26 @@
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 
 class Env {
-  static String get supabaseUrl => dotenv.env['SUPABASE_URL'] ?? '';
-  static String get supabaseAnonKey => dotenv.env['SUPABASE_ANON_KEY'] ?? '';
+  /// Reads a key from the bundled `.env` WITHOUT ever throwing.
+  ///
+  /// `dotenv.env` throws `NotInitializedError` when `dotenv.load()` has not run
+  /// yet. That is not just a test concern: anything that reads `Env` before
+  /// `main()` finishes loading `.env` (an early error screen, a widget built by
+  /// a recovered route, or a unit/widget test) used to CRASH the widget that
+  /// touched it. `AppImage.initState` → `R2Service.resolveReadUrl` →
+  /// `Env.r2PublicDomain` is exactly how a single image tore down an entire
+  /// screen in tests (fixed 2026-12-11). Every getter must degrade to its
+  /// documented fallback instead.
+  static String? _get(String key) {
+    try {
+      return dotenv.env[key];
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static String get supabaseUrl => _get('SUPABASE_URL') ?? '';
+  static String get supabaseAnonKey => _get('SUPABASE_ANON_KEY') ?? '';
 
   /// True only when the bundled .env carries REAL Supabase credentials.
   ///
@@ -24,13 +42,13 @@ class Env {
   /// custom host is DEAD (DNS 000), and a build without a real `.env` must
   /// never fall back to it or the map hangs on its loading state forever.
   static String get mapsZambiaUrl =>
-      dotenv.env['MAPS_ZAMBIA_URL'] ??
+      _get('MAPS_ZAMBIA_URL') ??
       'https://maps.carpsosolutions.store/region-zm-zw-mw-mz.pmtiles';
 
   /// Optional second country archive. Skipped automatically when it equals
   /// [mapsZambiaUrl] (the current regional build covers Zimbabwe too).
   static String get mapsZimbabweUrl =>
-      dotenv.env['MAPS_ZIMBABWE_URL'] ??
+      _get('MAPS_ZIMBABWE_URL') ??
       'https://maps.carpsosolutions.store/region-zm-zw-mw-mz.pmtiles';
 
   /// Raw `MAPS_EXTRA_SOURCES` value: a JSON array of high-detail city archives
@@ -46,7 +64,7 @@ class Env {
   ///
   /// `bbox` is `[south, west, north, east]`. Build these with
   /// `scripts/map/build-city-tiles.ps1` (or `.sh`).
-    static String get mapsExtraSources => dotenv.env['MAPS_EXTRA_SOURCES'] ?? '';
+    static String get mapsExtraSources => _get('MAPS_EXTRA_SOURCES') ?? '';
 
     /// Raster basemap template, e.g.
     /// `https://maps.carpsosolutions.store/raster/{z}/{x}/{y}.png`.
@@ -60,10 +78,10 @@ class Env {
     /// HTTP 200 carrying a "403 Access blocked" tile, so the map appears to load
     /// while showing no roads or labels.
     static String get rasterBaseUrl =>
-        dotenv.env['MAPS_RASTER_BASE_URL'] ?? '';
+        _get('MAPS_RASTER_BASE_URL') ?? '';
   
   static String get r2PublicDomain =>
-      dotenv.env['R2_PUBLIC_DOMAIN'] ?? 'media.carpsosolutions.store';
+      _get('R2_PUBLIC_DOMAIN') ?? 'media.carpsosolutions.store';
 
   /// Turn-by-turn routing endpoint (OSRM-compatible).
   ///
@@ -71,12 +89,12 @@ class Env {
   /// SLA — point `OSRM_BASE_URL` at your own OSRM/Valhalla instance before the
   /// ride/delivery volume grows.
   static String get osrmBaseUrl =>
-      dotenv.env['OSRM_BASE_URL'] ?? 'https://router.project-osrm.org/route/v1/driving';
+      _get('OSRM_BASE_URL') ?? 'https://router.project-osrm.org/route/v1/driving';
 
   /// Optional self-hosted / paid forward-geocoding endpoint. When set it is
   /// tried FIRST by GeocodingService. Expected response: Nominatim-compatible
   /// JSON array.
-  static String get geocodingBaseUrl => dotenv.env['GEOCODING_BASE_URL'] ?? '';
+  static String get geocodingBaseUrl => _get('GEOCODING_BASE_URL') ?? '';
 
   /// Optional live-traffic RASTER tile template (e.g.
   /// `https://.../{z}/{x}/{y}.png`). Compile-time only — pass it with
@@ -87,7 +105,7 @@ class Env {
 
   // Public OAuth web client ID (safe to ship — Google publishes it in web
   // bundles; it is NOT a secret).
-  static String get googleWebClientId => dotenv.env['GOOGLE_WEB_CLIENT_ID'] ?? '';
+  static String get googleWebClientId => _get('GOOGLE_WEB_CLIENT_ID') ?? '';
 
   // NOTE: Server-side secrets (R2 keys, Cloudflare token, Gemini/HuggingFace
   // keys, Resend, Lipila) are NEVER read in the app — they live only in the
@@ -100,20 +118,20 @@ class Env {
   // Edge call in the app uses. Once the domain is renewed, setting
   // LIPILA_WEBHOOK_URL in .env restores the pretty host without a code change.
   static String get lipilaWebhookUrl =>
-      dotenv.env['LIPILA_WEBHOOK_URL'] ??
+      _get('LIPILA_WEBHOOK_URL') ??
       '$supabaseBase/functions/v1/lipila-webhook';
   static String get lipilaPayoutWebhookUrl =>
-      dotenv.env['LIPILA_PAYOUT_WEBHOOK_URL'] ??
+      _get('LIPILA_PAYOUT_WEBHOOK_URL') ??
       '$supabaseBase/functions/v1/lipila-webhook';
 
   /// Base for Edge Function URLs built from configuration rather than a
   /// hardcoded vanity host. Trailing slash stripped so concatenation is safe.
   static String get supabaseBase =>
-      (dotenv.env['SUPABASE_URL'] ?? '').replaceAll(RegExp(r'/+$'), '');
+      (_get('SUPABASE_URL') ?? '').replaceAll(RegExp(r'/+$'), '');
 
-  static String get coaTreasuryPhone => dotenv.env['COA_TREASURY_PHONE'] ?? '2609776847775';
-  static String get coaMoMoNumber => dotenv.env['COA_MOMO_NUMBER'] ?? '0976847775';
-  static String get coaMoMoName => dotenv.env['COA_MOMO_NAME'] ?? 'Church On App Official';
-  static String get treasuryId => dotenv.env['TREASURY_ID'] ?? '';
+  static String get coaTreasuryPhone => _get('COA_TREASURY_PHONE') ?? '2609776847775';
+  static String get coaMoMoNumber => _get('COA_MOMO_NUMBER') ?? '0976847775';
+  static String get coaMoMoName => _get('COA_MOMO_NAME') ?? 'Church On App Official';
+  static String get treasuryId => _get('TREASURY_ID') ?? '';
 }
 

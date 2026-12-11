@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased - 2026-12-11 (nav flicker root-caused, 9 failing tests fixed, release +398/+399)
+
+**Router — "tap a tab and it bounces back to Home" (root cause, Android + web)**
+- `app_router.dart`: the `redirect` closure in `routerProvider` called `ref.watch(mfaEnrolledProvider)`, which made MFA a **dependency of the router**. Every auth emission (token refresh, session recovery, `listFactors()` completion) rebuilt `routerProvider`, `MaterialApp.router` received a brand-new `GoRouter`, and `StatefulShellRoute.indexedStack` remounted at its `initialLocation` — branch 0 (Home). Now `ref.read(...)`; re-evaluation happens through the existing `_RouterRefresh` (`ref.listen` → `notifyListeners()` → `GoRouter.refresh()`), which re-runs the redirect **without** recreating the router. A widget test reproduced it: one auth emission while on `/sermons` built router #3 and rendered Home again.
+- `_RouterRefresh` now listens to **selected slices** (auth loading + user id, profile id/role/tenant/loading, tenant id/type) instead of whole providers, so period refreshes no longer trigger router notifications.
+- Guard: `test/core/routes/router_identity_test.dart` (source contract + behaviour test that the shell keeps its branch across provider emissions).
+
+**Robustness**
+- `env.dart`: every getter now reads through a private `_get()` that catches `NotInitializedError`. `dotenv.env` throws before `dotenv.load()` runs, so anything touching `Env` early (an error screen, a recovered route, a test) used to crash the widget that touched it — `AppImage.initState` → `R2Service.resolveReadUrl` → `Env.r2PublicDomain` was tearing down entire screens. Getters degrade to their documented fallbacks instead.
+
+**Klips posting gate (real client gap, not a stale test)**
+- `profile_provider.dart`: `canPostKlips` denied six roles the `klips` INSERT policy allows (`super_admin`, `employee`, `general_treasurer`, `treasurer`, `worship_leader`, `praise_team_leader`), hiding the composer from legitimate leaders. The gate now mirrors the 16-role RLS list from `20261208_klips_is_audio_and_post_policy.sql`.
+
+**Tests — 582 pass / 9 fail → 591 pass / 1 skipped / 0 fail**
+- `home_screen_test` (×2) + `radio_screen_test` (×2): fixed by the `Env` guard above.
+- `marketplace_screen_test`: `SharedPreferences.setMockInitialValues({})` so the cart restore cannot raise an unhandled `MissingPluginException` under the parallel run (it was failing with an unrelated stack-demangle assertion).
+- `jobs_portal_screen_test`: asserts the real inline search field (`Search jobs, companies, location...`) instead of the removed app-bar snackbar stub.
+- `ride_request_screen_test`: uses the documented dummy-`Supabase.initialize` pattern (`TestWidgetsFlutterBinding` → `SharedPreferences` mock → `dotenv.testLoad` → `Supabase.initialize`) and imports `supabase_flutter` with `hide AuthState` (gotrue's `AuthState` clashes with the app's own).
+
+**Release**
+- Web deployed to Cloudflare Pages; `main.dart.js` byte-identical on production (11,749,133 bytes).
+- APK `1.0.0+398` (238,223,030 bytes) and AAB `1.0.0+399` published to R2 (`builds/latest/` + versioned + `latest.json`); `app_release_config` published via `build_release.ps1`.
+
 ## Unreleased - 2026-12-08 (live console noise, profile integrity, anon RPC lockdown, media domain cutover)
 
 **Security / database**

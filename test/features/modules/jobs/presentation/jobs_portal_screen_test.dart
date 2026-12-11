@@ -46,9 +46,10 @@ void main() {
     expect(find.text('Jobs & Volunteering'), findsOneWidget);
   });
 
-  testWidgets('JobsPortalScreen exposes search action (snackbar stub)', (WidgetTester tester) async {
-    // The portal replaced its inline search TextField with an app-bar search
-    // action that currently surfaces a placeholder snackbar.
+  testWidgets('JobsPortalScreen exposes the inline search field', (WidgetTester tester) async {
+    // The portal uses a real inline search TextField (with a leading search
+    // icon) that filters openings as you type; there is no app-bar snapshot
+    // stub. This asserts the real surface.
     await tester.runAsync(() async {
       await tester.pumpWidget(
         ProviderScope(
@@ -62,7 +63,13 @@ void main() {
       );
       await tester.pump();
     });
-    await tester.tap(find.byIcon(LucideIcons.search));    await tester.pump();
-    expect(find.text('Search jobs feature'), findsOneWidget);
+    await tester.tap(find.byIcon(LucideIcons.search));
+    await tester.pump();
+
+    // The portal's inline search field replaced the old app-bar placeholder
+    // snackbar: the search icon is now the field's prefixIcon, and typing
+    // filters the visible openings (jobs_portal_screen.dart `_query`).
+    expect(find.text('Search jobs, companies, location...'), findsOneWidget);
+    expect(find.byType(TextField), findsOneWidget);
   });
 }

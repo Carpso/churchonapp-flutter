@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:church_on_app/core/widgets/app_error_view.dart';
 import 'package:church_on_app/features/marketplace/presentation/marketplace_screen.dart';
 
@@ -13,6 +14,11 @@ import 'package:church_on_app/features/marketplace/presentation/marketplace_scre
 void main() {
   setUp(() {
     dotenv.testLoad(fileInput: 'MAPS_ZAMBIA_URL=');
+    // The screen restores its cart from SharedPreferences on open. Without a
+    // mock store that throws MissingPluginException, which becomes an
+    // unhandled async error under the parallel full-suite run and fails the
+    // test with an unrelated stack-demangle assertion.
+    SharedPreferences.setMockInitialValues({});
   });
 
   Future<void> pumpScreen(WidgetTester tester) async {

@@ -352,17 +352,20 @@ bound the tail; COA top-ups are explicit, ledgered decisions.
 > **⚠️ STORAGE QUOTA EXHAUSTED (found 2026-12-09, owner action required):**
 > Cloudflare Stream answers `10011 Storage capacity exceeded` on
 > `create_upload_url` even with ZERO videos on the account — the prepaid
-> storage-minutes balance itself is depleted. Until more storage minutes are
-> purchased (Cloudflare dashboard → Stream → purchase storage capacity):
-> sermon VOD uploads fall back to R2-only playback (graceful by design), and
-> RTMPS recordings cannot be stored by Cloudflare (phone local-recording →
-> R2 replay path is unaffected and proven). The 6 orphaned September test
-> uploads squatting the account were pruned via the new staff actions.
+> storage-minutes balance itself is depleted (verified twice; the 6 orphaned
+> September test uploads were pruned, balance still blocks). Recording IS
+> enabled on live inputs (`recording.mode=automatic`), so recordings would
+> flow the moment minutes exist. **R2-FIRST POLICY (owner directive
+> 2026-12-09 — all files go to R2, never other storage):** sermon uploads
+> land in R2 and play from R2; Cloudflare VOD transcoding is now an opt-in
+> enhancement behind remote config `cf_vod_enabled` (default OFF — flip on
+> only after purchasing storage minutes). Phone local-recording → R2 replay
+> is unaffected and proven. To restore CF VOD/recordings: purchase storage
+> minutes (dashboard → Stream), then set `cf_vod_enabled=true`.
 > **Storage hygiene (built 2026-12-09):** Edge actions `storage_inventory`
 > (staff) and `prune_storage` (staff/cron secret; `dry_run` supported) —
 > deletes archived sermon CF copies older than 90d (playback falls back to
-> the R2 master) and orphan videos older than 7d. Run monthly; buy storage
-> minutes before the balance hits zero, not after.
+> the R2 master) and orphan videos older than 7d. Run monthly.
 
 ---
 
