@@ -8,6 +8,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../core/providers/profile_provider.dart';
+import '../../../core/services/tenant_service.dart';
 import '../../../core/services/r2_service.dart';
 import '../../../core/widgets/app_image.dart';
 import '../../../core/widgets/error_retry_widget.dart';
@@ -147,6 +148,9 @@ class _AccountSettingsScreenState extends ConsumerState<AccountSettingsScreen> {
     final avatar = profile?.avatarUrl ?? '';
     final userId = profile?.id;
     final userCode = userId != null && userId.length >= 8 ? userId.substring(0, 8).toUpperCase() : "N/A";
+    // Tenant-aware: the same screen is the Account tab of the church shell AND
+    // of the bookshop workspace, so it must state which workspace you are in.
+    final tenant = ref.watch(currentTenantProvider);
 
     return Scaffold(
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
@@ -190,6 +194,11 @@ class _AccountSettingsScreenState extends ConsumerState<AccountSettingsScreen> {
             _buildSettingsInput("FULL NAME", userName, showEditIcon: true),
             const SizedBox(height: 15),
             _buildSettingsInput("ROLE", profile?.role.toUpperCase() ?? "MEMBER"),
+            const SizedBox(height: 15),
+            _buildSettingsInput(
+              "WORKSPACE",
+              "${tenant?.name ?? 'Church On App'} · ${(tenant?.type ?? 'church').toUpperCase()}",
+            ),
             const SizedBox(height: 15),
             _buildSettingsInput("USER CODE", profile?.walletId ?? userCode),
             const SizedBox(height: 15),

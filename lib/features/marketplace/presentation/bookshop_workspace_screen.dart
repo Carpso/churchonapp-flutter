@@ -26,9 +26,11 @@ class _BookshopWorkspaceScreenState
     final tenant = ref.watch(currentTenantProvider);
     final primary = tenant?.primaryColor ?? const Color(0xFF1D4ED8);
 
+    // Bookshop-first: a shop owner lands on their operating console, not on
+    // the shared marketplace. Storefront is the customer-facing view.
     final pages = <Widget>[
-      const MarketplaceScreen(initialCategory: 'bookshop'),
       const BookshopDashboardScreen(),
+      const MarketplaceScreen(initialCategory: 'bookshop'),
       const OrderTrackingScreen(),
       const AccountSettingsScreen(),
     ];
@@ -45,14 +47,14 @@ class _BookshopWorkspaceScreenState
           indicatorColor: primary.withValues(alpha: 0.14),
           destinations: [
             const NavigationDestination(
+              icon: Icon(LucideIcons.layoutDashboard),
+              selectedIcon: Icon(LucideIcons.layoutDashboard),
+              label: 'Dashboard',
+            ),
+            const NavigationDestination(
               icon: Icon(LucideIcons.store),
               selectedIcon: Icon(LucideIcons.store),
               label: 'Storefront',
-            ),
-            const NavigationDestination(
-              icon: Icon(LucideIcons.package),
-              selectedIcon: Icon(LucideIcons.package),
-              label: 'Inventory',
             ),
             const NavigationDestination(
               icon: Icon(LucideIcons.shoppingBag),

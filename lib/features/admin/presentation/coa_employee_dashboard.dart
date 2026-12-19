@@ -65,7 +65,7 @@ class _CoaEmployeeDashboardState extends ConsumerState<CoaEmployeeDashboard> {
       }
 
       try {
-        final paymentsRes = await client.from('churches').select('id, name, contact_phone, location, payment_reference, payment_submitted_at, is_verified').not('payment_reference', 'is', null);
+        final paymentsRes = await client.from('churches').select('id, tenant_id, name, contact_phone, location, payment_reference, payment_submitted_at, is_verified').not('payment_reference', 'is', null);
         paymentsList = List<Map<String, dynamic>>.from(paymentsRes)
             .where((c) => (c['payment_reference'] as String?)?.isNotEmpty == true)
             .toList();
@@ -231,6 +231,23 @@ class _CoaEmployeeDashboardState extends ConsumerState<CoaEmployeeDashboard> {
         'is_verified': true,
         'plan': 'platinum',
       }).eq('id', church['id']);
+      // A paid church must actually GET streaming: the paid allowance lives in
+      // church_stream_config (keyed by the TENANCY id) and only platform staff
+      // may set it, so approval is the moment it switches on. Non-fatal - a
+      // payment approval must never fail because of streaming.
+      try {
+        final limits = PlanLimits.forPlan(TenantPlan.platinum);
+        await client.rpc('set_streaming_plan', params: {
+          'p_church_id': church['tenant_id'] ?? church['id'],
+          'p_is_paid': true,
+          'p_weekly_minutes': limits.liveStreamMinutesPerWeek,
+          'p_max_viewers': 1000,
+          'p_retention_days': 90,
+          'p_max_quality': 1080,
+        });
+      } catch (streamErr) {
+        debugPrint('Streaming plan activation failed (non-fatal): $streamErr');
+      }
       await _audit.logPaymentAction(action: 'approve_payment', paymentId: church['id'], churchName: church['name']?.toString());
       if (mounted) {
         showAppSnackBar(

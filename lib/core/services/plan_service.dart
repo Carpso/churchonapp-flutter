@@ -90,6 +90,11 @@ class PlanLimits {
   bool get isUnlimited => maxMembers == -1;
   String get priceDisplay => monthlyPriceKwacha == 0 ? 'Free' : 'K$monthlyPriceKwacha/mo';
 
+  /// Streaming minutes are metered weekly by the server; the plan is sold per
+  /// month. Used when COA activates a paid church's streaming plan so the
+  /// advertised allowance actually reaches `church_stream_config`.
+  int get liveStreamMinutesPerWeek => liveStreamMinutesPerMonth ~/ 4;
+
   static const double platformFeePercent = 0.01;
   static const double minPlatformFeeKwacha = 3.0;
   static const double quizLeaseFeeKwacha = 1500.0;

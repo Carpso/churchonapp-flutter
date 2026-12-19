@@ -133,7 +133,7 @@ class _SuperadminHubScreenState extends ConsumerState<SuperadminHubScreen> {
       final pendingList = List<Map<String, dynamic>>.from(pendingRes);
 
       // Pending subscription payments
-      final paymentsRes = await client.from('churches').select('id, name, contact_phone, location, payment_reference, payment_submitted_at, is_verified').not('payment_reference', 'is', null);
+      final paymentsRes = await client.from('churches').select('id, tenant_id, name, contact_phone, location, payment_reference, payment_submitted_at, is_verified').not('payment_reference', 'is', null);
       final paymentsList = List<Map<String, dynamic>>.from(paymentsRes)
           .where((c) => (c['payment_reference'] as String?)?.isNotEmpty == true)
           .toList();
@@ -412,6 +412,22 @@ class _SuperadminHubScreenState extends ConsumerState<SuperadminHubScreen> {
         'is_verified': true,
         'plan': 'platinum',
       }).eq('id', church['id']);
+      // Switch the church's streaming plan on at approval (see
+      // coa_employee_dashboard): church_stream_config is keyed by the tenancy
+      // id and only platform staff may write it. Non-fatal.
+      try {
+        final limits = PlanLimits.forPlan(TenantPlan.platinum);
+        await client.rpc('set_streaming_plan', params: {
+          'p_church_id': church['tenant_id'] ?? church['id'],
+          'p_is_paid': true,
+          'p_weekly_minutes': limits.liveStreamMinutesPerWeek,
+          'p_max_viewers': 1000,
+          'p_retention_days': 90,
+          'p_max_quality': 1080,
+        });
+      } catch (streamErr) {
+        debugPrint('Streaming plan activation failed (non-fatal): $streamErr');
+      }
 
       await _audit.logPaymentAction(
         action: 'approve_payment',
