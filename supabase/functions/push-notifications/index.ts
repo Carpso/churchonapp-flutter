@@ -94,6 +94,26 @@ serve(async (req) => {
     if (topChannel) outData.channel_id = topChannel;
 
     const isBroadcast = action === "broadcast" && !!broadcastTenantId;
+    // Platform-wide broadcast (`tenantId: "*"`) reaches EVERY user, so it must
+    // be staff-only. A tenant broadcast stays as it was (any signed-in caller
+    // can address a church they belong to). This is the path COA uses to
+    // announce a new APK once the public download is re-enabled.
+    const isPlatformBroadcast = isBroadcast && broadcastTenantId === "*";
+    if (isPlatformBroadcast && !isService) {
+      const { data: actorProfile } = await supabase
+        .from("profiles")
+        .select("role")
+        .eq("id", actorId)
+        .maybeSingle();
+      const role = (actorProfile?.role ?? "").toString();
+      const staff = ["superadmin", "super_admin", "coa_employee", "employee"].includes(role);
+      if (!staff) {
+        return new Response(JSON.stringify({ error: "Forbidden: platform broadcast is staff-only" }), {
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+          status: 403,
+        });
+      }
+    }
 
     const { allowed } = isBroadcast
       ? await checkRateLimit(supabase, actorId, "push_broadcast", isService ? 600 : 10, 1)
@@ -107,14 +127,15 @@ serve(async (req) => {
 
     const targetUserIds: string[] = [];
     if (isBroadcast) {
-      // Server-side fan-out: resolve the church's members in ONE call so a
+      // Server-side fan-out: resolve the members in ONE call so a
       // sermon/news/klip broadcast doesn't hit the per-caller rate limit after
       // ~60 recipients (which previously silently dropped the rest).
-      const { data: members } = await supabase
-        .from("profiles")
-        .select("id")
-        .eq("tenant_id", broadcastTenantId)
-        .limit(2000);
+      //
+      // `tenantId: "*"` = platform-wide (staff-only, checked above): every
+      // profile, which is what an app-update announcement needs.
+      let memberQuery = supabase.from("profiles").select("id");
+      if (!isPlatformBroadcast) memberQuery = memberQuery.eq("tenant_id", broadcastTenantId);
+      const { data: members } = await memberQuery.limit(10000);
       for (const m of members ?? []) {
         const id = m?.id?.toString();
         if (id && id !== actorId) targetUserIds.push(id);
@@ -460,6 +481,8 @@ function iconForType(type?: string): string {
     case 'stream_started': return 'ic_notif_event';
     case 'stream_ended': return 'ic_notif_event';
     case 'stream': return 'ic_notif_event';
+    // New APK / release announcement from the COA dashboard.
+    case 'apk_update': return 'ic_notif_general';
     case 'ops_alert':
     case 'ops_digest': return 'ic_notif_event';
     default: return 'ic_notif_general';
@@ -527,6 +550,9 @@ function channelForType(type?: string): string {
     case 'stream_started': return 'coa_live_stream_v2';
     case 'stream_ended': return 'coa_live_stream_v2';
     case 'stream': return 'coa_live_stream_v2';
+    // Release announcements ride the announcements channel (default), named
+    // here so the preference toggle is explicit rather than accidental.
+    case 'apk_update': return 'coa_announcements_v2';
     default: return 'coa_announcements_v2';
   }
 }

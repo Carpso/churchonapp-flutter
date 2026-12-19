@@ -2,12 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:lucide_icons/lucide_icons.dart';
 import '../../../core/services/expansion_service.dart';
 import 'package:church_on_app/core/utils/responsive.dart';
 import 'package:church_on_app/core/config/remote_config.dart';
 import 'package:church_on_app/core/services/app_download.dart';
 import 'package:url_launcher/url_launcher.dart';
-
 class LandingScreen extends ConsumerWidget {
   const LandingScreen({super.key});
 
@@ -31,7 +31,7 @@ class LandingScreen extends ConsumerWidget {
       body: SingleChildScrollView(
         child: Column(
           children: [
-            _buildStickyNav(context),
+            _buildStickyNav(context, ref),
             _buildHero(context, ref),
             _buildPartnersSection(context),
             _buildValueProp(context),
@@ -39,14 +39,29 @@ class LandingScreen extends ConsumerWidget {
             _buildStats(context),
             _buildPricing(context, ref),
             _buildRegistrationBanner(context),
-            _buildFooter(context),
+            _buildFooter(context, ref),
           ],
         ),
       ),
     );
   }
 
-  Widget _buildStickyNav(BuildContext context) {
+  /// COA can pause the public APK download (`set_app_download_visibility`).
+  /// While it is off every download action on this page is hidden, and the
+  /// gateway refuses downloads anyway, so there is no dead button.
+  bool _downloadVisible(WidgetRef ref) {
+    return ref.watch(appDownloadVisibilityProvider).value?.enabled ?? true;
+  }
+
+  String? _downloadPausedMessage(WidgetRef ref) {
+    final v = ref.watch(appDownloadVisibilityProvider).value;
+    if (v == null || v.enabled) return null;
+    return v.message?.isNotEmpty == true
+        ? v.message
+        : 'The Android download is temporarily unavailable.';
+  }
+
+  Widget _buildStickyNav(BuildContext context, WidgetRef ref) {
     final compact = Responsive.isCompact(context);
     final horizontalPadding = Responsive.hPadding(context, maxWidth: _pageMaxWidth);
     // Four mixed-width actions left one orphaned button on narrow browsers.
@@ -119,17 +134,18 @@ class LandingScreen extends ConsumerWidget {
                     () => context.go('/register-church'),
                     primary: true,
                   ),
-                  navAction("Download App", () async {
-                    final url = Uri.parse(
-                      AppDownload.apk(source: 'landing-nav'),
-                    );
-                    if (await canLaunchUrl(url)) {
-                      await launchUrl(
-                        url,
-                        mode: LaunchMode.externalApplication,
+                  if (_downloadVisible(ref))
+                    navAction("Download App", () async {
+                      final url = Uri.parse(
+                        AppDownload.apk(source: 'landing-nav'),
                       );
-                    }
-                  }),
+                      if (await canLaunchUrl(url)) {
+                        await launchUrl(
+                          url,
+                          mode: LaunchMode.externalApplication,
+                        );
+                      }
+                    }),
                 ],
               ),
             ),
@@ -219,14 +235,17 @@ class LandingScreen extends ConsumerWidget {
                   "Register Church",
                   () => context.go('/register-church'),
                 ),
-                _buildOutlineBigButton(context, "Download Android App", () async {
-                  final url = Uri.parse(
-                    AppDownload.apk(source: 'landing-hero'),
-                  );
-                  if (await canLaunchUrl(url)) {
-                    await launchUrl(url, mode: LaunchMode.externalApplication);
-                  }
-                }),
+                if (_downloadVisible(ref))
+                  _buildOutlineBigButton(context, "Download Android App", () async {
+                    final url = Uri.parse(
+                      AppDownload.apk(source: 'landing-hero'),
+                    );
+                    if (await canLaunchUrl(url)) {
+                      await launchUrl(url, mode: LaunchMode.externalApplication);
+                    }
+                  }),
+                if (!_downloadVisible(ref))
+                  _buildPausedNotice(context, ref),
               ],
             ),
             const SizedBox(height: 100),
@@ -237,8 +256,35 @@ class LandingScreen extends ConsumerWidget {
     );
   }
 
-  Widget _buildPhoneMockup(BuildContext context) {
-    const appIcons = <(IconData, String, Color)>[
+  /// Shown in place of the download button while COA has the public download
+  /// switched off. Honest text from `public_download_message` when set.
+  Widget _buildPausedNotice(BuildContext context, WidgetRef ref) {
+    final message = _downloadPausedMessage(ref) ??
+        'The Android download is temporarily unavailable.';
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+      decoration: BoxDecoration(
+        color: Colors.amber.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(30),
+        border: Border.all(color: Colors.amber.shade700.withValues(alpha: 0.4)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(LucideIcons.clock, size: 16, color: Colors.amber.shade900),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              message,
+              style: TextStyle(fontSize: 12, color: Colors.amber.shade900),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPhoneMockup(BuildContext context) {    const appIcons = <(IconData, String, Color)>[
       (Icons.menu_book, 'Bible', Color(0xFF4CAF50)),
       (Icons.play_circle, 'Sermons', Color(0xFF2196F3)),
       (Icons.wallet, 'Give', Color(0xFFFF9800)),
@@ -1148,7 +1194,7 @@ class LandingScreen extends ConsumerWidget {
     );
   }
 
-  Widget _buildFooter(BuildContext context) {
+  Widget _buildFooter(BuildContext context, WidgetRef ref) {
     return Container(
       padding: EdgeInsets.only(
         top: 100,
@@ -1239,20 +1285,21 @@ class LandingScreen extends ConsumerWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         _footerHeading("Resources"),
-                        _footerLink(
-                          "Download Android App",
-                          onTap: () async {
-                            final url = Uri.parse(
-                              AppDownload.apk(source: 'landing-footer'),
-                            );
-                            if (await canLaunchUrl(url)) {
-                              await launchUrl(
-                                url,
-                                mode: LaunchMode.externalApplication,
+                        if (_downloadVisible(ref))
+                          _footerLink(
+                            "Download Android App",
+                            onTap: () async {
+                              final url = Uri.parse(
+                                AppDownload.apk(source: 'landing-footer'),
                               );
-                            }
-                          },
-                        ),
+                              if (await canLaunchUrl(url)) {
+                                await launchUrl(
+                                  url,
+                                  mode: LaunchMode.externalApplication,
+                                );
+                              }
+                            },
+                          ),
                         _footerLink(
                           "Privacy Policy",
                           onTap: () => context.push('/privacy'),

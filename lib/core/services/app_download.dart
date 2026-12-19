@@ -1,5 +1,7 @@
 import 'package:church_on_app/core/config/env.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, debugPrint;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 /// Single source of truth for the public Android download links.
 ///
@@ -50,3 +52,54 @@ class AppDownload {
     return trimmed.isEmpty ? 'direct' : trimmed;
   }
 }
+
+/// Whether COA currently allows the PUBLIC APK download, plus the optional
+/// message shown while it is paused.
+///
+/// Read from `app_release_config` (public SELECT policy) so the unauthenticated
+/// landing page can honour it. Flipped by staff through
+/// `set_app_download_visibility` in the App Downloads console.
+class AppDownloadVisibility {
+  const AppDownloadVisibility({
+    this.enabled = true,
+    this.message,
+    this.latestBuild,
+    this.latestVersion,
+  });
+
+  final bool enabled;
+  final String? message;
+  final int? latestBuild;
+  final String? latestVersion;
+
+  static const AppDownloadVisibility unknown = AppDownloadVisibility();
+
+  factory AppDownloadVisibility.fromMap(Map<String, dynamic> m) {
+    return AppDownloadVisibility(
+      enabled: m['public_download_enabled'] != false,
+      message: (m['public_download_message'] as String?)?.trim(),
+      latestBuild: (m['latest_build'] as num?)?.toInt(),
+      latestVersion: m['latest_version']?.toString(),
+    );
+  }
+}
+
+/// Fails OPEN (enabled) while loading or on error: a network blip must not
+/// remove the download button from the website.
+final appDownloadVisibilityProvider =
+    FutureProvider<AppDownloadVisibility>((ref) async {
+  try {
+    final row = await Supabase.instance.client
+        .from('app_release_config')
+        .select(
+          'public_download_enabled, public_download_message, latest_build, latest_version',
+        )
+        .limit(1)
+        .maybeSingle();
+    if (row == null) return AppDownloadVisibility.unknown;
+    return AppDownloadVisibility.fromMap(row);
+  } catch (e) {
+    debugPrint('app download visibility fetch failed (defaulting to visible): $e');
+    return AppDownloadVisibility.unknown;
+  }
+});
