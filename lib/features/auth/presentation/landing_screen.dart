@@ -681,185 +681,73 @@ class LandingScreen extends ConsumerWidget {
               builder: (context, constraints) {
                 final avail = constraints.maxWidth;
                 final cols = avail >= 1100 ? 3 : (avail >= 660 ? 2 : 1);
-                final cardWidth = (avail - 30 * (cols - 1)) / cols;
-                return Wrap(
-                  spacing: 30,
-                  runSpacing: 30,
-                  alignment: WrapAlignment.center,
-                  children: [
-                    _featureCard(
-                      context,
-                      Icons.menu_book,
-                      "Holy Bible",
-                      "Read, study, and memorize Scripture with multiple translations, cross-references, parallel reading, and audio.",
-                      cardWidth,
+                const gap = 24.0;
+                final specs = <(IconData, String, String)>[
+                  (Icons.menu_book, "Holy Bible",
+                      "Read, study, and memorize Scripture with multiple translations, cross-references, parallel reading, and audio."),
+                  (Icons.play_circle, "Live Streaming & Sermons",
+                      "Stream a service live from a phone in seconds, with automatic replays in Sermons — no extra hardware."),
+                  (Icons.wallet, "Digital Giving",
+                      "Tithes, offerings, and live offering baskets via MTN, Airtel, and Zamtel mobile money — with instant church payouts."),
+                  (Icons.calendar_today, "Events & Ticketing",
+                      "Never miss a conference or fellowship again — with Ticketmaster-grade ticketing, QR check-in, and waitlists."),
+                  (Icons.store, "Marketplace",
+                      "Buy and sell within your church community — books, crafts, and more, with door-to-door Carpso delivery."),
+                  (Icons.quiz, "Bible Quiz Engine",
+                      "PvP duels, wagered matches, daily challenges, and church-vs-church tournaments with brackets and prizes."),
+                  (Icons.navigation, "Offline Maps & Navigation",
+                      "Turn-by-turn voice navigation on self-hosted maps of Zambia, Zimbabwe and six cities — working even with no signal."),
+                  (Icons.auto_awesome, "Kael AI Assistant",
+                      "Study Scripture with AI — verse explanations, chapter summaries, exegesis, and a quiz opponent that plays back."),
+                  (Icons.directions_car, "Carpso Ride",
+                      "Safe, affordable church commutes and deliveries with live driver tracking and proof of delivery."),
+                  (Icons.radio, "Kingdom Radio",
+                      "Broadcasting the Word 24/7 with worship music across the continent."),
+                  (Icons.forum, "Church Social",
+                      "Stories, Klips (short video), prayer walls, testimonies, follow friends, and pastor-led groups."),
+                  (Icons.edit_note, "Notebook & Study",
+                      "Sermon notes, personal journaling, and deep study tools for every book and chapter."),
+                  (Icons.dashboard, "Church Micro-sites",
+                      "Every branch gets its own digital home with a website builder and public church pages."),
+                  (Icons.volunteer_activism, "Charity & Missions",
+                      "Organize giving and track impact for those who need it most."),
+                  (Icons.shield, "Bank-Grade Security",
+                      "Server-verified payments, encrypted KYC, multi-factor auth, and full audit trails protect every kwacha."),
+                ];
+                final rows = <Widget>[];
+                for (var i = 0; i < specs.length; i += cols) {
+                  final chunk = specs.skip(i).take(cols).toList();
+                  final isLast = i + cols >= specs.length;
+                  rows.add(Padding(
+                    padding: EdgeInsets.only(bottom: isLast ? 0 : gap),
+                    // IntrinsicHeight + stretch keeps every card in a row the
+                    // same height (ragged bottoms are the tell of a cheap grid).
+                    child: IntrinsicHeight(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          for (var j = 0; j < cols; j++) ...[
+                            if (j > 0) const SizedBox(width: gap),
+                            Expanded(
+                              child: j < chunk.length
+                                  ? _FeatureCard(
+                                      icon: chunk[j].$1,
+                                      title: chunk[j].$2,
+                                      desc: chunk[j].$3,
+                                    )
+                                  : const SizedBox.shrink(),
+                            ),
+                          ],
+                        ],
+                      ),
                     ),
-                    _featureCard(
-                      context,
-                      Icons.play_circle,
-                      "Live Streaming & Sermons",
-                      "Stream a service live from a phone in seconds, with automatic replays in Sermons — no extra hardware.",
-                      cardWidth,
-                    ),
-                    _featureCard(
-                      context,
-                      Icons.wallet,
-                      "Digital Giving",
-                      "Tithes, offerings, and live offering baskets via MTN, Airtel, and Zamtel mobile money — with instant church payouts.",
-                      cardWidth,
-                    ),
-                    _featureCard(
-                      context,
-                      Icons.calendar_today,
-                      "Events & Ticketing",
-                      "Never miss a conference or fellowship again — with Ticketmaster-grade ticketing, QR check-in, and waitlists.",
-                      cardWidth,
-                    ),
-                    _featureCard(
-                      context,
-                      Icons.store,
-                      "Marketplace",
-                      "Buy and sell within your church community — books, crafts, and more, with door-to-door Carpso delivery.",
-                      cardWidth,
-                    ),
-                    _featureCard(
-                      context,
-                      Icons.quiz,
-                      "Bible Quiz Engine",
-                      "PvP duels, wagered matches, daily challenges, and church-vs-church tournaments with brackets and prizes.",
-                      cardWidth,
-                    ),
-                    _featureCard(
-                      context,
-                      Icons.navigation,
-                      "Offline Maps & Navigation",
-                      "Turn-by-turn voice navigation on self-hosted maps of Zambia, Zimbabwe and six cities — working even with no signal.",
-                      cardWidth,
-                    ),
-                    _featureCard(
-                      context,
-                      Icons.auto_awesome,
-                      "Kael AI Assistant",
-                      "Study Scripture with AI — verse explanations, chapter summaries, exegesis, and a quiz opponent that plays back.",
-                      cardWidth,
-                    ),
-                    _featureCard(
-                      context,
-                      Icons.directions_car,
-                      "Carpso Ride",
-                      "Safe, affordable church commutes and deliveries with live driver tracking and proof of delivery.",
-                      cardWidth,
-                    ),
-                    _featureCard(
-                      context,
-                      Icons.radio,
-                      "Kingdom Radio",
-                      "Broadcasting the Word 24/7 with worship music across the continent.",
-                      cardWidth,
-                    ),
-                    _featureCard(
-                      context,
-                      Icons.forum,
-                      "Church Social",
-                      "Stories, Klips (short video), prayer walls, testimonies, follow friends, and pastor-led groups.",
-                      cardWidth,
-                    ),
-                    _featureCard(
-                      context,
-                      Icons.edit_note,
-                      "Notebook & Study",
-                      "Sermon notes, personal journaling, and deep study tools for every book and chapter.",
-                      cardWidth,
-                    ),
-                    _featureCard(
-                      context,
-                      Icons.dashboard,
-                      "Church Micro-sites",
-                      "Every branch gets its own digital home with a website builder and public church pages.",
-                      cardWidth,
-                    ),
-                    _featureCard(
-                      context,
-                      Icons.volunteer_activism,
-                      "Charity & Missions",
-                      "Organize giving and track impact for those who need it most.",
-                      cardWidth,
-                    ),
-                    _featureCard(
-                      context,
-                      Icons.shield,
-                      "Bank-Grade Security",
-                      "Server-verified payments, encrypted KYC, multi-factor auth, and full audit trails protect every kwacha.",
-                      cardWidth,
-                    ),
-                  ],
-                );
+                  ));
+                }
+                return Column(children: rows);
               },
             ),
           ],
         ),
-      ),
-    );
-  }
-
-  Widget _featureCard(
-    BuildContext context,
-    IconData icon,
-    String title,
-    String desc,
-    double width,
-  ) {
-    return Container(
-      width: width,
-      padding: EdgeInsets.all(Responsive.isCompact(context) ? 26 : 40),
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Color(0xFFFFF9E3), Color(0xFFFFF0C2)],
-        ),
-        borderRadius: BorderRadius.circular(40),
-        border: Border.all(
-          color: const Color(0xFFFFDA03).withValues(alpha: 0.4),
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0xFFFFDA03).withValues(alpha: 0.15),
-            blurRadius: 40,
-            offset: const Offset(0, 20),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            padding: const EdgeInsets.all(20),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: Icon(icon, color: const Color(0xFFFFB800), size: 32),
-          ),
-          const SizedBox(height: 30),
-          Text(
-            title,
-            style: GoogleFonts.plusJakartaSans(
-              fontWeight: FontWeight.bold,
-              fontSize: 24,
-              color: const Color(0xFF1A1A1A),
-            ),
-          ),
-          const SizedBox(height: 15),
-          Text(
-            desc,
-            style: const TextStyle(
-              color: Color(0xFF5A5240),
-              fontSize: 16,
-              height: 1.6,
-            ),
-          ),
-        ],
       ),
     );
   }
@@ -1558,6 +1446,135 @@ class LandingScreen extends ConsumerWidget {
             ],
           );
         },
+      ),
+    );
+  }
+}
+
+/// A feature tile in the product grid.
+///
+/// Stateful only for the web hover lift: on a phone the card is static, on a
+/// desktop browser it responds to the pointer (border warms, shadow deepens,
+/// card rises 4px) the way a premium marketing site does. Equal heights across
+/// a row come from the IntrinsicHeight + stretch Row that lays these out.
+class _FeatureCard extends StatefulWidget {
+  final IconData icon;
+  final String title;
+  final String desc;
+
+  const _FeatureCard({
+    required this.icon,
+    required this.title,
+    required this.desc,
+  });
+
+  @override
+  State<_FeatureCard> createState() => _FeatureCardState();
+}
+
+class _FeatureCardState extends State<_FeatureCard> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final compact = Responsive.isCompact(context);
+    const brand = Color(0xFFFFDA03);
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        curve: Curves.easeOut,
+        transform: Matrix4.translationValues(0, _hover ? -4 : 0, 0),
+        padding: EdgeInsets.all(compact ? 24 : 30),
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Colors.white, Color(0xFFFFFBEC)],
+          ),
+          borderRadius: BorderRadius.circular(28),
+          border: Border.all(
+            color: brand.withValues(alpha: _hover ? 0.9 : 0.32),
+            width: _hover ? 1.5 : 1,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: _hover ? 0.10 : 0.04),
+              blurRadius: _hover ? 36 : 22,
+              offset: Offset(0, _hover ? 18 : 10),
+            ),
+          ],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 52,
+                  height: 52,
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [brand, Color(0xFFFFC400)],
+                    ),
+                    borderRadius: BorderRadius.circular(16),
+                    boxShadow: [
+                      BoxShadow(
+                        color: brand.withValues(alpha: 0.35),
+                        blurRadius: 18,
+                        offset: const Offset(0, 8),
+                      ),
+                    ],
+                  ),
+                  child: Icon(
+                    widget.icon,
+                    color: const Color(0xFF1A1A1A),
+                    size: 26,
+                  ),
+                ),
+                const Spacer(),
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 180),
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    color: _hover
+                        ? const Color(0xFF1A1A1A)
+                        : const Color(0xFFF5EFD8),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(
+                    Icons.arrow_outward_rounded,
+                    size: 17,
+                    color: _hover ? brand : const Color(0xFF8A7A3A),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 22),
+            Text(
+              widget.title,
+              style: GoogleFonts.plusJakartaSans(
+                fontWeight: FontWeight.w800,
+                fontSize: compact ? 19 : 20,
+                letterSpacing: -0.2,
+                color: const Color(0xFF1A1A1A),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              widget.desc,
+              style: const TextStyle(
+                color: Color(0xFF5A5240),
+                fontSize: 14.5,
+                height: 1.55,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
