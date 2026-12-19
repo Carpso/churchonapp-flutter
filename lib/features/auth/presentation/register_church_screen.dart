@@ -38,6 +38,35 @@ class RegisterChurchScreen extends ConsumerStatefulWidget {
   ConsumerState<RegisterChurchScreen> createState() => _RegisterChurchScreenState();
 }
 
+/// Keeps what the visitor typed across the sign-in round trip.
+///
+/// The website lets anyone open the registration form, but a church is created
+/// under an ACCOUNT. When an anonymous visitor submits, we send them to
+/// /login or /signup with `redirect=/register-church`; this in-memory draft
+/// restores their entries when the route is rebuilt afterwards.
+class _RegisterDraft {
+  static String? name;
+  static String? address;
+  static String? treasurerPhone;
+  static String? role;
+  static String? country;
+  static double? lat;
+  static double? lng;
+
+  static bool get hasData =>
+      (name != null && name!.isNotEmpty) || (address != null && address!.isNotEmpty);
+
+  static void clear() {
+    name = null;
+    address = null;
+    treasurerPhone = null;
+    role = null;
+    country = null;
+    lat = null;
+    lng = null;
+  }
+}
+
 class _RegisterChurchScreenState extends ConsumerState<RegisterChurchScreen> {
   final _formKey = GlobalKey<FormState>();
   final _nameController = TextEditingController();
@@ -63,6 +92,18 @@ class _RegisterChurchScreenState extends ConsumerState<RegisterChurchScreen> {
     }
     _lat = widget.initialLat;
     _lng = widget.initialLng;
+    // Restore a draft saved before the sign-in redirect (website visitors).
+    if (_RegisterDraft.hasData) {
+      if (_nameController.text.isEmpty) _nameController.text = _RegisterDraft.name ?? '';
+      if (_locationController.text.isEmpty) {
+        _locationController.text = _RegisterDraft.address ?? '';
+      }
+      _treasurerPhoneController.text = _RegisterDraft.treasurerPhone ?? '';
+      _selectedRole = _RegisterDraft.role ?? _selectedRole;
+      _detectedCountry = _RegisterDraft.country ?? _detectedCountry;
+      _lat ??= _RegisterDraft.lat;
+      _lng ??= _RegisterDraft.lng;
+    }
     _detectLocation();
   }
 
@@ -156,17 +197,37 @@ class _RegisterChurchScreenState extends ConsumerState<RegisterChurchScreen> {
   Future<void> _handleRegistration() async {
     if (!_formKey.currentState!.validate()) return;
 
+    // A church is created under an account. Anonymous website visitors used to
+    // reach the end of this form and only then get "Please login first" - the
+    // registration was never created. Ask for auth FIRST and come back here.
+    final signedInUser = ref.read(authProvider).user;
+    if (signedInUser == null) {
+      _RegisterDraft.name = _nameController.text.trim();
+      _RegisterDraft.address = _locationController.text.trim();
+      _RegisterDraft.treasurerPhone = _treasurerPhoneController.text.trim();
+      _RegisterDraft.role = _selectedRole;
+      _RegisterDraft.country = _detectedCountry;
+      _RegisterDraft.lat = _lat;
+      _RegisterDraft.lng = _lng;
+      await _showSignInRequiredDialog();
+      return;
+    }
+
     setState(() => _loading = true);
     try {
-      final user = ref.read(authProvider).user;
-      if (user == null) throw Exception("Please login first");
-
+      final user = signedInUser;
       final slug = _nameController.text.toLowerCase().replaceAll(' ', '-').replaceAll(RegExp(r'[^a-z0-9-]'), '');
       final client = Supabase.instance.client;
 
-      // Check for duplicate church name
-      final existing = await client.from('tenants').select('id').ilike('name', _nameController.text.trim()).maybeSingle();
-      if (existing != null) {
+      // Check for duplicate church name. `.limit(1)` (not maybeSingle): a name
+      // shared by several churches made maybeSingle THROW, which surfaced as
+      // the generic "Something went wrong" instead of the real dialog.
+      final existing = await client
+          .from('tenants')
+          .select('id')
+          .ilike('name', _nameController.text.trim())
+          .limit(1);
+      if ((existing as List).isNotEmpty) {
         if (mounted) {
           showDialog(
             context: context,
@@ -183,9 +244,10 @@ class _RegisterChurchScreenState extends ConsumerState<RegisterChurchScreen> {
                 ElevatedButton(
                   onPressed: () {
                     Navigator.of(ctx).pop();
-                    // Navigate to login screen instead of blocking
+                    // Sign in to the existing church instead of blocking.
+                    // (This used to push a NAMED route that does not exist.)
                     if (mounted) {
-                      Navigator.of(context).pushNamed('/login');
+                      context.push('/login?redirect=${Uri.encodeComponent('/register-church')}');
                     }
                   },
                   child: const Text("Login"),
@@ -274,6 +336,7 @@ class _RegisterChurchScreenState extends ConsumerState<RegisterChurchScreen> {
       }
 
       if (mounted) {
+        _RegisterDraft.clear();
         _showSuccessDialog(inviteCode: inviteCode);
       }
     } catch (e) {
@@ -286,6 +349,38 @@ class _RegisterChurchScreenState extends ConsumerState<RegisterChurchScreen> {
       }
     } finally {
       if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  /// Explains why an anonymous visitor cannot submit, and takes them to auth.
+  /// The draft is restored when they come back to this route.
+  Future<void> _showSignInRequiredDialog() async {
+    final createAccount = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Text('Sign in to register'),
+        content: const Text(
+            'Your church is created under your account, so we need to know who you are first. '
+            'Your entries are kept — you will come back to this form.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('SIGN IN'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('CREATE ACCOUNT'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    final target = Uri.encodeComponent('/register-church');
+    if (createAccount == true) {
+      context.push('/signup?redirect=$target');
+    } else if (createAccount == false) {
+      context.push('/login?redirect=$target');
     }
   }
 

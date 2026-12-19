@@ -74,7 +74,14 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
               "Account created successfully!",
               status: AppStatus.success,
             );
-            context.go('/');
+            // Return to where the visitor came from (e.g. /register-church
+            // after filling the church form on the website) instead of home.
+            final redirect =
+                GoRouterState.of(context).uri.queryParameters['redirect'];
+            final target = (redirect != null && redirect.isNotEmpty)
+                ? Uri.decodeComponent(redirect)
+                : '/';
+            context.go(target.startsWith('/') ? target : '/');
           }
         }
       }

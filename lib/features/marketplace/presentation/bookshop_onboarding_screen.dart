@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:church_on_app/core/services/code_generator_service.dart';
+import 'package:church_on_app/core/services/tenant_service.dart';
 import 'package:church_on_app/core/config/remote_config.dart';
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
@@ -101,8 +103,27 @@ class _BookshopOnboardingScreenState extends ConsumerState<BookshopOnboardingScr
       if (!mounted) return;
       await _showSuccessDialog(inviteCode, tenantId);
       if (!mounted) return;
+      // Enter the new shop immediately: the profile now belongs to the
+      // bookshop tenant and the user just created it, so leaving them in the
+      // old church context (or popping to a church screen) is the
+      // "bookshop looks like a church" confusion.
+      if (tenantId != null) {
+        try {
+          final tenant =
+              await ref.read(tenantServiceProvider).getTenantById(tenantId);
+          if (tenant != null) {
+            await ref.read(currentTenantProvider.notifier).setTenant(tenant);
+            if (!mounted) return;
+            context.go('/bookshop');
+            return;
+          }
+        } catch (e) {
+          debugPrint('Opening the new bookshop failed (non-fatal): $e');
+        }
+      }
       // Only pop when this screen is a pushed route — popping the root route
       // left a blank white screen (e.g. when opened as a deep link).
+      if (!mounted) return;
       final nav = Navigator.of(context);
       if (nav.canPop()) {
         nav.pop();

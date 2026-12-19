@@ -554,13 +554,19 @@ final routerProvider = Provider<GoRouter>((ref) {
             isRegisteringChurch ||
             isForgotPassword ||
             isResetPassword ||
-            isMfaVerify) {
+            isMfaVerify ||
+            // The MFA setup screen must survive a transient auth blip: it was
+            // missing here, so losing the session (or arriving a beat before it
+            // was stored) bounced the user from /two-factor-setup back to the
+            // marketing /landing page mid-enrollment.
+            isMfaSetup) {
           return null;
         }
         final cur = state.uri.toString();
         if (cur != '/login' && cur != '/landing' && cur != '/') {
           final enc = Uri.encodeComponent(cur);
-          if (kIsWeb) return '/landing?redirect=$enc';
+          // An APP route that lost its session belongs on the login screen
+          // (with its destination preserved), not on the marketing page.
           return '/login?redirect=$enc';
         }
         if (kIsWeb && isLanding) return null;
@@ -860,9 +866,11 @@ final routerProvider = Provider<GoRouter>((ref) {
               user.isEmployee;
         }
         if (route == '/bookshop-onboarding') {
-          return user.isBookshopStaff ||
-              user.role == 'bookshop_owner' ||
-              user.isEmployee;
+          // Self-service: ANY signed-in member may open a bookshop (the
+          // profile offers "Set Up Bookshop" to everyone). The create-bookshop
+          // function enforces the real rules: no COA staff owners, no second
+          // shop for an existing bookshop owner.
+          return true;
         }
 
         return true;

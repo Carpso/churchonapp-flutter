@@ -21,11 +21,32 @@ class AppErrorView extends StatelessWidget {
       }
       return error.message;
     }
-    if (error.toString().contains('SocketException')) {
+    final raw = error?.toString() ?? '';
+    if (raw.contains('SocketException') || raw.contains('Failed host lookup')) {
       return "No internet connection. Please check your network.";
     }
-    if (error.toString().contains('PostgrestException')) {
-      return "We encountered a database error. Please try again later.";
+    if (error is PostgrestException) {
+      final msg = error.message.toLowerCase();
+      if (error.code == '23505' || msg.contains('duplicate key')) {
+        return "That already exists. Try a different name.";
+      }
+      if (error.code == '42501' ||
+          msg.contains('row-level security') ||
+          msg.contains('permission denied')) {
+        return "You don't have permission to do that.";
+      }
+      if (error.code == '23503') {
+        return "A linked record is missing. Please try again.";
+      }
+      return "Database error: ${error.message}";
+    }
+    // Surface short, human exception messages (our own validation failures)
+    // instead of hiding every cause behind "Something went wrong".
+    final cleaned = raw.replaceFirst(RegExp(r'^Exception:\s*'), '').trim();
+    if (cleaned.isNotEmpty &&
+        cleaned.length <= 160 &&
+        !cleaned.startsWith('Instance of')) {
+      return cleaned;
     }
     return "Something went wrong. Please try again.";
   }
