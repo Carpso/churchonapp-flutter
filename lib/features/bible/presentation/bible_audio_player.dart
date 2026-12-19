@@ -20,6 +20,10 @@ class BibleAudioPlayer extends ConsumerStatefulWidget {
   final List<BibleVerse>? verses;
   final void Function(int newChapter)? onChapterChange;
 
+  /// Fires as the TTS narrator moves to a new verse, so the reader can
+  /// highlight and scroll to it (read-along).
+  final void Function(int verse)? onVerseChange;
+
   const BibleAudioPlayer({
     super.key,
     required this.bookName,
@@ -29,6 +33,7 @@ class BibleAudioPlayer extends ConsumerStatefulWidget {
     this.translationCode = 'kjv',
     this.verses,
     this.onChapterChange,
+    this.onVerseChange,
   });
 
   @override
@@ -129,6 +134,7 @@ class _BibleAudioPlayerState extends ConsumerState<BibleAudioPlayer> {
       widget.bookName,
       widget.chapter,
       widget.verses!,
+      onVerseChange: widget.onVerseChange,
     );
     if (mounted) setState(() => _isLoading = false);
   }

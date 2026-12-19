@@ -30,6 +30,7 @@ import 'bible_audio_player.dart';
 import 'scripture_audio_button.dart';
 import 'study_plans_screen.dart';
 import 'parallel_bible_screen.dart';
+import 'verse_discussion_sheet.dart';
 import '../../bible_study/presentation/bible_study_list_screen.dart';
 import 'scripture_memory_screen.dart';
 import 'deep_study_suite_screen.dart';
@@ -192,6 +193,8 @@ class _BibleScreenState extends ConsumerState<BibleScreen> {
   int _activeBottomTab = 0;
   int _bookSelectorTab = 0;
   bool _showAudioPlayer = false;
+  // Verse currently being read aloud (read-along highlight), or null.
+  int? _readingVerse;
   final Set<String> _highlightedVerses = {};
   final GlobalKey _verseImageKey = GlobalKey();
 
@@ -484,8 +487,14 @@ class _BibleScreenState extends ConsumerState<BibleScreen> {
                     totalChapters: _maxChapter,
                     translationCode: selectedTranslation,
                     verses: verses,
+                    onVerseChange: (verse) {
+                      if (!mounted) return;
+                      setState(() => _readingVerse = verse);
+                      _scrollToVerse(verse);
+                    },
                     onChapterChange: (ch) => setState(() {
                       selectedChapter = ch;
+                      _readingVerse = null;
                       _persistReadingPosition();
                     }),
                   ),
@@ -555,7 +564,7 @@ class _BibleScreenState extends ConsumerState<BibleScreen> {
                           final isRedLetter = showRedLetters &&
                               isRedLetterVerse(selectedBook, v.chapter, v.verse);
                           return GestureDetector(
-                            onTap: () {
+                            onTap: () async {
                               if (_activeBottomTab == 0) {
                                 final saved = bookOrder != null && hasFavorite;
                                 if (bookOrder == null) {
@@ -567,7 +576,12 @@ class _BibleScreenState extends ConsumerState<BibleScreen> {
                                     }
                                   });
                                 } else {
-                                  ref
+                                  // AWAIT the write before invalidating. The old
+                                  // code fired setVerseFlag and refetched in the
+                                  // same tick, so the refetch raced the insert and
+                                  // the verse never rendered as highlighted.
+                                  final messenger = ScaffoldMessenger.of(context);
+                                  final result = await ref
                                       .read(bibleVerseServiceProvider)
                                       .setVerseFlag(
                                         bookId: bookOrder,
@@ -575,16 +589,26 @@ class _BibleScreenState extends ConsumerState<BibleScreen> {
                                         verse: v.verse,
                                         isFavorite: !saved,
                                       );
+                                  if (!mounted) return;
                                   ref.invalidate(verseNotesProvider((
                                     bookId: bookOrder,
                                     chapter: selectedChapter,
                                     verse: null,
                                   )));
-                                  ScaffoldMessenger.of(context).showSnackBar(
+                                  ref.invalidate(verseNotesProvider((
+                                    bookId: bookOrder,
+                                    chapter: selectedChapter,
+                                    verse: v.verse,
+                                  )));
+                                  messenger.showSnackBar(
                                     SnackBar(
-                                      content: Text(!saved
-                                          ? 'Highlighted ${v.chapter}:${v.verse}'
-                                          : 'Highlight removed'),
+                                      content: Text(result == null
+                                          ? 'Could not save the highlight — check your connection'
+                                          : (!saved
+                                              ? 'Highlighted ${v.chapter}:${v.verse}'
+                                              : 'Highlight removed')),
+                                      backgroundColor:
+                                          result == null ? Colors.orange : null,
                                       duration: const Duration(seconds: 1),
                                     ),
                                   );
@@ -598,16 +622,21 @@ class _BibleScreenState extends ConsumerState<BibleScreen> {
                               padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 12),
                               margin: const EdgeInsets.only(bottom: 8),
                               decoration: BoxDecoration(
-                                color: isHighlighted
-                                    ? Colors.amber.withValues(alpha: isDarkTheme ? 0.18 : 0.14)
-                                    : (isDarkTheme
-                                          ? Colors.white.withValues(alpha: 0.03)
-                                          : Colors.white.withValues(alpha: 0.55)),
+                                color: _readingVerse == v.verse
+                                    ? Colors.amber.withValues(alpha: isDarkTheme ? 0.30 : 0.24)
+                                    : (isHighlighted
+                                          ? Colors.amber.withValues(alpha: isDarkTheme ? 0.18 : 0.14)
+                                          : (isDarkTheme
+                                                ? Colors.white.withValues(alpha: 0.03)
+                                                : Colors.white.withValues(alpha: 0.55))),
                                 borderRadius: BorderRadius.circular(14),
                                 border: Border.all(
-                                  color: isHighlighted
-                                      ? Colors.amber.withValues(alpha: 0.35)
-                                      : (isDarkTheme ? Colors.white10 : Colors.black.withValues(alpha: 0.04)),
+                                  color: _readingVerse == v.verse
+                                      ? Colors.amber
+                                      : (isHighlighted
+                                            ? Colors.amber.withValues(alpha: 0.35)
+                                            : (isDarkTheme ? Colors.white10 : Colors.black.withValues(alpha: 0.04))),
+                                  width: _readingVerse == v.verse ? 1.4 : 1,
                                 ),
                               ),
                               child: Row(
@@ -1049,6 +1078,17 @@ class _BibleScreenState extends ConsumerState<BibleScreen> {
                               onTap: () => saveNote(
                                 isLiked ? 'Like removed' : 'Liked',
                                 isLiked: !isLiked,
+                              ),
+                            ),
+                            _actionChip(
+                              LucideIcons.messagesSquare,
+                              'Discuss',
+                              Colors.teal,
+                              onTap: () => showVerseDiscussion(
+                                context,
+                                bookName: selectedBook,
+                                chapter: verse.chapter,
+                                verse: verse.verse,
                               ),
                             ),
                             _actionChip(
