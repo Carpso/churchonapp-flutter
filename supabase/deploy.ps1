@@ -423,7 +423,8 @@ $migrations = @(
  "20261286_revoke_anon_execute_secdef.sql",
   "20261287_staff_moderate_social_posts.sql",
   "20261288_streaming_governance.sql",
-  "20261289_fix_stream_notification_trigger.sql"
+  "20261289_fix_stream_notification_trigger.sql",
+  "20261290_streaming_access_and_recorded_sermons.sql"
 )
 
 

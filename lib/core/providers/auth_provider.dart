@@ -7,6 +7,25 @@ import '../config/env.dart';
 import '../services/fresh_auth_header.dart';
 import '../services/tenant_service.dart';
 
+/// Roles that must enroll MFA before using the app.
+///
+/// ONE source of truth: [AuthNotifier.signIn] and the router's MFA gate both
+/// use [roleNeedsMfaSetup]. When they disagreed, an ordinary member who signed
+/// in with Google was forced to `/two-factor-setup` and bounced there forever
+/// (the "stuck routing to and from" report), while the password flow only
+/// protected leadership roles.
+const Set<String> kMfaProtectedRoles = {
+  'superadmin', 'coa_employee', 'admin', 'pastor', 'bishop', 'apostle',
+  'prophet', 'general_secretary', 'general_treasurer', 'treasurer', 'leader',
+  'department_leader', 'worship_leader', 'praise_team_leader',
+  'assistant_pastor', 'assistant_bishop',
+};
+
+/// True when [role] is a protected (leadership / platform staff) role.
+bool roleNeedsMfaSetup(String? role) =>
+    kMfaProtectedRoles.contains((role ?? '').toLowerCase());
+
+
 class AuthState {
   final User? user;
   final bool isLoading;
@@ -165,12 +184,7 @@ class AuthNotifier extends Notifier<AuthState> {
           final uid = authResult.user!.id;
           final profile = await _client.from('profiles').select('role').eq('id', uid).maybeSingle();
           final role = (profile?['role'] as String? ?? '').toLowerCase();
-          const protectedRoles = {
-            'superadmin','coa_employee','admin','pastor','bishop','apostle','prophet',
-            'general_secretary','general_treasurer','treasurer','leader','department_leader',
-            'worship_leader','praise_team_leader','assistant_pastor','assistant_bishop'
-          };
-          if (protectedRoles.contains(role)) {
+          if (roleNeedsMfaSetup(role)) {
             state = AuthState(user: authResult.user, isLoading: false, requiresMfaSetup: true);
             return;
           }
@@ -217,61 +231,60 @@ class AuthNotifier extends Notifier<AuthState> {
           redirectTo: '$_oauthRedirectTo/auth/callback',
         );
         if (!started) {
-          state = AuthState(user: state.user, isLoading: false, errorMessage: 'Google sign-in could not be started. Please try again.');
-          return;
+          state = AuthState(
+            user: state.user,
+            isLoading: false,
+            errorMessage:
+                'Google sign-in could not be started. Please try again.',
+          );
         }
-        // Browser is redirecting to Google. Keep loading state briefly; if the
-        // redirect is blocked, recover loading state so the UI doesn't get stuck.
-        Future<void>.delayed(const Duration(seconds: 4), () {
-          if (state.isLoading && state.user == null) {
-            state = AuthState(user: state.user, isLoading: false);
-          }
-        });
+        // On success deliberately keep isLoading=true: the browser is
+        // navigating to Google. Clearing it here made the button flash back to
+        // idle mid-redirect (part of the "stuck routing to and from" report).
         return;
       }
 
       final rawClientId = Env.googleWebClientId.trim();
       final webClientId = rawClientId.isNotEmpty ? rawClientId : null;
+      final googleSignIn = GoogleSignIn(serverClientId: webClientId);
 
-      final GoogleSignIn googleSignIn = GoogleSignIn(
-        clientId: kIsWeb ? webClientId : null,
-        serverClientId: webClientId,
-      );
-
+      GoogleSignInAccount? googleUser;
       try {
-        final googleUser = await googleSignIn.signIn();
-        if (googleUser == null) {
-          state = AuthState(user: state.user, isLoading: false);
-          return;
-        }
-
-        final googleAuth = await googleUser.authentication;
-        final accessToken = googleAuth.accessToken;
-        final idToken = googleAuth.idToken;
-
-        if (idToken != null) {
-          final response = await _client.auth.signInWithIdToken(
-            provider: OAuthProvider.google,
-            idToken: idToken,
-            accessToken: accessToken,
-          );
-          if (response.user != null) {
-            state = AuthState(user: response.user, isLoading: false);
-          }
-        } else {
-          // Fallback to Supabase OAuth if ID token missing
-          await _client.auth.signInWithOAuth(
-            OAuthProvider.google,
-            redirectTo: _oauthRedirectTo,
-          );
-        }
+        googleUser = await googleSignIn.signIn();
       } catch (nativeError) {
-        debugPrint("Native Google Sign-In failed: $nativeError. Attempting OAuth redirect fallback.");
+        // Plugin missing/Play services unavailable: fall back to the system
+        // browser OAuth flow instead of leaving the user on a dead button.
+        debugPrint(
+            'Native Google Sign-In failed: $nativeError. Falling back to OAuth redirect.');
         await _client.auth.signInWithOAuth(
           OAuthProvider.google,
           redirectTo: _oauthRedirectTo,
         );
+        return;
       }
+      if (googleUser == null) {
+        // The user dismissed the account picker.
+        state = AuthState(user: state.user, isLoading: false);
+        return;
+      }
+
+      final googleAuth = await googleUser.authentication;
+      final idToken = googleAuth.idToken;
+      final accessToken = googleAuth.accessToken;
+      if (idToken == null) {
+        await _client.auth.signInWithOAuth(
+          OAuthProvider.google,
+          redirectTo: _oauthRedirectTo,
+        );
+        return;
+      }
+
+      final response = await _client.auth.signInWithIdToken(
+        provider: OAuthProvider.google,
+        idToken: idToken,
+        accessToken: accessToken,
+      );
+      state = AuthState(user: response.user ?? state.user, isLoading: false);
 
       try {
         final uid = _client.auth.currentUser?.id;
@@ -287,10 +300,11 @@ class AuthNotifier extends Notifier<AuthState> {
         debugPrint('Failed to log login history: $logErr');
       }
     } catch (e) {
-      state = AuthState(user: state.user, isLoading: false, errorMessage: _friendlyAuthError(e));
+      state = AuthState(
+          user: state.user,
+          isLoading: false,
+          errorMessage: _friendlyAuthError(e));
       rethrow;
-    } finally {
-      state = AuthState(user: state.user, isLoading: false, errorMessage: state.errorMessage);
     }
   }
 

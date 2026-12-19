@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased - 2026-12-19 (streaming access + recorded sermons, plan upgrade ids, tenant-type switching, Google sign-in/MFA)
+
+**Streaming access & recorded sermons (migration `20261290`, applied live)**
+- `private.resolve_stream_tenancy_id()` + `private.ensure_stream_config()`: every streaming RPC/trigger now resolves `churches.id` <-> `tenants.id` and provisions a baseline `church_stream_config` when a church has none.
+- `grant_streaming_minutes` / `set_streaming_plan`: COA can grant minutes or set a plan for ANY church, even after its trial grant is exhausted, and even when no config row existed. The admin console resolves the tenancy id, searches people (name/email/phone) as well as churches, and no longer hides the grant/plan controls when the row is missing.
+- Replay upload gate: honours COA bonus minutes and exempts confirmed broadcasts, so the stream that consumed the LAST trial minute can still publish its recording. The Sermons tab now reloads itself when a recording is archived, when its tab is reopened and on app resume, so a new replay appears without a manual refresh.
+- Hardening: tenant clients can no longer forge `live_streams.minutes_consumed` or `church_stream_config.bonus_minutes` / `trial_minutes_used` / `trial_minutes_total`; allowance changes stay COA-only.
+
+**Tenant plan upgrades**
+- `TenantService.getTenantById` never selected `churches.plan`, so every church tenant loaded as Silver even after an upgrade; it also looked the church up by `id` only (5 churches have `churches.id != tenant_id`). Both fixed.
+- Paywall plan changes (Silver/Gold/Platinum, onboarding fee) wrote `WHERE id = <tenancy id>` and could update ZERO rows; they now match `tenant_id` or `id`, and the selected tenant is reloaded immediately so limits/badges update without a restart.
+- Feature toggles (admin + superadmin) wrote church settings by tenancy id - same fix.
+
+**Tenant-type switching (church <-> bookshop)**
+- Selecting a tenant of a different entity type now lands on that type's surface (`/bookshop` or `/`) instead of popping back into the previous type's screens; same-type switches still pop seamlessly.
+
+**Google sign-in & MFA**
+- The universal MFA gate sent EVERY signed-in user to `/two-factor-setup` (including Google members with no TOTP), which is the "stuck routing to and from" after picking an account. The gate now only applies to protected leadership/staff roles (`kMfaProtectedRoles`, shared with `signIn`).
+- Mobile OAuth callback no longer force-navigates to `/` before the SDK exchanges the code (the bounce); the SDK + auth listener own it.
+- `signInWithGoogle` no longer clears its loading state mid-redirect (web) and no longer leaves a dead spinner after a dismissed picker; errors reset cleanly.
+
+**Release**
+- Web deployed to Cloudflare Pages (`main.dart.js` 11,757,602 bytes, byte-identical on production).
+
 ## Unreleased - 2026-12-11 (nav flicker root-caused, 9 failing tests fixed, release +398/+399)
 
 **Router — "tap a tab and it bounces back to Home" (root cause, Android + web)**

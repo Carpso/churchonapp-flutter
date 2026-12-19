@@ -26,6 +26,59 @@ class ServiceRecordingUpload {
 
   static const _pendingKey = 'coa_pending_service_recordings';
 
+  /// Bumped every time a recording is archived onto its stream row.
+  ///
+  /// The Sermons tab is kept alive by the navigation shell, so a sermon that
+  /// is created by the DB trigger after the upload would otherwise never show
+  /// up without a manual pull-to-refresh. The library listens to this and
+  /// reloads itself.
+  static final ValueNotifier<int> archiveRevision = ValueNotifier<int>(0);
+
+  /// The stream facts the replay gate depends on, or null when unavailable.
+  static Future<Map<String, dynamic>?> fetchStreamGateRow(
+      String streamId) async {
+    try {
+      final row = await Supabase.instance.client
+          .from('live_streams')
+          .select('church_id, broadcast_started_at, minutes_consumed')
+          .eq('id', streamId)
+          .maybeSingle();
+      return row == null ? null : Map<String, dynamic>.from(row);
+    } catch (e) {
+      debugPrint('Service recording gate row unavailable (fail-open): $e');
+      return null;
+    }
+  }
+
+  /// A stream that actually broadcast already drew its minutes down, so its
+  /// replay is always publishable (mirrors private.gate_recording_upload).
+  static bool isConfirmedBroadcastRow(Map<String, dynamic>? row) {
+    if (row == null) return false;
+    if (row['minutes_consumed'] == true) return true;
+    return row['broadcast_started_at'] != null;
+  }
+
+  /// True when the replay upload would be rejected by the plan gate.
+  ///
+  /// Fails OPEN (returns false) when the check itself cannot complete: the DB
+  /// trigger is the hard gate and a network error must never block a church
+  /// from publishing a service it already recorded.
+  static Future<bool> isUploadGated(String streamId) async {
+    final row = await fetchStreamGateRow(streamId);
+    if (row == null) return false;
+    if (isConfirmedBroadcastRow(row)) return false;
+    final churchId = row['church_id']?.toString();
+    if (churchId == null || churchId.isEmpty) return false;
+    try {
+      final ent = await UnifiedStreamService(Supabase.instance.client)
+          .fetchStreamingEntitlement(churchId);
+      if (ent == null || !ent.configured) return false;
+      return !ent.canUpload;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Uploads [filePath] and archives it onto stream [streamId].
   ///
   /// Returns the stored public URL on success, or null on failure (the local
@@ -35,34 +88,15 @@ class ServiceRecordingUpload {
     required String filePath,
   }) async {
     // PLAN GATE (mirrors trg_live_streams_gate_upload server-side): without a
-    // paid plan or remaining trial minutes, do not even START the upload — the
-    // DB would reject the archive_url write, and every retry would burn the
-    // bandwidth for a replay that cannot be published. The pending queue holds
-    // the recording until the church subscribes, then this gate opens.
-    //
-    // The entitlement RPC takes a CHURCH id, never a live_streams id: passing
-    // the stream id raised not_your_church and, because the fetch fails open,
-    // the gate silently did nothing.
-    try {
-      final churchRow = await Supabase.instance.client
-          .from('live_streams')
-          .select('church_id')
-          .eq('id', streamId)
-          .maybeSingle();
-      final churchId = churchRow?['church_id']?.toString();
-      if (churchId != null && churchId.isNotEmpty) {
-        final ent = await UnifiedStreamService(Supabase.instance.client)
-            .fetchStreamingEntitlement(churchId);
-        if (ent != null && ent.configured && !ent.canUpload) {
-          debugPrint(
-              'Service recording upload gated: no active plan/trial minutes for $churchId');
-          return null;
-        }
-      }
-    } catch (_) {
-      // Entitlement unavailable: proceed (fail-open). The DB trigger remains
-      // the hard gate; a failed archive_url write surfaces as a normal failure
-      // and re-queues.
+    // paid plan or remaining trial+bonus minutes, do not even START the upload
+    // — the DB would reject the archive_url write, and every retry would burn
+    // the bandwidth for a replay that cannot be published. A stream that
+    // actually broadcast is exempt (it already consumed its minutes). The
+    // pending queue holds the recording until the church subscribes.
+    if (await isUploadGated(streamId)) {
+      debugPrint(
+          'Service recording upload gated: no active plan/trial minutes for stream $streamId');
+      return null;
     }
 
     try {
@@ -91,6 +125,11 @@ class ServiceRecordingUpload {
         'archive_url': url,
         'archive_status': 'ready',
       }).eq('id', streamId);
+
+      // The update above fires trg_live_stream_recorded_service ->
+      // sync_recorded_service, so the sermon row exists by the time this
+      // future completes. Tell the Sermons tab to reload.
+      archiveRevision.value++;
 
       debugPrint('Service recording archived: $url');
       return url;

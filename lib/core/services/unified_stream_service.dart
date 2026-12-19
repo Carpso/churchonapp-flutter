@@ -1036,6 +1036,15 @@ class StreamingEntitlement {
   /// paid → weekly cap, unpaid → trial+bonus remaining). Null = compute locally.
   final bool? serverCanStream;
 
+  /// Server-computed replay-upload gate (`can_upload`). Distinct from
+  /// [serverCanStream] on a paid plan that hit its weekly cap: streaming is
+  /// blocked but the DB still allows publishing a replay.
+  final bool? serverCanUpload;
+
+  /// The canonical streaming id the RPC resolved for the church passed in
+  /// (tenant id). `churches.id` differs from it for some churches.
+  final String? resolvedChurchId;
+
   StreamingEntitlement({
     required this.configured,
     required this.isPaid,
@@ -1045,6 +1054,8 @@ class StreamingEntitlement {
     this.weeklyUsed = 0,
     this.weeklyMax = 0,
     this.serverCanStream,
+    this.serverCanUpload,
+    this.resolvedChurchId,
   });
 
   int get trialTotalEffective => trialTotal + bonusMinutes;
@@ -1065,15 +1076,19 @@ class StreamingEntitlement {
           ? (weeklyMax <= 0 || weeklyUsed < weeklyMax)
           : trialRemaining > 0);
 
-  /// Uploading a replay: same gate as streaming (owner decision — trial
-  /// minutes include uploads; once exhausted, a plan is required).
-  bool get canUpload => canStream;
+  /// Uploading a replay: the server verdict when present, else a paid plan or
+  /// remaining trial+bonus minutes (the DB gate also exempts broadcasts that
+  /// already consumed their minutes).
+  bool get canUpload =>
+      serverCanUpload ?? (isPaid || trialRemaining > 0);
 
   /// HD (720p) capture is a paid-only option; everyone else records 360p.
   bool get canHd => isPaid;
 
   factory StreamingEntitlement.fromMap(Map<String, dynamic> map) {
     int asInt(dynamic v) => (v is num) ? v.toInt() : int.tryParse('$v') ?? 0;
+    bool? asBool(dynamic v) => v is bool ? v : null;
+    final churchId = map['church_id']?.toString();
     return StreamingEntitlement(
       configured: map['configured'] == true,
       isPaid: map['is_paid'] == true,
@@ -1082,7 +1097,10 @@ class StreamingEntitlement {
       bonusMinutes: asInt(map['bonus_minutes']),
       weeklyUsed: asInt(map['weekly_used']),
       weeklyMax: asInt(map['weekly_max']),
-      serverCanStream: map['can_stream'] is bool ? map['can_stream'] as bool : null,
+      serverCanStream: asBool(map['can_stream']),
+      serverCanUpload: asBool(map['can_upload']),
+      resolvedChurchId:
+          (churchId == null || churchId.isEmpty) ? null : churchId,
     );
   }
 }

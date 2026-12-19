@@ -1747,6 +1747,9 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
     // "Bad state: Using ref when a widget is about to or has been unmounted".
     final tenantNotifier = ref.read(currentTenantProvider.notifier);
     final navBarNotifier = ref.read(navBarVisibleProvider.notifier);
+    // Captured BEFORE the switch: deciding where to land afterwards depends on
+    // whether this selection changes the entity TYPE (church <-> bookshop).
+    final previousType = ref.read(currentTenantProvider)?.type;
     try {
       final rawId = tenant['id']?.toString() ?? '';
       final rawSlug = tenant['slug']?.toString() ?? '';
@@ -1802,12 +1805,19 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
       if (mounted) {
         navBarNotifier.show();
         final redirect = GoRouterState.of(context).uri.queryParameters['redirect'];
+        final typeChanged =
+            previousType != null && previousType != tenantObj.type;
         if (redirect != null && redirect.isNotEmpty) {
           context.go(Uri.decodeComponent(redirect));
-        } else if (Navigator.of(context).canPop()) {
+        } else if (!typeChanged && Navigator.of(context).canPop()) {
+          // Same entity type: returning to the previous screen is seamless.
           Navigator.of(context).pop();
         } else {
-          context.go('/');
+          // The entity TYPE changed (or there is nothing to pop): land on the
+          // surface that belongs to it. Popping back into a church screen with
+          // a bookshop tenant active is the "wrong home" bounce users see when
+          // interchanging between bookshop and church.
+          context.go(tenantObj.isBookshop ? '/bookshop' : '/');
         }
       }
     } catch (e, stack) {

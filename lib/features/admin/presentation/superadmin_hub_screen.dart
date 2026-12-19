@@ -129,7 +129,7 @@ class _SuperadminHubScreenState extends ConsumerState<SuperadminHubScreen> {
       final tenantsCount = activeChurchesRes.length;
 
       // Pending registrations list
-      final pendingRes = await client.from('churches').select('id, name, pastor_name, country, contact_phone, location, is_verified, subscription_ends_at, logo_url').eq('is_verified', false);
+      final pendingRes = await client.from('churches').select('id, tenant_id, name, pastor_name, country, contact_phone, location, is_verified, subscription_ends_at, logo_url').eq('is_verified', false);
       final pendingList = List<Map<String, dynamic>>.from(pendingRes);
 
       // Pending subscription payments
@@ -212,7 +212,7 @@ class _SuperadminHubScreenState extends ConsumerState<SuperadminHubScreen> {
         final pastorId = parts[0];
         final role = parts[1];
         await client.from('profiles').update({
-          'tenant_id': church['id'],
+          'tenant_id': church['tenant_id'] ?? church['id'],
           'role': role,
         }).eq('id', pastorId);
       }
@@ -1436,7 +1436,7 @@ class _SuperadminHubScreenState extends ConsumerState<SuperadminHubScreen> {
               try {
                 await client.from('churches').update({
                   'settings': updatedSettings,
-                }).eq('id', tenant.id);
+                }).or('tenant_id.eq.${tenant.id},id.eq.${tenant.id}');
                 
                 final updatedTenant = await ref.read(tenantServiceProvider).getTenantById(tenant.id);
                 if (updatedTenant != null) {

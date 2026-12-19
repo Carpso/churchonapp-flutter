@@ -200,7 +200,11 @@ class _FeatureTogglesScreenState extends ConsumerState<FeatureTogglesScreen> {
     final updatedSettings = Map<String, dynamic>.from(tenant.settings ?? {});
     updatedSettings[key] = value;
     try {
-      await Supabase.instance.client.from('churches').update({'settings': updatedSettings}).eq('id', tenant.id);
+      await Supabase.instance.client
+          .from('churches')
+          .update({'settings': updatedSettings})
+          .or('tenant_id.eq.${tenant.id},id.eq.${tenant.id}');
+
       ref.invalidate(currentTenantProvider);
       if (mounted) setState(() {});
     } catch (e) {

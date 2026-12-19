@@ -197,7 +197,10 @@ class _HomeSubscriptionPaywallState extends ConsumerState<HomeSubscriptionPaywal
             'payment_reference': reference,
             'payment_submitted_at': DateTime.now().toIso8601String(),
             'onboarding_balance_due': balance,
-          }).eq('id', widget.tenant.id);
+            // `widget.tenant.id` is the TENANCY id; `churches.id` differs from
+            // it for some churches, so match either column instead of writing
+            // to zero rows silently.
+          }).or('tenant_id.eq.${widget.tenant.id},id.eq.${widget.tenant.id}');
           if (mounted) {
             ref.read(currentTenantProvider.notifier).loadTenant();
           }
@@ -494,6 +497,9 @@ class _PlanSelectionScreen extends ConsumerWidget {
 
     final tenantId = ref.read(currentTenantProvider)?.id;
     if (tenantId == null) return;
+    // Captured before any await: the payment sheet can outlive this widget, and
+    // touching `ref` after disposal throws.
+    final tenantNotifier = ref.read(currentTenantProvider.notifier);
 
     // For Silver (free), just update the plan immediately
     if (plan == TenantPlan.silver) {
@@ -503,7 +509,13 @@ class _PlanSelectionScreen extends ConsumerWidget {
         builder: (_) => const Center(child: CircularProgressIndicator()),
       );
       try {
-        await client.from('churches').update({'plan': 'silver'}).eq('id', tenantId);
+        await client
+            .from('churches')
+            .update({'plan': 'silver'})
+            .or('tenant_id.eq.$tenantId,id.eq.$tenantId');
+        // The plan lives on the tenant object the whole UI reads: without this
+        // reload the card kept showing the old plan until an app restart.
+        await tenantNotifier.reload();
         if (context.mounted) Navigator.pop(context);
         if (context.mounted) {
           showAppSnackBar(context, "Downgraded to Silver plan", status: AppStatus.info);
@@ -542,7 +554,9 @@ class _PlanSelectionScreen extends ConsumerWidget {
             'payment_submitted_at': DateTime.now().toIso8601String(),
             'subscription_ends_at': DateTime.now().add(Duration(days: extendDays)).toIso8601String(),
             'onboarding_balance_due': balance,
-          }).eq('id', tenantId);
+          }).or('tenant_id.eq.$tenantId,id.eq.$tenantId');
+          // Reflect the new plan immediately (limits, badges, paywall).
+          await tenantNotifier.reload();
         },
       ),
     );

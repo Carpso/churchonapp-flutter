@@ -57,7 +57,8 @@ class _CoaEmployeeDashboardState extends ConsumerState<CoaEmployeeDashboard> {
       double platformRevenue = 0.0;
 
       try {
-        final pendingRes = await client.from('churches').select('id, name, pastor_name, country, contact_phone, location, is_verified, subscription_ends_at, logo_url').eq('is_verified', false);
+        final pendingRes = await client.from('churches').select('id, tenant_id, name, pastor_name, country, contact_phone, location, is_verified, subscription_ends_at, logo_url').eq('is_verified', false);
+
         pendingList = List<Map<String, dynamic>>.from(pendingRes);
       } catch (e) {
         debugPrint("COA stats: pending churches query failed: $e");
@@ -134,7 +135,8 @@ class _CoaEmployeeDashboardState extends ConsumerState<CoaEmployeeDashboard> {
         final parts = pastorData.split(':');
         final pastorId = parts[0];
         final role = parts[1];
-        await client.from('profiles').update({'tenant_id': church['id'], 'role': role}).eq('id', pastorId);
+        await client.from('profiles').update({'tenant_id': church['tenant_id'] ?? church['id'], 'role': role}).eq('id', pastorId);
+
 
         // Notify the pastor about church approval
         try {

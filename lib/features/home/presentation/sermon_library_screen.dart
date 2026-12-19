@@ -13,7 +13,9 @@ import 'package:church_on_app/features/home/presentation/live_stream_screen.dart
 import 'package:church_on_app/features/home/data/live_streaming_service.dart';
 import 'package:church_on_app/features/bible/presentation/deep_study_suite_screen.dart';
 import 'package:church_on_app/core/widgets/kael_explain_sheet.dart';
+import 'package:church_on_app/core/providers/tab_selection_provider.dart';
 import 'package:church_on_app/features/media/presentation/transcript_status_chip.dart';
+import 'package:church_on_app/features/modules/live_streaming/data/service_recording_upload.dart';
 
 class SermonLibraryScreen extends ConsumerStatefulWidget {
   const SermonLibraryScreen({super.key});
@@ -22,7 +24,8 @@ class SermonLibraryScreen extends ConsumerStatefulWidget {
   ConsumerState<SermonLibraryScreen> createState() => _SermonLibraryScreenState();
 }
 
-class _SermonLibraryScreenState extends ConsumerState<SermonLibraryScreen> with AutomaticKeepAliveClientMixin {
+class _SermonLibraryScreenState extends ConsumerState<SermonLibraryScreen>
+    with AutomaticKeepAliveClientMixin, WidgetsBindingObserver {
   @override
   bool get wantKeepAlive => true;
 
@@ -46,8 +49,40 @@ class _SermonLibraryScreenState extends ConsumerState<SermonLibraryScreen> with 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    ServiceRecordingUpload.archiveRevision.addListener(_onArchiveRevision);
     _loadCategories();
     _loadSermons();
+  }
+
+  @override
+  void dispose() {
+    ServiceRecordingUpload.archiveRevision.removeListener(_onArchiveRevision);
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // A recording archived in the background (or on another screen) while the
+    // app was away must appear when the user comes back.
+    if (state == AppLifecycleState.resumed) _reloadSilently();
+  }
+
+  void _onArchiveRevision() => _reloadSilently();
+
+  bool _reloading = false;
+
+  /// Re-fetches in place: no shimmer, no cleared list, so a kept-alive tab
+  /// updates itself without flashing.
+  Future<void> _reloadSilently() async {
+    if (!mounted || _reloading) return;
+    _reloading = true;
+    try {
+      await Future.wait([_loadSermons(), _loadCategories()]);
+    } finally {
+      _reloading = false;
+    }
   }
 
   Future<void> _loadCategories() async {
@@ -116,6 +151,13 @@ class _SermonLibraryScreenState extends ConsumerState<SermonLibraryScreen> with 
   @override
   Widget build(BuildContext context) {
     super.build(context);
+    // Tapping the Sermons tab (even the already-open one) reloads in place, so
+    // a service recorded minutes ago shows up without a manual refresh.
+    ref.listen<TabTap>(tabSelectionProvider, (previous, next) {
+      if (next.index == 1 && next.tick != (previous?.tick ?? -1)) {
+        _reloadSilently();
+      }
+    });
     final tenant = ref.watch(currentTenantProvider);
     final liveStatus = tenant != null
         ? ref.watch(liveStatusProvider(tenant.id)).value

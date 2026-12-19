@@ -98,12 +98,22 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   }
 
   Future<void> _handleGoogleSignIn() async {
+    if (_isGoogleLoading) return;
     setState(() => _isGoogleLoading = true);
     try {
       await ref.read(authProvider.notifier).signInWithGoogle();
-      // Web: browser redirects to Google/Supabase callback. Keep loading to avoid
-      // a stuck-looking UI; only clear it if redirect did not happen.
-      if (kIsWeb) return;
+      if (!mounted) return;
+      // Web: the browser is navigating to Google/Supabase, keep the spinner.
+      // Safety net only: if the redirect never leaves this page, do not trap
+      // the button forever.
+      if (kIsWeb) {
+        Future<void>.delayed(const Duration(seconds: 10), () {
+          if (mounted && ref.read(authProvider).user == null) {
+            setState(() => _isGoogleLoading = false);
+          }
+        });
+        return;
+      }
     } on GoException {
       debugPrint('GoException during Google sign-in redirect race (benign)');
     } catch (e) {
@@ -116,9 +126,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       }
     } finally {
       if (mounted && !kIsWeb) setState(() => _isGoogleLoading = false);
-      if (mounted && kIsWeb && ref.read(authProvider).user == null) {
-        setState(() => _isGoogleLoading = false);
-      }
     }
   }
 

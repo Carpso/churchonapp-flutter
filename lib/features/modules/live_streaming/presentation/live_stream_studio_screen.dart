@@ -1934,18 +1934,11 @@ class _LiveStreamStudioScreenState extends ConsumerState<LiveStreamStudioScreen>
   /// and the pending queue uploads it automatically once the church
   /// subscribes — nothing is ever lost.
   Future<void> _beginRecordingUpload(String streamId, String recordedPath) async {
-    // Re-fetch at decision time: a long service may have crossed the trial
-    // boundary since the studio opened. Fall back to the cached value.
-    final tenantId = _activeTenantId ??
-        widget.tenantId ??
-        ref.read(profileProvider).value?.tenantId;
-    StreamingEntitlement? ent;
-    if (tenantId != null && tenantId.isNotEmpty) {
-      ent = await UnifiedStreamService(Supabase.instance.client)
-          .fetchStreamingEntitlement(tenantId);
-    }
-    ent ??= _entitlement;
-    if (ent != null && ent.configured && !ent.canUpload) {
+    // Re-check at decision time: a long service may have crossed the trial
+    // boundary since the studio opened. A stream that actually broadcast is
+    // never gated (it already consumed its minutes) — see
+    // ServiceRecordingUpload.isUploadGated, which mirrors the DB trigger.
+    if (await ServiceRecordingUpload.isUploadGated(streamId)) {
       await ServiceRecordingUpload.enqueuePending(streamId, recordedPath);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(

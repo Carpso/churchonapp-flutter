@@ -508,7 +508,16 @@ final routerProvider = Provider<GoRouter>((ref) {
       // recreating the router.
       if (loggedIn) {
         final mfaAsync = ref.read(mfaEnrolledProvider);
-        if (mfaAsync.hasValue && mfaAsync.value == false && !isMfaSetup && !isMfaVerify && !isResetPassword) {
+        // Only PROTECTED roles are forced to enroll: a member who signs in
+        // with Google must never be trapped on /two-factor-setup. Same role
+        // list as AuthNotifier.signIn (kMfaProtectedRoles).
+        final role = ref.read(profileProvider).value?.role;
+        if (roleNeedsMfaSetup(role) &&
+            mfaAsync.hasValue &&
+            mfaAsync.value == false &&
+            !isMfaSetup &&
+            !isMfaVerify &&
+            !isResetPassword) {
           return '/two-factor-setup';
         }
       }

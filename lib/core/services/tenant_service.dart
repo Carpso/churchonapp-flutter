@@ -4,6 +4,13 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'plan_service.dart';
 
+/// True for a value PostgREST can compare against a uuid column. Legacy seed
+/// ids (`zm_1`) would make the whole request 400, so they must not be sent.
+final RegExp _uuidPattern = RegExp(
+  r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+);
+bool _isUuid(String? v) => v != null && _uuidPattern.hasMatch(v);
+
 class Tenant {
   final String id;
   final String slug;
@@ -255,13 +262,21 @@ class TenantService {
 
         // If church type, also fetch church-specific fields
         if (type == 'church') {
-          final churchData = await _client
-              .from('churches')
-              .select(
-                'id, slug, name, logo_url, logo, banner_url, primary_color, accent_color, surface_color, font_family, dark_mode, settings, latitude, longitude, treasurer_phone, subscription_ends_at, payment_reference, payment_submitted_at, onboarding_fee_paid, onboarding_balance_due, promotion_platinum_until, organization_id',
-              )
-              .eq('id', id)
-              .maybeSingle();
+          // `churches.id` is NOT always the tenancy id (5 churches differ), so
+          // look the row up by tenancy first and fall back to its own id.
+          const churchCols =
+              'id, slug, name, logo_url, logo, banner_url, primary_color, accent_color, surface_color, font_family, dark_mode, settings, latitude, longitude, treasurer_phone, subscription_ends_at, payment_reference, payment_submitted_at, plan, onboarding_fee_paid, onboarding_balance_due, promotion_platinum_until, organization_id';
+          dynamic q = _client.from('churches').select(churchCols).eq('tenant_id', id);
+          if (!_isUuid(id)) q = _client.from('churches').select(churchCols).eq('id', id);
+          var churchData = await q.maybeSingle();
+          if (churchData == null && _isUuid(id)) {
+            // Older rows may have been stored under churches.id only.
+            churchData = await _client
+                .from('churches')
+                .select(churchCols)
+                .eq('id', id)
+                .maybeSingle();
+          }
 
           if (churchData != null) {
             return Tenant.fromMap({...churchData, 'type': 'church'});

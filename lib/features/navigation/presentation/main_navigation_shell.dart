@@ -8,7 +8,9 @@ import '../../connect/data/call_service.dart';
 
 import '../../profile/data/notification_service.dart';
 import '../../transport/data/location_tracker_service.dart';
+import 'package:church_on_app/core/providers/tab_selection_provider.dart';
 import 'package:church_on_app/core/providers/profile_provider.dart';
+
 import 'package:church_on_app/core/providers/auth_provider.dart';
 import 'package:church_on_app/features/admin/presentation/lockdown_overlay.dart';
 import 'package:church_on_app/core/widgets/global_media_player.dart';
@@ -139,6 +141,9 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
 
   void _onTap(int index) {
     ref.read(navBarVisibleProvider.notifier).show();
+    // Kept-alive branches listen to this to refresh themselves when their tab
+    // is opened again (e.g. Sermons after a recording was archived).
+    ref.read(tabSelectionProvider.notifier).select(index);
     widget.navigationShell.goBranch(
       index,
       initialLocation: index == widget.navigationShell.currentIndex,

@@ -340,11 +340,15 @@ class _ChurchOnAppState extends ConsumerState<ChurchOnApp> with WidgetsBindingOb
       }
     }
 
-    // Handle Supabase OAuth redirect (Google Sign-In)
+    // Handle Supabase OAuth redirect (Google Sign-In).
+    //
+    // The SDK owns this callback: supabase_flutter's deep-link listener
+    // exchanges the code and emits the session, which _RouterRefresh turns
+    // into a redirect re-run. Navigating here ourselves raced that exchange
+    // (router.go('/') with no session yet → /login → auth event → home …),
+    // which is the "routing to and from" bounce reported after picking a
+    // Google account.
     if (uri.scheme == 'io.supabase.churchonapp') {
-      // Supabase handles the OAuth callback automatically
-      // Just navigate to home after successful auth
-      router.go('/');
       return;
     }
 

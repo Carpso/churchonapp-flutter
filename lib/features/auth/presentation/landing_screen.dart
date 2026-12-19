@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/services/expansion_service.dart';
 import 'package:church_on_app/core/utils/responsive.dart';
 import 'package:church_on_app/core/config/remote_config.dart';
+import 'package:church_on_app/core/services/app_download.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 class LandingScreen extends ConsumerWidget {
@@ -120,7 +121,7 @@ class LandingScreen extends ConsumerWidget {
                   ),
                   navAction("Download App", () async {
                     final url = Uri.parse(
-                      'https://pub-21d3ac216bf140caa31c8dbd2241eb61.r2.dev/builds/latest/ChurchOnApp.apk',
+                      AppDownload.apk(source: 'landing-nav'),
                     );
                     if (await canLaunchUrl(url)) {
                       await launchUrl(
@@ -220,7 +221,7 @@ class LandingScreen extends ConsumerWidget {
                 ),
                 _buildOutlineBigButton(context, "Download Android App", () async {
                   final url = Uri.parse(
-                    'https://pub-21d3ac216bf140caa31c8dbd2241eb61.r2.dev/builds/latest/ChurchOnApp.apk',
+                    AppDownload.apk(source: 'landing-hero'),
                   );
                   if (await canLaunchUrl(url)) {
                     await launchUrl(url, mode: LaunchMode.externalApplication);
@@ -1242,7 +1243,7 @@ class LandingScreen extends ConsumerWidget {
                           "Download Android App",
                           onTap: () async {
                             final url = Uri.parse(
-                              'https://pub-21d3ac216bf140caa31c8dbd2241eb61.r2.dev/builds/latest/ChurchOnApp.apk',
+                              AppDownload.apk(source: 'landing-footer'),
                             );
                             if (await canLaunchUrl(url)) {
                               await launchUrl(

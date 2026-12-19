@@ -399,3 +399,21 @@ SELECT count(*) FROM churches c
 SELECT command FROM cron.job WHERE jobname = 'stream-broadcast-detect';
 ```
 
+
+---
+
+## 10. Streaming access, id resolution & replay publishing (20261290, 2026-12-19)
+
+**Why:** three production complaints - a recorded service never reached the Sermons tab, COA could not grant access once trial minutes were spent, and the plan console acted on the wrong id.
+
+| Concern | How it works now |
+|---|---|
+| Canonical id | `private.resolve_stream_tenancy_id(p_id)`: `tenants.id` match first, then `churches.tenant_id` where `churches.id = p_id`, then a direct `tenant_id` match. Every streaming RPC and trigger resolves through it, so passing `churches.id` or the tenancy id both work. |
+| Missing config | `private.ensure_stream_config(p_church_id)` resolves, then inserts a baseline row (`is_paid=false`, 480 min/week, 1000 viewers, 90 days, 10 GB, 4 h, 1080p) with `ON CONFLICT (church_id) DO NOTHING`, provisioning-flag scoped. Called by the creation gate, the entitlement and the COA RPCs. |
+| COA grant / plan | `grant_streaming_minutes` and `set_streaming_plan` accept ANY church id, create the row when absent, return the resolved `church_id`, and keep the ledger (`streaming_minute_grants`). Only `is_platform_staff()` may call them. |
+| Replay publishing | `private.gate_recording_upload()` honours `bonus_minutes` (`used >= total + bonus`) and EXEMPTS confirmed broadcasts (`minutes_consumed` or `broadcast_started_at` set): the stream that spent the last minute can always publish its replay. Record-only rows still need a plan once the grant is gone (docs table above). The trigger is now `BEFORE INSERT OR UPDATE OF archive_url`. |
+| Entitlement | `get_streaming_entitlement(p_church_id)` returns the resolved `church_id` plus `can_upload` (separate from `can_stream`: a paid church at its weekly cap may still publish a replay). Callers may pass either id; members are still scoped to their own tenancy. |
+| Forge guards | `trg_live_streams_consume_guard` reverts client-supplied `live_streams.minutes_consumed`; `guard_church_stream_config_platform_cols()` now also preserves `trial_minutes_total`, `trial_minutes_used` and `bonus_minutes` for non-staff writers (nested trigger writes pass via `pg_trigger_depth() > 1`). |
+
+**Rule of thumb:** allowance columns are COA-owned. Tenants consume minutes by broadcasting; they never write the grant, the plan or the consumption flag.
+
