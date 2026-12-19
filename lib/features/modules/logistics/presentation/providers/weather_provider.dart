@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -6,6 +9,7 @@ import '../../data/weather_service.dart';
 import '../../data/weather_model.dart';
 import '../../data/logistics_service.dart';
 import '../../data/logistics_model.dart';
+import 'package:church_on_app/core/providers/tab_selection_provider.dart';
 import 'package:church_on_app/core/services/tenant_service.dart';
 
 final weatherServiceProvider = Provider<WeatherService>((ref) => WeatherService());
@@ -169,11 +173,43 @@ final weatherDataProvider = StreamProvider.autoDispose<WeatherData>((ref) async*
   // First reading right away.
   yield await fetch();
 
-// Periodic refresh - 10 min keeps us inside Open-Meteo's free-tier comfort
-  // zone (their current-conditions update cadence is ~15 min upstream).
-  yield* Stream<void>.periodic(const Duration(minutes: 10))
-      .asyncMap((_) => fetch());
+  // Re-fetch on a timer, on app resume AND whenever Home is reopened.
+  //
+  // A periodic timer alone is not enough: Dart timers are throttled while the
+  // app is backgrounded, so after a night in the background the chip could sit
+  // on one reading for hours - which reads as "the temperature is always 23°".
+  // The resume/tab triggers make it catch up the moment the user looks.
+  final trigger = StreamController<void>();
+  final timer = Timer.periodic(
+    const Duration(minutes: 10),
+    (_) => trigger.add(null),
+  );
+  final observer = _WeatherResumeObserver(() {
+    if (!trigger.isClosed) trigger.add(null);
+  });
+  WidgetsBinding.instance.addObserver(observer);
+  ref.onDispose(() {
+    timer.cancel();
+    WidgetsBinding.instance.removeObserver(observer);
+    trigger.close();
+  });
+  ref.listen<TabTap>(tabSelectionProvider, (previous, next) {
+    if (next.index == 0 && !trigger.isClosed) trigger.add(null);
+  });
+
+  yield* trigger.stream.asyncMap((_) => fetch());
 });
+
+/// Re-fetches the weather chip when the app comes back to the foreground.
+class _WeatherResumeObserver with WidgetsBindingObserver {
+  final VoidCallback onResume;
+  _WeatherResumeObserver(this.onResume);
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) onResume();
+  }
+}
 
 final busesProvider = FutureProvider.autoDispose<List<BusInfo>>((ref) async {
   final service = ref.watch(logisticsServiceProvider);
