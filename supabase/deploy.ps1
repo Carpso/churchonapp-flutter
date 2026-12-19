@@ -426,7 +426,8 @@ $migrations = @(
   "20261289_fix_stream_notification_trigger.sql",
   "20261290_streaming_access_and_recorded_sermons.sql",
   "20261291_public_profile_cards_anon.sql",
-  "20261292_verse_discussions.sql"
+  "20261292_verse_discussions.sql",
+  "20261293_verse_timestamps.sql"
 )
 
 
@@ -495,6 +496,7 @@ $functions = @(
     "migrate-to-r2"
     "migrate-coa-payments"
     "kael-ai"
+    "verse-align"
      "turn-credentials"
      "well-known"
      "generate-quiz-batch"
