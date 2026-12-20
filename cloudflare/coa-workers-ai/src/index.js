@@ -10,6 +10,8 @@
 //   POST /<model>                        e.g. POST /@cf/meta/llama-3.3-70b-instruct-fp8-fast
 //   Authorization: Bearer <AI_SHARED_SECRET>
 //   body: { messages, max_tokens, temperature, top_p, stream }
+//   (or for ASR models — e.g. POST /@cf/openai/whisper-large-v3-turbo —
+//    body: { audio: <base64>, vad_filter?, condition_on_previous_text? })
 //
 //   stream: false  → the raw Workers AI result object as JSON
 //                    (`{ "response": "..." }` or `{ choices: [...] }`)
@@ -88,7 +90,12 @@ export default {
     } catch {
       return json({ error: "invalid_json" }, 400);
     }
-    if (!body || !Array.isArray(body.messages) || body.messages.length === 0) {
+    // Chat models take `messages`; speech-to-text models (Whisper) take
+    // `audio` (base64 or byte array) and no messages at all. Accept either
+    // shape, and let Workers AI report model-specific validation errors.
+    const hasMessages = body && Array.isArray(body.messages) && body.messages.length > 0;
+    const hasAudio = body && (typeof body.audio === "string" || Array.isArray(body.audio));
+    if (!hasMessages && !hasAudio) {
       return json({ error: "messages_required" }, 400);
     }
 

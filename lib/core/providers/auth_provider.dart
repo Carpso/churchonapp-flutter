@@ -369,9 +369,27 @@ final authProvider = NotifierProvider<AuthNotifier, AuthState>(() {
 final mfaEnrolledProvider = FutureProvider<bool>((ref) async {
   final auth = ref.watch(authProvider);
   if (auth.user == null) return true;
+
+  // GoTrue has NO anonymous form of `/factors`: with no user access token the
+  // request goes out bearing the ANON key, and the server answers
+  // `403 bad_jwt: invalid claim: missing sub claim`. That produced a red
+  // console error on every app start while a session was still recovering
+  // (the auth notifier deliberately keeps the user through a transient null
+  // session event). Only ask when a real session exists — the next auth
+  // emission re-runs this provider.
+  final session = Supabase.instance.client.auth.currentSession;
+  final token = session?.accessToken ?? '';
+  if (token.isEmpty) return true;
+
   try {
     final factors = await Supabase.instance.client.auth.mfa.listFactors();
     return factors.totp.any((f) => f.status == FactorStatus.verified);
+  } on AuthException catch (e) {
+    // 401/403 here always means "token not usable yet" (mid-refresh or
+    // recovery). Fail open silently instead of logging a scary error.
+    if (e.statusCode == '401' || e.statusCode == '403') return true;
+    debugPrint('mfaEnrolledProvider check failed (fail-open): $e');
+    return true;
   } catch (e) {
     debugPrint('mfaEnrolledProvider check failed (fail-open): $e');
     return true;
