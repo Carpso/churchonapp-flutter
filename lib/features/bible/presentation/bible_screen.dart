@@ -16,6 +16,8 @@ import '../data/bible_service.dart';
 import '../data/bible_books_service.dart';
 import '../data/bible_book_model.dart';
 import '../data/bible_translations.dart';
+import '../data/bible_audio_r2.dart';
+import '../data/verse_timeline.dart';
 import '../data/study_settings_provider.dart';
 import 'package:church_on_app/core/providers/profile_provider.dart';
 import '../data/biblical_atlas_data.dart';
@@ -86,6 +88,7 @@ class _BibleScreenState extends ConsumerState<BibleScreen> {
   @override
   void dispose() {
     _verseScrollController.dispose();
+    _recordedSeekVerse.dispose();
     super.dispose();
   }
 
@@ -193,6 +196,10 @@ class _BibleScreenState extends ConsumerState<BibleScreen> {
   int _activeBottomTab = 0;
   int _bookSelectorTab = 0;
   bool _showAudioPlayer = false;
+  /// Request channel to the [BibleAudioPlayer]: set to a verse number to start
+  /// the recorded KJV read-along at that verse ("Play from here"). The player
+  /// clears it once consumed.
+  final ValueNotifier<int?> _recordedSeekVerse = ValueNotifier<int?>(null);
   // Verse currently being read aloud (read-along highlight), or null.
   int? _readingVerse;
   final Set<String> _highlightedVerses = {};
@@ -487,6 +494,7 @@ class _BibleScreenState extends ConsumerState<BibleScreen> {
                     totalChapters: _maxChapter,
                     translationCode: selectedTranslation,
                     verses: verses,
+                    seekVerse: _recordedSeekVerse,
                     onVerseChange: (verse) {
                       if (!mounted) return;
                       setState(() => _readingVerse = verse);
@@ -891,6 +899,26 @@ class _BibleScreenState extends ConsumerState<BibleScreen> {
               .where((c) => c != selectedTranslation && BibleService.canResolve(c))
               .toList();
 
+          // "Play from here": KJV chapters with a mapped R2 recording AND an
+          // aligned verse timeline (verse-align) can start the recorded
+          // read-along exactly at this verse. Hidden otherwise (honest: no
+          // dead button where sync is not ready).
+          final hasRecordedChapter =
+              selectedTranslation.toLowerCase() == 'kjv' &&
+                  kjvR2AudioUrlFor(selectedBook, verse.chapter) != null;
+          final recordedTimeline = hasRecordedChapter
+              ? ref
+                  .watch(
+                    verseTimelineProvider((
+                      translation: 'kjv',
+                      book: selectedBook,
+                      chapter: verse.chapter,
+                    )),
+                  )
+                  .value
+              : null;
+          final canPlayFromHere = recordedTimeline?.isNotEmpty == true;
+
           return Container(
             height: MediaQuery.of(context).size.height * 0.75,
             decoration: BoxDecoration(
@@ -1058,6 +1086,21 @@ class _BibleScreenState extends ConsumerState<BibleScreen> {
                           spacing: 10,
                           runSpacing: 10,
                           children: [
+                            if (canPlayFromHere)
+                              _actionChip(
+                                LucideIcons.playCircle,
+                                'Play from here',
+                                Colors.deepOrange,
+                                onTap: () {
+                                  if (!mounted) return;
+                                  _recordedSeekVerse.value = null;
+                                  _recordedSeekVerse.value = verse.verse;
+                                  setState(() {
+                                    _showAudioPlayer = true;
+                                    _activeBottomTab = 3;
+                                  });
+                                },
+                              ),
                             _actionChip(
                               isFavorited
                                   ? LucideIcons.heartOff

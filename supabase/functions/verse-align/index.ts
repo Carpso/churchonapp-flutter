@@ -220,12 +220,17 @@ async function fillMissingVerses(
   const { translation, bookName, chapter, audioUrl, verses, durationMs } = opts;
   const { data: rows } = await admin
     .from("verse_timestamps")
-    .select("verse,start_ms")
+    .select("verse,start_ms,method")
     .eq("translation_code", translation)
     .eq("book_name", bookName)
     .eq("chapter", chapter);
   const known = new Map<number, number>();
-  for (const r of rows ?? []) known.set(Number(r.verse), Number(r.start_ms));
+  for (const r of rows ?? []) {
+    // An earlier estimate is NOT an anchor: recompute every gap from measured
+    // (whisper) rows only, so a previous bad interpolation can never stick.
+    if (String(r.method ?? "whisper") === "interpolated") continue;
+    known.set(Number(r.verse), Number(r.start_ms));
+  }
   if (known.size === 0 || durationMs <= 0) return 0;
 
   const textByVerse = new Map(verses.map((v) => [v.verse, v.text ?? ""]));
@@ -241,6 +246,7 @@ async function fillMissingVerses(
 
   const weight = (v: number) => Math.max(12, (textByVerse.get(v) ?? "").length);
   const inserts: Array<Record<string, unknown>> = [];
+  let lastMs = -1;
 
   for (let a = 0; a < anchors.length; a++) {
     const [startVerse, fromMs] = anchors[a];
@@ -249,14 +255,26 @@ async function fillMissingVerses(
     const gap = ordered.filter((v) =>
       v > startVerse && (endVerse === null || v < endVerse)
     );
-    if (gap.length === 0) continue;
+    if (gap.length === 0) {
+      if (fromMs > lastMs) lastMs = fromMs;
+      continue;
+    }
 
     const toMs = endAnchor ? endAnchor[1] : durationMs;
     const span = Math.max(0, toMs - fromMs);
-    const totalWeight = gap.reduce((n, v) => n + weight(v), 0) || 1;
-    let acc = 0;
+    // The anchor verse's OWN recitation occupies the start of the span; the
+    // gap begins after it. Without this the first missing verse landed exactly
+    // on the anchor's start and produced a zero-length verse after finalize.
+    const anchorWeight = known.has(startVerse) ? weight(startVerse) : 0;
+    const totalWeight = gap.reduce((n, v) => n + weight(v), anchorWeight) || 1;
+    let acc = anchorWeight;
     for (const v of gap) {
-      const at = fromMs + Math.round((span * acc) / totalWeight);
+      let at = fromMs + Math.round((span * acc) / totalWeight);
+      // Every verse must own a non-empty, strictly ordered window.
+      if (at <= lastMs) at = lastMs + 1;
+      if (endAnchor && at >= toMs) at = Math.max(lastMs + 1, toMs - 1);
+      at = Math.max(0, at);
+      lastMs = at;
       inserts.push({
         translation_code: translation,
         book_name: bookName,
