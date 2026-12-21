@@ -30,6 +30,11 @@ class StreamAnalyticsScreen extends ConsumerStatefulWidget {
 class _StreamAnalyticsScreenState extends ConsumerState<StreamAnalyticsScreen> {
   int _days = 30;
 
+  // Retention drill-down for one service (lazy: only fetched on demand).
+  String? _retentionStreamId;
+  String _retentionTitle = '';
+  Future<List<Map<String, dynamic>>>? _retentionFuture;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -114,7 +119,7 @@ class _StreamAnalyticsScreenState extends ConsumerState<StreamAnalyticsScreen> {
                 const SizedBox(height: 20),
               ],
               if (services.isNotEmpty) ...[
-                _sectionTitle('Services'),
+                _sectionTitle('Services · tap the graph for retention'),
                 ...services.map((e) => _serviceCard((e as Map).cast<String, dynamic>())),
               ] else
                 const Padding(
@@ -126,6 +131,8 @@ class _StreamAnalyticsScreenState extends ConsumerState<StreamAnalyticsScreen> {
                     ),
                   ),
                 ),
+              if (_retentionStreamId != null && _retentionFuture != null)
+                _retentionCard(_retentionStreamId!, _retentionTitle),
               const SizedBox(height: 40),
             ],
           );
@@ -287,10 +294,28 @@ class _StreamAnalyticsScreenState extends ConsumerState<StreamAnalyticsScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text((s['title'] ?? 'Service').toString(),
-              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-          const SizedBox(height: 4),
-          Text('${s['day']} · ${_n(s['peak_viewers'])} peak · ${_n(s['unique_viewers'])} unique · ${_n(s['watch_minutes'])} min watched',
+          Row(
+            children: [
+              Expanded(
+                child: Text((s['title'] ?? 'Service').toString(),
+                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+              ),
+              if (s['stream_id'] != null)
+                IconButton(
+                  tooltip: 'Show retention',
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(LucideIcons.activity, size: 16),
+                  onPressed: () => setState(() {
+                    _retentionStreamId = s['stream_id'].toString();
+                    _retentionTitle = (s['title'] ?? 'Service').toString();
+                    _retentionFuture = ref
+                        .read(streamAnalyticsServiceProvider)
+                        .getRetention(_retentionStreamId!);
+                  }),
+                ),
+            ],
+          ),
+          const SizedBox(height: 4),          Text('${s['day']} · ${_n(s['peak_viewers'])} peak · ${_n(s['unique_viewers'])} unique · ${_n(s['watch_minutes'])} min watched',
               style: TextStyle(fontSize: 11, color: theme.colorScheme.onSurface.withValues(alpha: 0.6))),
           if (retention.isNotEmpty) ...[
             const SizedBox(height: 10),
@@ -313,6 +338,100 @@ class _StreamAnalyticsScreenState extends ConsumerState<StreamAnalyticsScreen> {
                   .toList(),
             ),
           ],
+        ],
+      ),
+    );
+  }
+
+  /// Per-minute audience curve for one service: bar height = share of the
+  /// busiest minute, so a drop-off is visible at a glance.
+  Widget _retentionCard(String streamId, String title) {
+    final theme = Theme.of(context);
+    return Container(
+      margin: const EdgeInsets.only(top: 8, bottom: 16),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: theme.colorScheme.outlineVariant),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text('Retention · $title',
+                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+              ),
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(LucideIcons.x, size: 16),
+                onPressed: () => setState(() {
+                  _retentionStreamId = null;
+                  _retentionFuture = null;
+                }),
+              ),
+            ],
+          ),
+          FutureBuilder<List<Map<String, dynamic>>>(
+            future: _retentionFuture,
+            builder: (context, snap) {
+              if (snap.connectionState != ConnectionState.done) {
+                return const Padding(
+                  padding: EdgeInsets.all(18),
+                  child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+                );
+              }
+              final rows = snap.data ?? const [];
+              if (rows.isEmpty) {
+                return const Padding(
+                  padding: EdgeInsets.all(8),
+                  child: Text(
+                    'No per-minute samples for this service yet (they are recorded while people watch).',
+                    style: TextStyle(fontSize: 12, color: Colors.grey),
+                  ),
+                );
+              }
+              final peak = rows
+                  .map((r) => (r['viewers'] as num?)?.toInt() ?? 0)
+                  .fold<int>(0, (a, b) => a > b ? a : b);
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(
+                    height: 90,
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        for (final r in rows)
+                          Expanded(
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 0.5),
+                              child: Container(
+                                height: 90 *
+                                    (((r['pct'] as num?)?.toDouble() ?? 0)
+                                        .clamp(0.02, 1.0)),
+                                decoration: BoxDecoration(
+                                  color: theme.primaryColor.withValues(alpha: 0.7),
+                                  borderRadius: const BorderRadius.vertical(
+                                      top: Radius.circular(2)),
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    '${rows.length} min · peak $peak viewers',
+                    style: const TextStyle(fontSize: 11, color: Colors.grey),
+                  ),
+                ],
+              );
+            },
+          ),
         ],
       ),
     );

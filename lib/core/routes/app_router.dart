@@ -176,6 +176,7 @@ import 'package:church_on_app/features/data_import/presentation/data_import_scre
 import 'package:church_on_app/features/admin/presentation/feature_toggles_screen.dart';
 import 'package:church_on_app/features/admin/presentation/platform_analytics_screen.dart';
 import 'package:church_on_app/features/admin/presentation/webview_analytics_screen.dart';
+import 'package:church_on_app/features/admin/presentation/product_analytics_screen.dart';
 import 'package:church_on_app/features/admin/presentation/tenant_owners_screen.dart';
 import 'package:church_on_app/features/modules/kids/presentation/kids_zone_screen.dart';
 import 'package:church_on_app/features/finance/presentation/giving_history_screen.dart';
@@ -221,6 +222,9 @@ import 'package:church_on_app/features/modules/jobs/presentation/my_jobs_screen.
 import 'package:church_on_app/features/modules/jobs/presentation/post_job_screen.dart';
 import 'package:church_on_app/features/modules/live_streaming/presentation/live_streaming_screen.dart';
 import 'package:church_on_app/features/modules/live_streaming/presentation/stream_analytics_screen.dart';
+import 'package:church_on_app/features/modules/live_streaming/presentation/stream_clips_screen.dart';
+import 'package:church_on_app/features/modules/live_streaming/presentation/stream_settings_screen.dart';
+import 'package:church_on_app/features/modules/live_streaming/presentation/streaming_plan_screen.dart';
 import 'package:church_on_app/features/admin/presentation/organization_branches_screen.dart';
 import 'package:church_on_app/features/home/presentation/recommendations_screen.dart';
 import 'package:church_on_app/features/modules/live_streaming/presentation/stream_admin_screen.dart';
@@ -250,6 +254,7 @@ import 'package:church_on_app/features/marketplace/presentation/post_product_scr
 import 'package:church_on_app/features/bible_study/data/bible_study_service.dart'
     show BibleStudy;
 import 'package:church_on_app/core/providers/profile_provider.dart';
+import 'package:church_on_app/core/services/analytics_service.dart';
 
 class SplashCompletedNotifier extends Notifier<bool> {
   @override
@@ -313,6 +318,9 @@ final routerProvider = Provider<GoRouter>((ref) {
     refreshListenable: refresh,
     navigatorKey: NavigationService.navigatorKey,
     initialLocation: _initialRouteLocation(),
+    // Product analytics: every route open/close is recorded by the app itself,
+    // so "which features are actually used" needs no per-screen instrumentation.
+    observers: [AnalyticsRouteObserver(ref.read(analyticsServiceProvider))],
     // OAuth callbacks land on URLs that don't match any route (e.g.
     // mobile deep links to /login-callback, or web hash fragments).
     // Without an errorBuilder GoRouter crashes; this catches those and
@@ -323,6 +331,12 @@ final routerProvider = Provider<GoRouter>((ref) {
     redirect: (context, state) {
       final authState = ref.read(authProvider);
       final onboardingAsync = ref.read(onboardingProvider);
+      // NEVER guess while it is still loading. The old `value ?? true` guess
+      // meant "assume they have seen onboarding" for a few milliseconds and
+      // then flipped to the real answer - which redirects away from
+      // /onboarding and straight back, i.e. the visible blink between Home and
+      // the Welcome page. Staying put for the (millisecond) load is stable.
+      if (onboardingAsync.isLoading) return null;
       final tenant = ref.read(currentTenantProvider);
       final tenantInit = ref.read(tenantInitializerProvider);
       // Public church websites â€” no splash, login or tenant required.
@@ -2129,8 +2143,24 @@ final routerProvider = Provider<GoRouter>((ref) {
         },
       ),
       GoRoute(
+        path: '/streaming-plan',
+        builder: (context, state) => const StreamingPlanScreen(),
+      ),
+      GoRoute(
         path: '/stream-analytics',
         builder: (context, state) => const StreamAnalyticsScreen(),
+      ),
+      GoRoute(
+        path: '/stream-clips/:streamId',
+        builder: (context, state) => StreamClipsScreen(
+          streamId: state.pathParameters['streamId'] ?? '',
+        ),
+      ),
+      GoRoute(
+        path: '/stream-settings/:streamId',
+        builder: (context, state) => StreamSettingsScreen(
+          streamId: state.pathParameters['streamId'] ?? '',
+        ),
       ),
       GoRoute(
         path: '/network-stream-analytics',
@@ -2140,6 +2170,10 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/webview-analytics',
         builder: (context, state) => const WebviewAnalyticsScreen(),
+      ),
+      GoRoute(
+        path: '/product-analytics',
+        builder: (context, state) => const ProductAnalyticsScreen(),
       ),
       GoRoute(
         path: '/church-owners',

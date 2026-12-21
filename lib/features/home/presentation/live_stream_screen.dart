@@ -7,6 +7,8 @@ import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:video_player/video_player.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:intl/intl.dart';
 
@@ -27,6 +29,8 @@ import 'package:church_on_app/features/modules/live_streaming/data/live_stream_s
 import 'package:church_on_app/features/modules/live_streaming/data/whep_playback.dart';
 import 'package:church_on_app/features/modules/live_streaming/presentation/stream_projector_screen.dart';
 import '../data/live_chat_service.dart';
+import 'package:church_on_app/features/modules/live_streaming/data/stream_engagement_service.dart';
+import 'package:church_on_app/features/modules/live_streaming/presentation/widgets/stream_reaction_bar.dart';
 import '../../../core/providers/profile_provider.dart';
 
 /// Why the player has (or has not) reached playback. A single explicit state
@@ -81,6 +85,13 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
   String? _whepUrl;
 
   _PlayerPhase _phase = _PlayerPhase.loading;
+
+  /// Set when the server says this viewer may not watch (members-only or a
+  /// ticketed service). Direct links (notifications, shares) never pass through
+  /// the hub's gate, so the viewer must ask too.
+  bool _accessDenied = false;
+  String _accessReason = '';
+  String? _accessEventId;
   Timer? _initWatchdog;
   Timer? _retryTimer;
 
@@ -209,6 +220,31 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
     // input as connected — the fact that lets us tell "not publishing yet"
     // apart from a genuine playback problem.
     await _loadRow(allowHttpRefresh: true);
+
+    // Members-only / ticket gate for DIRECT links. The hub checks before it
+    // opens the player, but `/live-player?id=...` (a push, a shared link) does
+    // not come from the hub. The server also refuses the viewer session; this
+    // makes the refusal visible instead of a black player.
+    final gateId = _effectiveStreamId;
+    if (gateId != null && gateId.isNotEmpty) {
+      try {
+        final access = await Supabase.instance.client
+            .rpc('stream_watch_access', params: {'p_stream_id': gateId});
+        if (access is Map && access['allowed'] != true) {
+          if (!mounted) return;
+          setState(() {
+            _accessDenied = true;
+            _accessReason = access['reason']?.toString() ?? '';
+            _accessEventId = access['event_id']?.toString();
+          });
+          return;
+        }
+      } catch (e) {
+        // Fail open on a network error only: the DB still gates the session.
+        debugPrint('[Stream] viewer access check failed (fail-open): $e');
+      }
+    }
+
     url = _resolvedPlaybackUrl ?? url;
     if (!mounted) return;
     _startSession();
@@ -748,11 +784,32 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
     // the framework (`Result of truncating division is NaN: NaN ~/ …`) on every
     // frame. Guard it.
     final ar = controller.value.aspectRatio;
+    // DVR: a live HLS playlist keeps a sliding window, and when the player
+    // reports it (duration > 0) we expose the normal scrubber so a viewer can
+    // rewind within it, plus a GO LIVE action to jump back to the edge. When
+    // the window is not exposed (duration == 0) this stays a pure live view -
+    // exactly the old behaviour, never a fake scrubber.
+    final canSeekWindow = controller.value.duration > Duration.zero;
     _chewieController = ChewieController(
       videoPlayerController: controller,
       autoPlay: true,
       looping: false,
-      isLive: !_isReplay,
+      isLive: !_isReplay && !canSeekWindow,
+      additionalOptions: (!_isReplay && canSeekWindow)
+          ? (_) => [
+              OptionItem(
+                iconData: LucideIcons.radio,
+                title: 'Go live',
+                subtitle: 'Jump back to the live edge',
+                onTap: (_) {
+                  final d = controller.value.duration;
+                  controller.seekTo(d > const Duration(seconds: 2)
+                      ? d - const Duration(seconds: 2)
+                      : Duration.zero);
+                },
+              ),
+            ]
+          : null,
       aspectRatio: (ar.isFinite && ar > 0) ? ar : 16 / 9,
       placeholder: SmartStreamPoster(
         url: widget.thumbnailUrl,
@@ -1181,6 +1238,7 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
   }
 
   Widget _buildVideoStage() {
+    if (_accessDenied) return _buildAccessDenied();
     switch (_phase) {
       case _PlayerPhase.error:
         return _buildErrorState();
@@ -1448,6 +1506,62 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
     );
   }
 
+  /// Explains a refusal from the server's access rule (members-only or a
+  /// ticketed service) and offers the ticket flow when that is the reason.
+  Widget _buildAccessDenied() {
+    final theme = Theme.of(context);
+    final isTicket = _accessReason == 'ticket_required';
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              isTicket ? LucideIcons.ticket : LucideIcons.lock,
+              size: 40,
+              color: const Color(0xFFFFD700),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              isTicket
+                  ? 'Ticket required'
+                  : _accessReason == 'members_only'
+                      ? 'Members only'
+                      : 'Not available',
+              textAlign: TextAlign.center,
+              style: theme.textTheme.titleMedium
+                  ?.copyWith(fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              isTicket
+                  ? 'This service is sold as an event ticket.'
+                  : _accessReason == 'members_only'
+                      ? 'This broadcast is open to members of its church only.'
+                      : _accessReason == 'not_authenticated'
+                          ? 'Please sign in to watch this service.'
+                          : 'You cannot watch this service right now.',
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
+              ),
+            ),
+            if (isTicket && _accessEventId != null) ...[
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                onPressed: () =>
+                    context.push('/events/$_accessEventId/tickets'),
+                icon: const Icon(LucideIcons.ticket),
+                label: const Text('GET A TICKET'),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildErrorState() {
     // Copy must reflect the REAL server-side state — never claim "offline"
     // while the stream row is actually live.
@@ -1674,6 +1788,10 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
               churchName: tenant?.name,
             ),
           ),
+          if (isOwnChurch && _chatStreamId != null) ...[
+            const SizedBox(height: 6),
+            StreamReactionBar(streamId: _chatStreamId!),
+          ],
           _buildChatInput(
             theme,
             locked: !isOwnChurch,
@@ -1810,11 +1928,29 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
           }
         });
 
-        return ListView.builder(
-          controller: _scrollCtrl,
-          itemCount: messages.length,
-          itemBuilder: (context, index) =>
-              _buildChatMessage(theme, messages[index]),
+        final pinned =
+            messages.where((m) => m.isPinned && !m.isDeleted).toList();
+        return Column(
+          children: [
+            if (pinned.isNotEmpty) _pinnedBanner(theme, pinned.last),
+            Expanded(
+              child: ListView.builder(
+                controller: _scrollCtrl,
+                itemCount: messages.length,
+                itemBuilder: (context, index) {
+                  final msg = messages[index];
+                  final tile = _buildChatMessage(theme, msg);
+                  // Long-press: leaders moderate, everyone else can report.
+                  return GestureDetector(
+                    onLongPress: () => _canModerate
+                        ? _openModeration(msg)
+                        : _openReport(msg),
+                    child: tile,
+                  );
+                },
+              ),
+            ),
+          ],
         );
       },
       loading: () => const Center(
@@ -1830,6 +1966,31 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
   }
 
   Widget _buildChatMessage(ThemeData theme, LiveChatMessage msg) {
+    // A moderated message stays in the realtime stream (so the row can flip
+    // live for everyone) but its content is never rendered again.
+    if (msg.isDeleted) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 10.0),
+        child: Row(
+          children: [
+            Icon(
+              LucideIcons.shieldOff,
+              size: 12,
+              color: theme.colorScheme.onSurface.withValues(alpha: 0.35),
+            ),
+            const SizedBox(width: 6),
+            Text(
+              'Message removed by a moderator',
+              style: TextStyle(
+                fontStyle: FontStyle.italic,
+                fontSize: 11,
+                color: theme.colorScheme.onSurface.withValues(alpha: 0.4),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
     // Explicit, high-contrast palette (independent of a mis-tuned ColorScheme)
     // so chat text can never render white-on-white in either theme.
     final isDark = theme.brightness == Brightness.dark;
@@ -1920,6 +2081,240 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
     );
   }
 
+  /// Leaders of the broadcasting church may moderate its chat. The RPC
+  /// (`moderate_stream_chat`) re-checks this server-side, so this only decides
+  /// whether to show the gesture.
+  bool get _canModerate {
+    if (_chatStreamId == null) return false;
+    final profile = ref.read(profileProvider).value;
+    if (profile == null) return false;
+    final viewerTenant = ref.read(currentTenantProvider);
+    if (!_isOwnChurch(viewerTenant?.id)) return false;
+    return profile.isLeadershipTeam || profile.isEmployee;
+  }
+
+  Widget _pinnedBanner(ThemeData theme, LiveChatMessage msg) {
+    const gold = Color(0xFFFFD700);
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: gold.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: gold.withValues(alpha: 0.4)),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            LucideIcons.pin,
+            size: 12,
+            color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              '${msg.senderName}: ${msg.text}',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodySmall
+                  ?.copyWith(fontWeight: FontWeight.w600),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _openModeration(LiveChatMessage msg) {
+    final streamId = _chatStreamId;
+    if (streamId == null) return;
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetCtx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              title: Text(msg.senderName,
+                  style: const TextStyle(fontWeight: FontWeight.bold)),
+              subtitle: Text(msg.text,
+                  maxLines: 2, overflow: TextOverflow.ellipsis),
+            ),
+            const Divider(height: 1),
+            ListTile(
+              leading: const Icon(LucideIcons.trash2),
+              title: const Text('Delete message'),
+              onTap: () {
+                Navigator.pop(sheetCtx);
+                _moderate('delete', msg: msg);
+              },
+            ),
+            ListTile(
+              leading: Icon(msg.isPinned ? LucideIcons.pinOff : LucideIcons.pin),
+              title: Text(msg.isPinned ? 'Unpin message' : 'Pin message'),
+              onTap: () {
+                Navigator.pop(sheetCtx);
+                _moderate('pin', msg: msg);
+              },
+            ),
+            ListTile(
+              leading: const Icon(LucideIcons.micOff),
+              title: const Text('Mute 10 minutes'),
+              onTap: () {
+                Navigator.pop(sheetCtx);
+                _moderate('mute', msg: msg, minutes: 10);
+              },
+            ),
+            ListTile(
+              leading: const Icon(LucideIcons.userX),
+              title: const Text('Block from chat'),
+              onTap: () {
+                Navigator.pop(sheetCtx);
+                _moderate('ban', msg: msg);
+              },
+            ),
+            ListTile(
+              leading: const Icon(LucideIcons.timer),
+              title: const Text('Slow mode · 30 s'),
+              onTap: () {
+                Navigator.pop(sheetCtx);
+                _moderate('slow', minutes: 30);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Member-facing flagging. The report lands in `stream_chat_reports`, which
+  /// the broadcasting church's leaders review (no auto-deletion: a human
+  /// decides, and the reporter is deduped server-side).
+  Future<void> _openReport(LiveChatMessage msg) async {
+    const reasons = [
+      'Harassment',
+      'Hate speech',
+      'Spam or scam',
+      'Sexual content',
+      'False teaching',
+      'Other',
+    ];
+    var reason = reasons.first;
+    final details = TextEditingController();
+    final send = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialog) => AlertDialog(
+          title: const Text('Report this message'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(msg.text,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(ctx).textTheme.bodySmall),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final r in reasons)
+                      ChoiceChip(
+                        label: Text(r),
+                        selected: reason == r,
+                        onSelected: (_) => setDialog(() => reason = r),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: details,
+                  maxLines: 3,
+                  decoration: const InputDecoration(
+                    labelText: 'Details (optional)',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Report'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    final detailText = details.text.trim();
+    details.dispose();
+    if (send != true) return;
+
+    try {
+      final res = await ref.read(streamEngagementServiceProvider).reportMessage(
+            messageId: msg.id,
+            reason: reason,
+            details: detailText.isEmpty ? null : detailText,
+          );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(res['duplicate'] == true
+            ? 'You already reported this message.'
+            : 'Thanks - the church leaders will review it.'),
+      ));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(e.toString().contains('cannot_report_own_message')
+            ? 'You cannot report your own message.'
+            : 'Could not send the report right now.'),
+      ));
+    }
+  }
+
+  Future<void> _moderate(
+    String action, {
+    LiveChatMessage? msg,
+    int? minutes,
+  }) async {
+    final streamId = _chatStreamId;
+    if (streamId == null) return;
+    try {
+      await ref.read(streamEngagementServiceProvider).moderate(
+            streamId: streamId,
+            action: action,
+            userId: msg?.senderId,
+            messageId: msg?.id,
+            minutes: minutes,
+          );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Done'), duration: Duration(seconds: 1)),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      final raw = e.toString();
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(
+          raw.contains('moderation_requires_plan')
+              ? 'This moderation tool is not included in your plan.'
+              : raw.contains('not_authorized')
+                  ? 'Only leaders of this church can moderate chat.'
+                  : 'Could not moderate: $e',
+        ),
+      ));
+    }
+  }
+
   Widget _buildChatInput(
     ThemeData theme, {
     bool locked = false,
@@ -1979,6 +2374,44 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
             Text(
               "This stream has ended",
               style: TextStyle(color: hintColor, fontSize: 12),
+            ),
+          ],
+        ),
+      );
+    }
+
+    // Mute / ban state for THIS member on THIS stream (server-enforced by the
+    // chat trigger; shown here so the composer explains itself).
+    final chatStreamId = _chatStreamId;
+    final moderation = chatStreamId == null
+        ? null
+        : ref.watch(myStreamModerationProvider(chatStreamId)).value;
+    final mutedUntil =
+        DateTime.tryParse(moderation?['muted_until']?.toString() ?? '')?.toLocal();
+    final isMuted = mutedUntil != null && mutedUntil.isAfter(DateTime.now());
+    if (moderation?['banned'] == true || isMuted) {
+      final label = moderation?['banned'] == true
+          ? 'You are blocked from chat in this stream'
+          : 'Muted until ${DateFormat('HH:mm').format(mutedUntil!)}';
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        decoration: BoxDecoration(
+          color: fieldBg,
+          borderRadius: BorderRadius.circular(25),
+          border: Border.all(color: border),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(LucideIcons.micOff, size: 16, color: hintColor),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: hintColor, fontSize: 12),
+              ),
             ),
           ],
         ),
@@ -2057,11 +2490,24 @@ class _LiveStreamScreenState extends ConsumerState<LiveStreamScreen> {
             userPhoto: profile.avatarUrl ?? '',
           );
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text("Failed to send message")));
-      }
+      if (!mounted) return;
+      // Never lose what the member typed: the composer was cleared before the
+      // request, so put it back when the server refuses.
+      if (_chatCtrl.text.isEmpty) _chatCtrl.text = message;
+      final raw = e.toString();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            raw.contains('chat_banned')
+                ? 'You are blocked from chat in this stream.'
+                : raw.contains('chat_muted')
+                    ? 'You are muted in this chat right now.'
+                    : raw.contains('chat_slow_mode')
+                        ? 'Slow mode is on — wait a moment before sending again.'
+                        : "Failed to send message",
+          ),
+        ),
+      );
     }
   }
 

@@ -18,9 +18,11 @@ class FreshAuthHeader {
   static DateTime? _lastRefreshAt;
   static const _throttle = Duration(seconds: 20);
 
-  static Future<void> _refreshOnce(SupabaseClient client) {
+  static Future<void> _refreshOnce(SupabaseClient client, {bool force = false}) {
     final last = _lastRefreshAt;
-    if (last != null && DateTime.now().difference(last) < _throttle) {
+    if (!force &&
+        last != null &&
+        DateTime.now().difference(last) < _throttle) {
       return Future.value();
     }
     final existing = _inFlight;
@@ -52,6 +54,10 @@ class FreshAuthHeader {
     return {'Authorization': 'Bearer $token'};
   }
 
-  /// Explicit refresh (auth-state recovery path) — same dedupe/throttle.
-  static Future<void> refreshNow(SupabaseClient client) => _refreshOnce(client);
+  /// Explicit refresh (auth-state recovery path) — same dedupe, but [force]
+  /// bypasses the throttle: a recovery attempt that silently no-ops because a
+  /// refresh happened 19 s ago is exactly how a recoverable session used to be
+  /// declared dead.
+  static Future<void> refreshNow(SupabaseClient client, {bool force = false}) =>
+      _refreshOnce(client, force: force);
 }

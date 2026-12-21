@@ -121,10 +121,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     });
   }
 
+  /// At most one welcome overlay per app run, even if the persisted flag cannot
+  /// be written (blocked storage / private mode). Without this, `initState` on
+  /// every re-created Home showed the dialog again and again - the "blinks to
+  /// the welcome page and back" loop.
+  static bool _welcomeShownThisRun = false;
+
   Future<void> _showWelcomeOverlay() async {
+    if (_welcomeShownThisRun) return;
     final prefs = await SharedPreferences.getInstance();
     final hasSeen = prefs.getBool('coach_home_welcome') ?? false;
     if (hasSeen || !mounted) return;
+    _welcomeShownThisRun = true;
     await prefs.setBool('coach_home_welcome', true);
     if (!mounted) return;
     showDialog(

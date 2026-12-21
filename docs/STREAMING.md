@@ -1,7 +1,10 @@
 # Live Streaming — architecture, limits, and how many churches can stream at once
 
-> Last updated: 2026-10-01. Applies to the Cloudflare Stream backend, which is
+> Last updated: 2026-12-20. Applies to the Cloudflare Stream backend, which is
 > the **only** streaming backend in the app (MediaMTX was removed 2026-09-14).
+> The commercial model is **plan-based streaming allowances** (migration
+> `20261295`, §11): a church's plan sets its live/quality allowance — there is
+> no "buy minutes" flow for tenants.
 
 ---
 
@@ -140,11 +143,21 @@ streaming simultaneously is not blocked by Cloudflare.
 | Limit | Where | Value |
 |---|---|---|
 | Concurrent streams **per church** | partial unique index + `stop_other_streams` | **1** (by design — a church broadcasts one service) |
-| Weekly minutes per church | `checkStreamGate` | `church_stream_config.max_minutes_per_week` (480) |
-| Max viewers per church | model, **not yet enforced at start** | 1000 |
+| Weekly minutes per church | plan allowance resolved by `private.stream_entitlement_core` | Silver = trial minutes only (60 total); **Gold = 900 min/week**; **Platinum = 3,000 min/week** (remote-configurable in `platform_settings`) |
+| Max viewers per church | entitlement (`max_viewers`) | Silver 100 · Gold 1,000 · Platinum 5,000 |
 | Max duration | passed to Cloudflare `meta.max_duration` | 14,400s (4h) |
-| Retention | `deleteRecordingAfterDays` | 90 days |
+| Retention | entitlement (`retention_days`) | Silver 7d · Gold 90d · Platinum 180d |
+| Max quality | entitlement (`max_quality`) | Silver 360p · Gold 720p · Platinum 1080p |
 | Notify fan-out per event | `stream_notify_member_cap` | 2000 members |
+
+Every church is one Cloudflare Stream live input on the **single platform
+Cloudflare account**. Ingress/encoding is free; delivery is metered per 1,000
+minutes watched and storage is prepaid. So the account's CF Stream usage grows
+with **total tenant streaming** — more churches on Gold/Platinum means more
+minutes streamed and more delivered minutes — and that bill is absorbed at the
+**platform level**, never sold to tenants as a minute top-up. The per-tenant
+plan allowance bounds each church's share; the archive-to-R2 step (§11) keeps
+the prepaid **storage** dimension near zero.
 
 **1000 churches × 1 concurrent stream each = 1000 concurrent inputs.** Each is
 an independent Cloudflare live input with its own credentials, and our database
@@ -257,16 +270,19 @@ has no active Stream subscription. Cloudflare does not distinguish the two.
 
 ---
 
-## 8. Plans, trial minutes & record-only (migration 20261260)
+## 8. Plans, trial minutes & record-only (migration 20261260; plan allowances 20261295 — see §11)
 
-**The commercial model (owner decision, 2026-10-31):**
+**The commercial model (owner decision; allowance is plan-driven since 20261295):**
 
-| Capability | Free (trial minutes left) | Free (trial exhausted) | Paid plan (`is_paid=true`) |
-|---|---|---|---|
-| Record a service locally (no live) | ✅ free, forever | ✅ free, forever | ✅ |
-| Live stream (WHIP / RTMPS) | ✅ consumes trial minutes | ❌ blocked | ✅ |
-| Upload the replay (R2) | ✅ | ❌ blocked (queued on phone) | ✅ |
-| HD (720p) capture | ❌ (360p only) | ❌ | ✅ opt-in |
+| Capability | Silver (trial minutes left) | Silver (trial exhausted) | Gold | Platinum |
+|---|---|---|---|---|
+| Record a service locally (no live) | ✅ free | ✅ free | ✅ | ✅ |
+| Live stream (WHIP / RTMPS) | ✅ consumes trial minutes | ❌ blocked | ✅ 900 min/week (default) | ✅ 3,000 min/week (default) |
+| Upload the replay (R2) | ✅ | ❌ blocked (queued on phone) | ✅ | ✅ |
+| HD (720p) capture | ❌ (360p only) | ❌ | ✅ 720p | ✅ 1080p |
+| Max viewers / retention | 100 / 7d | 100 / 7d | 1,000 / 90d | 5,000 / 180d |
+
+All numbers are seeded in `platform_settings` (`streaming_{silver,gold,platinum}_{minutes_per_week,max_viewers,retention_days,max_quality}`) and editable in the admin Subscription Pricing screen. A church simply upgrades its plan to stream more — **there is no tenant minute-purchase flow**. The plan-driven resolver and COA override are in §11.
 
 **Mechanics:**
 
@@ -292,10 +308,20 @@ has no active Stream subscription. Cloudflare does not distinguish the two.
   (member-of-church or platform staff only). Client fetches fail OPEN; the
   triggers are the real gate.
 
-**To flip a church to a paid plan after its subscription is confirmed:**
+**To flip a church to a paid plan after its subscription is confirmed**
+(preferred: set the church's `churches.plan` to `gold`/`platinum` — the
+entitlement follows the plan automatically while `plan_managed = true`; the
+direct SQL below is the legacy pinned-override route, which sets
+`plan_managed = false`):
 
 ```sql
-UPDATE church_stream_config SET is_paid = true WHERE church_id = '<church-uuid>';
+UPDATE churches
+   SET plan = 'gold',
+       subscription_status = 'active',
+       subscription_ends_at = now() + interval '1 year'
+ WHERE tenant_id = '<tenancy-uuid>';
+-- Or pin an explicit allowance (COA only; sets plan_managed = false):
+SELECT set_streaming_plan('<church-uuid>', true, 900, 1000, 90, 720);
 ```
 
 **Storage cost control:** after a successful R2 archive the Edge function
@@ -322,7 +348,7 @@ staff overrides, all server-enforced):**
 |---|---|---|
 | Trial grant (`trial_minutes_total`, default 60) | `platform_settings.streaming_trial_minutes` | `trg_live_streams_gate_creation` + consume trigger drawdown |
 | COA bonus minutes (`bonus_minutes`) | **COA team only**, via `grant_streaming_minutes()` RPC (ledgered in `streaming_minute_grants`, staff-read policy) | Gate: `used < total + bonus`; drawdown clamps at `total + bonus` |
-| Paid weekly cap (`max_minutes_per_week`) | COA team, via `set_streaming_plan()` RPC | **Enforced at stream start**: weekly usage ≥ cap → `weekly_minutes_exhausted` |
+| Paid weekly cap (`max_minutes_per_week`) | Plan-driven (`plan_managed = true`, default — Gold 900 / Platinum 3,000), or COA override via `set_streaming_plan()` RPC (`plan_managed = false`) | **Enforced at stream start**: weekly usage ≥ cap → `weekly_minutes_exhausted` |
 | Plan shape (`is_paid`, viewers, retention, quality) | COA team, via `set_streaming_plan()` RPC | Quality also gates the studio HD chip; retention drives archive cleanup |
 
 **COA console:** Admin Hub → **Streaming Allowances** (`/streaming-admin`,
@@ -346,22 +372,23 @@ Cloudflare after R2 archive, so storage stays ~$0 as before.
 
 **Cost math (why this is safe):** ingress is free; delivery is $1/1,000
 delivered minutes. Worst realistic trial abuse: 60 min × ~20 viewers =
-1,200 delivered min ≈ $1.20 per church. Paid caps (default 480 min/week)
-bound the tail; COA top-ups are explicit, ledgered decisions.
+1,200 delivered min ≈ $1.20 per church. Paid caps (plan allowance: Gold
+900 min/week, Platinum 3,000 min/week by default) bound the tail; COA top-ups
+are explicit, ledgered decisions.
 
-> **⚠️ STORAGE QUOTA EXHAUSTED (found 2026-12-09, owner action required):**
-> Cloudflare Stream answers `10011 Storage capacity exceeded` on
-> `create_upload_url` even with ZERO videos on the account — the prepaid
-> storage-minutes balance itself is depleted (verified twice; the 6 orphaned
-> September test uploads were pruned, balance still blocks). Recording IS
-> enabled on live inputs (`recording.mode=automatic`), so recordings would
-> flow the moment minutes exist. **R2-FIRST POLICY (owner directive
-> 2026-12-09 — all files go to R2, never other storage):** sermon uploads
-> land in R2 and play from R2; Cloudflare VOD transcoding is now an opt-in
-> enhancement behind remote config `cf_vod_enabled` (default OFF — flip on
-> only after purchasing storage minutes). Phone local-recording → R2 replay
-> is unaffected and proven. To restore CF VOD/recordings: purchase storage
-> minutes (dashboard → Stream), then set `cf_vod_enabled=true`.
+> **Storage quota (account-level, CF error 10011):** Cloudflare Stream can
+> answer `10011 Storage capacity exceeded` on `create_upload_url`/live-input
+> creation when the account's prepaid storage balance is depleted — an
+> **account-level condition**, never a tenant plan problem. Since 2026-12-20
+> the `cloudflare-stream` Edge Function maps it to a stable error:
+> `{success:false, error:"storage_capacity", code:10011}` with HTTP 503, and
+> the client explains "Cloudflare video storage is exhausted at platform
+> level — use RECORD ONLY". **R2-FIRST POLICY (owner directive 2026-12-09 —
+> all files go to R2, never other storage):** sermon uploads land in R2 and
+> play from R2; Cloudflare VOD transcoding is an opt-in enhancement behind
+> remote config `cf_vod_enabled` (default OFF). Phone local-recording → R2
+> replay is unaffected and proven. Recordings archived from RTMPS are deleted
+> from Cloudflare after the R2 archive, so storage stays near zero.
 > **Storage hygiene (built 2026-12-09):** Edge actions `storage_inventory`
 > (staff) and `prune_storage` (staff/cron secret; `dry_run` supported) —
 > deletes archived sermon CF copies older than 90d (playback falls back to
@@ -416,4 +443,424 @@ SELECT command FROM cron.job WHERE jobname = 'stream-broadcast-detect';
 | Forge guards | `trg_live_streams_consume_guard` reverts client-supplied `live_streams.minutes_consumed`; `guard_church_stream_config_platform_cols()` now also preserves `trial_minutes_total`, `trial_minutes_used` and `bonus_minutes` for non-staff writers (nested trigger writes pass via `pg_trigger_depth() > 1`). |
 
 **Rule of thumb:** allowance columns are COA-owned. Tenants consume minutes by broadcasting; they never write the grant, the plan or the consumption flag.
+
+---
+
+## 11. Plan-based streaming allowances & the multi-tenant Cloudflare Stream model (migration 20261295, 2026-12-20)
+
+**Decision (owner):** a church's streaming allowance follows its **subscription plan** — not a per-church "buy minutes" pool. Tenants never purchase streaming minutes; upgrading the plan raises the allowance.
+
+### Plan allowance (defaults in `platform_settings`, editable in Subscription Pricing)
+
+| Plan | Live weekly minutes | Max viewers | Retention | Max quality | HD |
+|---|---|---|---|---|---|
+| `silver` | **0** — trial grant only (60 min total + COA bonus) | 100 | 7 days | 360p | ❌ |
+| `gold` | **900** min/week | 1,000 | 90 days | 720p | ✅ |
+| `platinum` | **3,000** min/week | 5,000 | 180 days | 1080p | ✅ |
+
+Keys: `streaming_{silver,gold,platinum}_minutes_per_week`,
+`..._max_viewers`, `..._retention_days`, `..._max_quality` (plus
+`streaming_trial_minutes` for the trial grant).
+
+### How the allowance is resolved
+
+- `church_stream_config.plan_managed boolean NOT NULL DEFAULT true` is the
+  source switch.
+  - **`plan_managed = true` (default):** allowance comes from
+    `private.stream_plan_allowance(tenancy)` reading `churches.plan`
+    (`silver|gold|platinum`). A billed Gold/Platinum plan counts as active
+    while `subscription_ends_at IS NULL` or `>= now() - interval '7 days'`;
+    after that it lapses back to Silver trial rules.
+  - **`plan_managed = false` (pinned override):** the explicit values saved by
+    `set_streaming_plan(p_church_id, p_is_paid, p_weekly_minutes, p_max_viewers,
+    p_retention_days, p_max_quality)` apply (`allowance_source = 'config'`).
+    `set_streaming_plan` now always sets `plan_managed = false`.
+- **Central resolver** `private.stream_entitlement_core(p_church_id)` is the
+  single source of truth read by `get_streaming_entitlement`,
+  `private.gate_stream_creation()`, `private.gate_recording_upload()` and
+  `get_streaming_usage`. It returns: `plan`, `billed_plan`, `plan_active`,
+  `plan_managed`, `allowance_source`, `is_paid`, `trial_total`,
+  `bonus_minutes`, `trial_total_effective`, `trial_used`, `trial_remaining`,
+  `can_stream`, `can_upload`, `can_hd`, `weekly_used`, `weekly_max`,
+  `weekly_remaining`, `unlimited_weekly`, `max_viewers`, `retention_days`,
+  `max_quality`.
+  - `can_stream`: paid → `weekly_max = 0` (unlimited) or `weekly_used < weekly_max`; unpaid → `trial_used < trial_total + bonus`.
+  - `can_upload`: paid OR `trial_used < trial_total + bonus` (broadcast-exempt rows always pass — see §10).
+- **Trial top-ups** (`grant_streaming_minutes`, ledgered in
+  `streaming_minute_grants`) still work for Silver trial churches as COA
+  bonus minutes.
+- **No change needed on upgrade**: flipping `churches.plan` to `gold`/`platinum`
+  raises the allowance automatically at the next entitlement read.
+
+### COA console (`/streaming-admin`, staff only)
+
+- **Platform usage card** — `get_streaming_platform_usage(p_days)` (staff
+  only): churches total / paid / trial, `plan_counts`, weekly capacity
+  (sum of plan allowances) vs `weekly_used_minutes`, `window_used_minutes`,
+  `window_streams`, `window_recordings` (archived to R2), estimated delivery
+  cost in USD and ZMW (`cf_stream_delivery_usd_per_1000_min`,
+  `cf_stream_usd_to_zmw`), top churches by minutes.
+- **Per-church detail** now shows `planLabel`, allowance source (plan vs
+  pinned override), `planActive` (lapsed billed plan → silver),
+  viewers/retention/quality/HD pills, trial + bonus + this-week stats, server
+  `can_stream` verdict.
+- **Override controls**: "PIN CUSTOM ALLOWANCE" (`set_streaming_plan`, pins
+  `plan_managed = false`); "FOLLOW CHURCH PLAN AGAIN" / "PIN OVERRIDE
+  (CURRENTLY PLAN-MANAGED)" (`set_streaming_plan_managed(p_church_id,
+  p_managed)`). Granting minutes is still allowed in either mode.
+
+### Client (`lib/core/services/unified_stream_service.dart`)
+
+- `checkStreamGate` treats server `can_stream` as authoritative; the legacy
+  local `maxMinutesPerWeek` comparison only applies to pinned overrides
+  (`!config.planManaged`). The stale client storage-byte gate was removed.
+- `StreamingEntitlement` parses all plan fields (`plan`, `billedPlan`,
+  `planActive`, `planManaged`, `allowanceSource`, `maxViewers`,
+  `retentionDays`, `maxQuality`, `unlimitedWeekly`, server `canHd`,
+  `canUpload`); `StreamingConfig` gained `planManaged`; `StreamingUsage`
+  carries `serverCanStream`.
+- `createLiveStream` maps server errors to friendly copy:
+  `trial_minutes_exhausted`, `weekly_minutes_exhausted`,
+  `upload_requires_plan`, `storage_capacity` (account-level CF 10011 — never
+  blamed on the tenant plan), `403` (leadership only).
+
+### Multi-tenant Cloudflare Stream usage & the R2 archive
+
+- **One Cloudflare account serves every church.** Each church is an
+  independent live input keyed by tenancy id. There is no per-tenant
+  Cloudflare billing; the platform absorbs the single account bill.
+- **Ingress/encoding is free.** Delivery is **$1 per 1,000 minutes watched**
+  (post-paid). Storage is prepaid — the only dimension that can "run out" at
+  account level (CF error `10011`, mapped by `cloudflare-stream` to
+  `storage_capacity` / HTTP 503).
+- **Total CF usage grows with total tenant streaming** (more Gold/Platinum
+  churches → more delivered minutes → larger platform bill). The plan
+  allowances (weekly minutes, viewer caps) are what bound each church's
+  contribution to that shared bill.
+- **R2 archive keeps Stream storage ~zero**: when a stream ends, the recording
+  is archived to `choa-sermons-vault` on R2 and the Cloudflare copy is deleted
+  (`archiveRecording`; playback falls back to the R2 master via
+  `playable_recording_url`). WHIP phone broadcasts cannot be recorded by
+  Cloudflare — the studio records locally and uploads to R2 instead
+  (`ServiceRecordingUpload`). STREAM is therefore live delivery only; R2 is
+  the permanent media store.
+- **Never frame streaming as "buy storage minutes"**: tenants choose a plan;
+  the platform-size economics are handled internally.
+
+### Tenant-facing wording (hard rule)
+
+A church (pastor, leader, member) is only ever told about **their own plan's
+rationed streaming minutes** and what the plan includes (viewers, retention,
+quality), plus the RECORD ONLY fallback. Never expose the provider, the shared
+account, storage capacity or platform billing to a tenant:
+
+| Situation | Tenant copy (client) | COA copy (staff console only) |
+|---|---|---|
+| Account-level Stream storage exhausted (CF 10011) | "Live streaming is unavailable right now. Check your plan's streaming minutes in Streaming, or use RECORD ONLY to capture the service — the replay still uploads." | "Cloudflare video storage is exhausted at platform level (not this church's plan). Use RECORD ONLY to capture services." |
+| Platform video subscription inactive (403) | "Live streaming is temporarily unavailable. Use RECORD ONLY to capture the service — replays still upload." | Full provider detail |
+| Plan weekly cap reached | "Weekly streaming limit reached for your plan. It resets next week — or use RECORD ONLY to capture this service." | Same + weekly used/max |
+
+The `storage_capacity` code still comes back from the Edge Function (so COA can
+diagnose it), but the tenant string in `unified_stream_service.dart` never
+mentions Cloudflare, storage or the platform.
+
+### Are these monthly subscriptions?
+
+The Silver/Gold/Platinum numbers above are **the church's tenant subscription
+plan**, not a user subscription and not a monthly streaming quota:
+- Plan fees are configured in `platform_settings` (`gold_monthly_fee`,
+  `platinum_monthly_fee`, `onboarding_fee`) and are collected by COA for the
+  tenancy (§ AGENTS.md subscription flow); `subscription_renewal_days`
+  (default 365) governs the renewal window, so a plan is typically billed for a
+  year even though the fee keys are named "monthly".
+- The streaming numbers (900 / 3,000 minutes) are **per-week allowances**
+  that reset each Monday (`date_trunc('week', now())`), not a pool for the month.
+- Members never pay a subscription; they only ever pay for quiz store kits and
+  Church Coins.
+- A paid plan counts as active while `subscription_ends_at` is NULL or within
+  7 days past; after that the stream allowance falls back to Silver trial
+  rules until COA renews it.
+- **Tenant-facing view**: `/streaming-plan` (`StreamingPlanScreen`, crown icon on
+  the Live Streaming hub) shows the church's real plan, weekly/trial usage,
+  delivered minutes and every capability resolved server-side
+  (`get_streaming_entitlement`), the tier catalog (`get_streaming_plan_catalog`),
+  and a link to `/subscription` to manage the plan.
+
+### Verification snapshot (2026-12-20)
+
+- Migration applied live; 12 `streaming_*` settings present; resolver returns
+  Silver trial entitlement for seeded churches; gold rollback test yielded
+  weekly_max = 900, max_viewers = 1,000, retention = 90, max_quality = 720,
+  can_hd = true.
+- `flutter analyze lib` → 0 issues.
+- Edge Function `cloudflare-stream` redeploy required for the `storage_capacity`
+  mapping (`cfFailure` helper on `create_live_input` + `direct_upload`).
+
+---
+
+## 12. Plan capabilities & clips (migration 20261296 / 20261297, 2026-12-20)
+
+**Principle (owner decision):** plans gate **production + capacity**, never
+watching or chat. Viewing is **members of the broadcasting tenant** (or of the
+tenant that owns a multi-tenant event).
+
+### Capability matrix (defaults; all editable in `platform_settings`)
+
+| Capability | Key | Silver | Gold | Platinum |
+|---|---|---|---|---|
+| Concurrent live streams | `streaming_<plan>_concurrent_streams` | 1 | 1 | 2 |
+| Clips per month | `..._clips_per_month` | 0 | 10 | 100 |
+| Co-hosts | `..._cohosts` | 0 | 0 | 3 |
+| Chat moderation | `..._moderation_level` | basic | standard | full |
+| Visibility ceiling | `..._visibility` | members | members_public | all |
+| Ticketed streams | `..._ticketed` | false | true | true |
+| Cross-post guidance | `..._crosspost` | false | true | true |
+
+`private.stream_capabilities(tenancy)` resolves them from the **effective**
+plan (the same lapse rule as the minutes allowance), and
+`private.stream_entitlement_core` merges them into the one entitlement JSON
+(`concurrent_streams`, `clips_per_month`, `cohosts_max`, `moderation_level`,
+`visibility_max`, `can_ticketed`, `can_crosspost`). Nothing else may resolve a
+plan directly.
+
+### What is now ENFORCED (not just displayed)
+
+| Limit | Enforcement |
+|---|---|
+| Concurrent streams | `private.enforce_stream_concurrency` trigger + per-church advisory lock (replaced the hard-coded one-live-stream unique index, which blocked multi-campus use) |
+| Visibility | `private.validate_stream_visibility` on insert/update (`visibility_requires_plan`) |
+| Quality | Capture is plan-ceilinged in the studio: **360p default**, Silver 360, Gold 720, Platinum 1080. OBS can still push more (Cloudflare cannot downscale on ingest) — this is a client gate, documented honestly |
+| Max viewers | **Fair use only** — not technically enforceable for HLS. Shown as a number, plus real delivered minutes |
+| Clips | `create_stream_clip()` checks the monthly quota before a row exists |
+| Delivered minutes | `get_tenant_delivery_usage(church, days)` from `stream_view_sessions` (the real cost driver: viewers × minutes) |
+
+### Clips
+
+`stream_clips` (RLS: members read, creator/broadcast leader delete; writes are
+RPC + service only). Flow:
+
+1. `create_stream_clip(stream, start, end, title, caption)` → validates range
+   (5–120 s), requires a real recording (`archive_url` / Cloudflare video /
+   recording manifest), checks the monthly quota, inserts `pending`.
+2. Edge `cloudflare-stream` action `create_clip` cuts it:
+   source = the stream's Cloudflare video if it still exists, else the R2 master
+   is re-ingested (`POST /stream/copy`), clipped (`POST /stream/clip`), and the
+   temporary copy deleted. The clip uid is persisted **before** polling, so a
+   timeout is recoverable.
+3. Cron `stream-clip-process` (every 5 min) finishes `pending`/`processing`
+   rows through the `process_clips` action.
+
+UI: `/stream-clips/:streamId` (`StreamClipsScreen`) from the replay tile's
+scissors button (leaders) — preview, range slider, quota chip, live clip list.
+
+**Not yet built:** clips → Klips publishing, per-plan co-host requests,
+ticketed-stream checkout, lower-thirds queue, lyric import, DVR, and the
+signed-playback gate (the Edge `create_signed_url` action exists; a Cloudflare
+signing key must be created in the dashboard and stored as
+`CLOUDFLARE_STREAM_SIGNING_KEY` before playback can actually require it).
+
+---
+
+## 13. Clips without Stream storage (R2-first) + engagement & moderation
+
+**Why:** Stream storage is a finite prepaid resource and R2 is the permanent
+store. R2 is **storage only** - it cannot run ffmpeg - so a clip cut must happen
+either on Cloudflare (needs storage) or on a device/server with a muxer.
+
+### Clip sources, in the order the pipeline tries them
+
+| # | Source | Needs | Where |
+|---|---|---|---|
+| 1 | **HLS segment archive in R2** | nothing (no transcode) | `assembleClipFromHls` |
+| 2 | **Cloudflare clip API** | Stream storage (may be exhausted) | `runClipPipeline` CF branch |
+| 3 | **On-device trim** (Android) | a phone | `VideoClipper.kt` + `DeviceClipService` |
+
+### 1. HLS archive (`20261299`, Edge `archive_hls`)
+
+`stream_hls_archive` + `stream_hls_segments` (service-only, RLS with **zero
+client policies** = deny-all). The recording's **lowest-bandwidth** rendition's
+playlist is planned once, then each segment is copied to R2 in bounded batches
+(120 per call) by the cron **`stream-hls-archive`** (every 10 min,
+`queue_hls_archives`). A clip is then `init + the segments covering the range`,
+concatenated and PUT to `clips/<clip_id>.mp4` - fast, tiny, no transcode.
+
+**Storage lifecycle changed deliberately:** `archiveRecording` no longer deletes
+the Cloudflare copy immediately. It marks `hls_archive_status='pending'`, the
+cron copies the segments, and **`archiveHls` deletes the Cloudflare copy when the
+archive is ready** (or immediately when no manifest exists). Stream storage is
+still released - a few hours later, in exchange for a permanent, clippable
+archive.
+
+### 2. On-device trim (`VideoClipper.kt`)
+
+Android's own `MediaExtractor` + `MediaMuxer` copy encoded samples between two
+timestamps into a new MP4: **no re-encode, no ffmpeg, no new dependency, no
+server**. It starts at the keyframe before the requested start (a clip that
+begins on a non-keyframe decodes to garbage) and rebases every timestamp on that
+first sample so audio/video stay in sync. `DeviceClipService` downloads the R2
+master to a temp file, trims, uploads only the highlight to R2
+(`klips/stream-clip_<id>.mp4`) and the row is published via
+`attach_stream_clip_media(clip_id, url)`. Other platforms report
+`isSupported = false` and keep the server path.
+
+### Engagement & moderation (`20261298`)
+
+| Piece | Enforcement |
+|---|---|
+| `stream_reactions` (6 fixed emoji) | members-only insert via `send_stream_reaction`; 10 taps / 10 s flood guard; realtime-aggregated in the UI |
+| `stream_chat_moderation` | mute/ban state per (stream, user); readable by the target, broadcast leaders and staff only |
+| `stream_chat_blocklist` | leaders manage; words are **masked** (`private.regexp_escape`, case-insensitive) by the chat trigger, never silently dropped |
+| `moderate_stream_chat` | delete (basic) · pin/slow (standard+) · mute (standard+) · ban (full) - plan tool level from `stream_capabilities` |
+| Slow mode | `live_streams.chat_slow_seconds`, enforced by `private.enforce_chat_moderation` on every insert |
+| UI | reaction bar in the viewer, long-press moderation sheet for leaders, removed messages rendered as "Message removed", pinned banner, composer locked with the reason when muted/banned |
+
+### Verification status (honest)
+
+- **Code/deploy verified:** Edge deployed, `0` analyzer issues, all tables,
+  functions and crons present in the live DB.
+- **Not media-verified:** no test recording and no Stream storage on this
+  account, and no device here - so HLS assembly playback, the device trim and
+  the clip upload were not exercised with real media. They fail loudly (clip row
+  `failed` with the error) rather than silently.
+
+---
+
+## 14. Visibility, co-hosting and follow/reminders (`20261300`, `20261301`)
+
+### Viewing rule
+
+**Members of the broadcasting tenant** may watch (owner decision). `live_streams.visibility` is `members` (default) / `public` / `unlisted`, and the plan's `visibility_max` decides what a church may choose - enforced by the `private.validate_stream_visibility` trigger, changed only through `set_stream_visibility(stream_id, visibility)`.
+
+`private.is_stream_member(church_id, user_id)` is the single membership predicate (it resolves tenancy vs church id), used by the clip RLS, the reaction RPC and the follow RPCs.
+
+### Co-hosts (`stream_cohosts`)
+
+**Reality check:** one Cloudflare live input has **one ingest**, so a co-host is **co-control** (start/stop, overlays, moderation, camera handoff), not a second video feed mixed in - Cloudflare offers no SFU/mixer. `add_stream_cohost` is plan-gated (`cohosts_max`: Silver 0, Gold 0, Platinum 3) and requires the target to be a member of the tenancy. `remove_stream_cohost` also lets a co-host remove themselves.
+
+### Broadcast settings screen
+
+`/stream-settings/:streamId` (`StreamSettingsScreen`, reached from the live tile's gear for leaders): visibility chips (limited by the plan), slow mode (Off/15/30/60 s, `standard+`), co-host roster with a member picker, and the blocked-word list.
+
+### Follow + reminders
+
+`stream_follows`, `stream_reminders`, `stream_reminder_sent`. `toggle_stream_follow` and `set_stream_reminder` are member-scoped; `dispatch_stream_reminders` (cron `stream-reminder-push`, every 5 min) pushes to the members who asked ~15 minutes before `scheduled_at` and writes a `stream_scheduled_soon` notification. It deliberately has its own cron instead of a third outbox kind: the outbox is unique per (stream, kind), has no title/body columns, and a reminder is per-user by nature.
+
+---
+
+## 15. Ticketed streams (`20261302`)
+
+A stream can be sold through the **existing event ticketing engine** (`event_ticket_tiers` / `event_ticket_orders` / `event_tickets`) instead of a second checkout. The ticket purchase screen already pays through the platform gateway (`LipilaPaymentGateway` -> Lenco), so money movement is unchanged and still server-anchored on `coa_payments`.
+
+| Piece | Rule |
+|---|---|
+| `live_streams.event_id` / `is_ticketed` | Set only via `set_stream_event(stream, event, ticketed)`; event must belong to the same tenancy; ticketing requires the plan's `can_ticketed` (Gold+). |
+| `stream_watch_access(stream_id)` | One answer for every surface: staff/leader always · ticketed -> valid/used `event_tickets` row OR a member of the broadcasting church · otherwise members-only (or public/unlisted when the plan allows). |
+| `stream_start_session` | Refuses with `watch_not_allowed:<reason>` when access is denied, so viewer counts and analytics cannot be inflated by non-watchers. |
+| Viewer UI | The hub checks access before opening the player and shows "Ticket required" with **GET A TICKET** -> `/events/:id/tickets`. It fails open on a network error only; the session RPC still refuses. |
+
+**Honest limit:** the HLS manifest URL is still playable if copied out. True playback gating needs signed playback (`create_signed_url` + `CLOUDFLARE_STREAM_SIGNING_KEY` + `requireSignedURLs`), which is the next step; today the gate is the session + UI, not the bytes.
+
+---
+
+## 16. Signed playback (`20261303`, Edge `sign_playback`)
+
+The byte-level gate that makes "members only" and "ticket required" real instead of cosmetic.
+
+| Piece | Detail |
+|---|---|
+| Access rule | `stream_watch_access_as(stream_id, user_id)` - the SAME rule the app uses (`stream_watch_access` is now a one-line delegate to it). It exists separately because the Edge function runs as service role, where `auth.uid()` is null. Service-role only (revoked from anon/authenticated). |
+| Token | RS256 JWT `{sub: asset uid, kid, exp}` signed in the Edge with `CLOUDFLARE_STREAM_SIGNING_JWK` (Web Crypto, key never leaves the function), per Cloudflare's documented scheme. The uid path segment is replaced by the token. |
+| Caller | `sign_playback` is **viewer-safe** (any signed-in member), but it re-checks access first and returns `403` with the reason when denied - it never signs for a disallowed user. |
+| Degradation | If `stream_require_signed_playback` is not `true`, or the key id/JWK secrets are absent, it returns the raw URL with `signed:false, enforced:false` instead of pretending. |
+| Client | The hub resolves the URL through `sign_playback` before opening the viewer, so the player receives an already-authorized URL. |
+
+**Owner action to actually enforce it** (cannot be done from code):
+
+1. Cloudflare dashboard -> Stream -> **Signed URLs** -> create a key (key id + JWK/PEM).
+2. `supabase secrets set CLOUDFLARE_STREAM_SIGNING_KEY_ID=<kid> CLOUDFLARE_STREAM_SIGNING_JWK='<jwk json>'`
+3. Enable `requireSignedURLs` on the assets (live inputs and videos).
+4. `UPDATE platform_settings SET value='true' WHERE key='stream_require_signed_playback';`
+
+Until all four are done, the app keeps working with the raw URLs and the gate stays at session + UI level.
+
+---
+
+## 17. Lower-thirds queue & lyric import (`20261304`)
+
+What the congregation sees on the projector while the service runs.
+
+| Piece | Detail |
+|---|---|
+| `stream_lower_thirds` | One queue per stream: `kind` (`text`/`lyric`), `title`/`subtitle`/`body`, `style` (`lower_third`/`full_screen`), `duration_seconds` (3–300), `sort_order`, `status` (`queued`/`live`/`done`). Members read (RLS via `private.is_stream_member`), broadcast leaders manage. In the realtime publication. |
+| `enqueue_lower_third` | Leader-only, appends to the queue (auto sort order). |
+| `enqueue_lyric_slides` | Bulk import: one slide per parsed block. |
+| `set_lower_third_status` | Only ONE slide is `live` - promoting one demotes the previous to `done` in the same statement. |
+| `clear_lower_thirds` | Removes everything except the live slide. |
+| Display | `LowerThirdOverlay` reads the live slide in realtime and is rendered by the **projector / big screen** (the surface the congregation actually watches). |
+| Lyric parsing | Client-side (`LowerThirdService.parseSlides`): blank line = new slide, blocks over 140 chars split on their own line breaks. |
+
+**Management UI:** broadcast settings (`/stream-settings/:streamId`) → LOWER THIRDS & LYRICS: queue list with PUT ON AIR / TAKE OFF AIR per slide, add-text dialog, import-lyrics dialog, clear queue.
+
+### Reporting a chat message (`20261306`)
+
+Moderation without a member-facing report button is incomplete.
+
+- `stream_chat_reports` (message, stream, reporter, reason, details, status, reviewed_by), unique per `(message, reporter)` so one member cannot spam a report, RLS: reporter inserts/reads their own; the broadcasting church's leaders and staff read and triage.
+- `report_stream_chat_message(message, reason, details)` - members only, cannot report your own message, deduped.
+- UI: long-press a chat message - **leaders** get the moderation sheet, **everyone else** gets a report sheet (reason chips + optional details). The broadcast settings screen lists open reports with DELETE MESSAGE (which also resolves the report as actioned) and DISMISS.
+- Nothing is auto-deleted: a human decides.
+
+### Saved services (`20261307`)
+
+Members can keep a service: `stream_saves` (owner-only RLS, unique per user+stream) with `toggle_stream_save(stream_id)`, which first requires `stream_watch_access` to allow it - a bookmark can never become a way to peek at another church's private broadcast. The hub shows a bookmark on every replay and a SAVED section, so the archive is a library rather than a scroll.
+
+
+
+---
+
+## 18. Per-viewer retention curve & DVR (`20261305`)
+
+### Retention
+
+`stream_view_samples` records **one row per viewer per minute** (`at_seconds` = seconds since `broadcast_started_at`, unique index on `(session_id, minute)` so a 45 s heartbeat cannot inflate it). The sample is written by `stream_viewer_heartbeat` itself - a viewer cannot forge it, and it costs one cheap insert per minute per viewer.
+
+`get_stream_retention(stream_id)` returns `[{minute, viewers, pct}]`, `pct` relative to the busiest minute, for leaders, staff and members of the church. The analytics screen shows it as a per-minute bar curve (tap the graph icon on any service card), so **drop-off** is visible - not just totals.
+
+RLS on the samples is leaders/staff only; there is no client INSERT policy at all.
+
+### DVR / seek
+
+`Chewie` is built with `isLive` only when the player exposes no seekable window (`duration == 0`). When a live HLS playlist does expose its sliding window, the normal scrubber is enabled and a **Go live** option jumps back to the edge. Nothing is faked: with no window the UI is exactly the old live view.
+
+**Not verifiable here:** no live media or encoder in this environment, so the DVR window behaviour is code-verified only.
+
+---
+
+## 19. OBS end-to-end checklist (the one thing not verifiable in this environment)
+
+This machine has no encoder and its network breaks RTMPS TLS, so the OBS→HLS→replay hop has never been observed end to end. Run this on a normal machine/network; each step names what to check.
+
+| # | Do | Prove it |
+|---|---|---|
+| 0 | `curl "https://<ref>.supabase.co/functions/v1/cloudflare-stream?health=stream"` | `status: ok`, `token_verify.http: 200`, `stream_live_inputs.http: 200` |
+| 1 | In the app, open the studio as a leader and start an **OBS/RTMPS** stream | A `live_streams` row exists (`status='live'`, `cloudflare_stream_id` set) |
+| 2 | OBS → Settings → Stream → Service **Custom**: server `rtmps://live.cloudflare.com:443/live/`, paste the stream key | OBS shows "Stream started" with no TLS error |
+| 3 | OBS → Output: 1920×1080 (or 720p), CBR 6000 Kbps (3500 for 720p), keyframe interval 2 s, x264 (or hardware encoder) | Output tab reports no dropped-frame storm |
+| 4 | Start streaming in OBS, wait ~20 s | `live_streams.broadcast_started_at` is stamped, `ingest_mode='rtmps'`, `church_live_status.is_live = true` - the studio heartbeat reads Cloudflare's `connected` |
+| 5 | Watch from another account | HLS plays in the web viewer and on Android; the viewer count rises; chat works |
+| 6 | Check the congregation got told | `stream_notification_outbox` row dispatched, `notifications` rows created, push received |
+| 7 | Stop OBS, then end the stream in the app | `status='ended'`, `archive_status` → `ready`, `archive_url` set, `hls_archive_status` → `ready` after the cron |
+| 8 | Open Sermons / the replay | The "Recorded Service" sermon exists and plays from the R2 master |
+| 9 | On the ended service, create a clip (server) and, on Android, a device-trim clip | Each `stream_clips` row reaches `ready` with a playable `clip_url` |
+| 10 | Check the allowance | `church_stream_config.trial_minutes_used` (or `streaming_usage` for a paid plan) grew by the broadcast length |
+
+**Expected gotchas:** use port 443 with RTMPS (some networks block 1935); a `403` at step 0 is a Stream subscription/permission problem, not the app; HLS `204` / WHEP `409` mean "no encoder is publishing", not a bug.
+
+
+
+
+
+
+
+
 

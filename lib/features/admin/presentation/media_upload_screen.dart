@@ -185,10 +185,11 @@ class _MediaUploadScreenState extends ConsumerState<MediaUploadScreen> {
       // R2 IS THE STORAGE (owner directive 2026-12-09): every file lands in
       // R2 first and plays from there. Cloudflare VOD transcoding is an
       // OPTIONAL enhancement gated by remote config `cf_vod_enabled`
-      // (default OFF) — the account's prepaid CF storage balance is
-      // exhausted (CF 10011 even at zero videos), so CF must never be on
-      // the critical path. Flip the config on only after storage minutes
-      // are purchased; playback then prefers the adaptive HLS ladder.
+      // (default OFF) — the account's prepaid CF storage capacity is the
+      // platform's own limit (CF error 10011 is an account-level condition,
+      // never a tenant plan), so CF is not on the critical path. Playback
+      // always works from the R2 master; flip the config on only when
+      // platform storage headroom exists.
       final useCfVod = widgetRemoteConfig(ref).getBool('cf_vod_enabled', false);
 
       if (isSermonVideo && !_useUrl && useCfVod) {

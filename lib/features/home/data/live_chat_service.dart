@@ -11,6 +11,11 @@ class LiveChatMessage {
   final DateTime createdAt;
   final bool isMe;
 
+  /// Moderation state (20261298). Deleted messages stay in the stream (so the
+  /// row can flip live) but are never rendered as content.
+  final bool isDeleted;
+  final bool isPinned;
+
   LiveChatMessage({
     required this.id,
     required this.text,
@@ -19,6 +24,8 @@ class LiveChatMessage {
     this.senderPhoto,
     required this.createdAt,
     required this.isMe,
+    this.isDeleted = false,
+    this.isPinned = false,
   });
 
   factory LiveChatMessage.fromMap(Map<String, dynamic> map, String currentUserId) {
@@ -30,6 +37,8 @@ class LiveChatMessage {
       senderPhoto: map['user_photo'],
       createdAt: DateTime.parse(map['created_at'] ?? DateTime.now().toIso8601String()),
       isMe: map['user_id'] == currentUserId,
+      isDeleted: map['deleted_at'] != null,
+      isPinned: map['is_pinned'] == true,
     );
   }
 }

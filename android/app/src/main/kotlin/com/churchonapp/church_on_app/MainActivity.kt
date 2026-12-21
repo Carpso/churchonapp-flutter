@@ -24,6 +24,7 @@ class MainActivity : FlutterActivity() {
     private val CHANNEL = "com.churchonapp.churchonapp/dnd_helper"
     private val WAKE_CHANNEL = "com.churchonapp.churchonapp/wake_service"
     private val SCREENSHOT_CHANNEL = "com.churchonapp.churchonapp/screenshot"
+    private val CLIP_CHANNEL = "com.churchonapp.churchonapp/video_clip"
     private var monitorHandler: Handler? = null
     private var monitorRunnable: Runnable? = null
     private val blockedPackagesList = mutableSetOf<String>()
@@ -193,6 +194,39 @@ class MainActivity : FlutterActivity() {
                     } catch (e: Exception) {
                         result.error("WAKE_FAILED", e.message, null)
                     }
+                }
+                else -> result.notImplemented()
+            }
+        }
+
+        // Video clip: lossless trim on the device (no server, no ffmpeg).
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CLIP_CHANNEL).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "trim" -> {
+                    val source = call.argument<String>("source")
+                    val dest = call.argument<String>("dest")
+                    val startMs = (call.argument<Number>("startMs") ?: 0).toLong()
+                    val endMs = (call.argument<Number>("endMs") ?: 0).toLong()
+                    if (source == null || dest == null || endMs <= startMs) {
+                        result.error("BAD_ARGS", "source, dest and endMs > startMs are required", null)
+                        return@setMethodCallHandler
+                    }
+                    // Trimming copies megabytes: never block the platform thread.
+                    Thread {
+                        try {
+                            val out = VideoClipper.trim(source, dest, startMs, endMs)
+                            Handler(Looper.getMainLooper()).post {
+                                result.success(mapOf(
+                                    "bytes" to out.bytesWritten,
+                                    "actualStartMs" to out.actualStartMs,
+                                ))
+                            }
+                        } catch (e: Exception) {
+                            Handler(Looper.getMainLooper()).post {
+                                result.error("TRIM_FAILED", e.message, null)
+                            }
+                        }
+                    }.start()
                 }
                 else -> result.notImplemented()
             }

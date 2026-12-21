@@ -78,10 +78,8 @@ $migrations = @(
     "20260718_streaming_usage_tracking.sql"
     "20260718_user_subscriptions.sql"
     "20260720_final_rls_audit_fix.sql"
-    "20260721_db_frontend_gap_fix.sql"
     "20260722_add_baptisms_table.sql"
     "20260722_carpso_ride_fixes.sql"
-    "20260722_quiz_pvp_xp_achievements.sql"
     "20260723_fix_quiz_competitions_payments.sql"
     "20260723_quiz_invite_ads_promo.sql"
     "20260723_rewards_call_quality_fixes.sql"
@@ -428,7 +426,22 @@ $migrations = @(
   "20261291_public_profile_cards_anon.sql",
   "20261292_verse_discussions.sql",
   "20261293_verse_timestamps.sql",
-  "20261294_verse_align_jobs.sql"
+  "20261294_verse_align_jobs.sql",
+  "20261291_app_download_analytics.sql",
+  "20261292_app_download_visibility.sql",
+  "20261295_streaming_plan_allowances.sql",
+  "20261296_stream_plan_capabilities.sql",
+  "20261297_stream_clips.sql",
+  "20261298_stream_engagement_moderation.sql",
+  "20261299_stream_hls_archive.sql",
+  "20261300_stream_follow_reminders.sql",
+  "20261301_stream_cohosts_visibility.sql",
+  "20261302_ticketed_streams.sql",
+  "20261303_signed_playback.sql",
+  "20261304_lower_thirds.sql",
+  "20261305_retention_samples.sql",
+  "20261306_chat_reports.sql",
+  "20261307_stream_saves.sql"
 )
 
 

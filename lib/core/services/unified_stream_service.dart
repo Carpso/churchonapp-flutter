@@ -8,11 +8,16 @@ import 'fresh_auth_header.dart';
 /// Cloudflare Stream (ingest + delivery) + R2 (recordings) + Supabase (metadata)
 ///
 /// COST CONTROLS (keeps costs within bounds):
-/// - Trial churches: 10 min/week, 25 viewers, 7-day retention, 1GB storage
-/// - K1,500 subscribers: 8 hrs/week, 200 viewers, 90-day retention, 10GB storage
-/// - Auto-delete recordings after retention period
-/// - Max quality cap: 720p (saves ~60% bandwidth vs 1080p)
-/// - Storage gated: churches pay K50/GB beyond free tier
+/// - Allowances follow the CHURCH'S PLAN (20261295): Silver = trial minutes
+///   only; Gold = 900 min/week + 720p + 1,000 viewers; Platinum = 3,000
+///   min/week + 1080p + 5,000 viewers. The plan numbers come from
+///   `platform_settings` (`streaming_{plan}_*`) via the server entitlement RPC,
+///   so upgrading a plan raises the allowance automatically — tenants never
+///   buy minute add-ons.
+/// - The server triggers are the hard gate: `trial_minutes_exhausted`,
+///   `weekly_minutes_exhausted`, `upload_requires_plan`.
+/// - Recordings are archived to R2 and the Cloudflare Stream copy is deleted,
+///   so Stream storage stays near zero (delivery is the only metered cost).
 ///
 enum StreamingBackend { cloudflare }
 
@@ -55,11 +60,15 @@ class UnifiedStreamService {
     return StreamingConfig.fromMap(result);
   }
 
-  /// Check if church can start a stream (cost control gate)
+  /// Check if church can start a stream (cost control gate).
+  ///
+  /// The SERVER is the authority (`private.stream_entitlement_core`): the
+  /// allowance follows the church's plan (Silver = trial minutes only, Gold =
+  /// 900 min/week, Platinum = 3,000 min/week; all editable in
+  /// `platform_settings`). The client gate reads the entitlement so it can
+  /// never disagree with the plan, and fails OPEN when the RPC is unreachable
+  /// (the DB triggers reject the insert server-side regardless).
   Future<StreamGateResult> checkStreamGate(String tenantId) async {
-    final config = await getStreamingConfig(tenantId);
-    final usage = await getStreamingUsage(tenantId);
-
     // Auto-expire abandoned 'live' rows first (app killed mid-start, WHIP
     // failed, operator forgot END, phone closed). Otherwise a stuck row counts
     // against max_concurrent_streams and every future attempt is blocked with
@@ -76,20 +85,46 @@ class UnifiedStreamService {
       }
     }
 
-    // Check weekly minutes.
-    //
-    // The `!config.isPaid &&` guard used to make this branch unreachable: every
-    // church is is_paid=true, so `!isPaid` was always false and a tenant that
-    // had genuinely burned through its weekly allowance was still allowed to
-    // start another broadcast. The cap is a real commercial limit, so it must
-    // apply to every tenant; `isPaid` is not what makes it conditional.
-    if (usage.minutesUsed >= config.maxMinutesPerWeek) {
-      return StreamGateResult(
-        allowed: false,
-        reason: 'Weekly streaming limit reached '
-            '(${usage.minutesUsed}/${config.maxMinutesPerWeek} min used)',
-        upgradeRequired: true,
-      );
+    final ent = await fetchStreamingEntitlement(tenantId);
+    final config = await getStreamingConfig(tenantId);
+
+    if (ent != null && ent.configured) {
+      // Plan-aware minutes gate. Mirrors `private.gate_stream_creation()`:
+      // trial (+bonus) drawdown on Silver, weekly allowance on Gold/Platinum.
+      if (!ent.canStream) {
+        if (ent.isPaid) {
+          return StreamGateResult(
+            allowed: false,
+            reason: 'Weekly streaming limit reached '
+                '(${ent.weeklyUsed}/${ent.weeklyMax} min used on '
+                '${ent.planLabel}). It resets next week — or use RECORD ONLY '
+                'to capture this service.',
+            upgradeRequired: false,
+          );
+        }
+        return StreamGateResult(
+          allowed: false,
+          reason: 'Free trial streaming minutes are used up '
+              '(${ent.trialUsed}/${ent.trialTotalEffective} min). Upgrade to '
+              'Gold or Platinum to keep streaming live — RECORD ONLY still '
+              'works.',
+          upgradeRequired: true,
+        );
+      }
+    } else if (!config.planManaged) {
+      // Pinned per-church override (COA set `plan_managed = false`): only then
+      // does the row's own max_minutes_per_week govern. A plan-managed row's
+      // stored max_minutes_per_week is a synced display value, never the cap.
+      final usage = await getStreamingUsage(tenantId);
+      final limit = config.maxMinutesPerWeek;
+      if (limit > 0 && usage.minutesUsed >= limit) {
+        return StreamGateResult(
+          allowed: false,
+          reason: 'Weekly streaming limit reached '
+              '(${usage.minutesUsed}/$limit min used)',
+          upgradeRequired: true,
+        );
+      }
     }
 
     // Check concurrent streams
@@ -108,30 +143,10 @@ class UnifiedStreamService {
       );
     }
 
-    // Check storage usage
-    final storageUsed = await getStorageUsage(tenantId);
-    if (storageUsed >= config.maxStorageGb) {
-      return StreamGateResult(
-        allowed: false,
-        reason: 'Storage limit reached (${config.maxStorageGb}GB). Delete old recordings or upgrade.',
-        upgradeRequired: true,
-        storageExceeded: true,
-      );
-    }
-
-    // Trial-minutes gate: every church gets a grant of streaming minutes; an
-    // unpaid church that has burned through it must subscribe. This client
-    // check is UX only - the DB trigger (trg_live_streams_gate_creation) is
-    // the hard gate and rejects the insert server-side regardless.
-    final ent = await fetchStreamingEntitlement(tenantId);
-    if (ent != null && ent.configured && !ent.canStream) {
-      return StreamGateResult(
-        allowed: false,
-        reason: 'Your trial streaming minutes are used up '
-            '(${ent.trialUsed}/${ent.trialTotal} min). Subscribe to a plan to keep streaming.',
-        upgradeRequired: true,
-      );
-    }
+    // Storage is NOT a tenant gate anymore: recordings are archived to R2
+    // (platform-managed) and the Cloudflare Stream copy is deleted, so there
+    // is no per-church storage cap to enforce here. The server gate only
+    // checks plan/trial minutes and concurrency.
 
     return StreamGateResult(allowed: true);
   }
@@ -188,11 +203,15 @@ class UnifiedStreamService {
       // fell back to 0/10 defaults and the gate misbehaved.
       if (result is List && result.isNotEmpty && result.first is Map) {
         final row = Map<String, dynamic>.from(result.first as Map);
+        final limit = (row['minutes_limit'] as num?)?.toInt() ?? 10;
+        final canStream = row['can_stream'];
         return StreamingUsage(
           tenantId: tenantId,
           minutesUsed: (row['minutes_used'] as num?)?.toInt() ?? 0,
-          minutesLimit: (row['minutes_limit'] as num?)?.toInt() ?? 10,
+          minutesLimit: limit,
           peakViewers: (row['peak_viewers'] as num?)?.toInt() ?? 0,
+          unlimited: limit <= 0 && canStream == true,
+          serverCanStream: canStream is bool ? canStream : null,
         );
       }
       if (result != null && result is Map) {
@@ -269,20 +288,33 @@ class UnifiedStreamService {
       // into the same friendly limit error.
       if (e.toString().contains('trial_minutes_exhausted')) {
         throw StreamLimitException(
-            'Your trial streaming minutes are used up. Subscribe to a plan to keep streaming.');
+            'Free trial streaming minutes are used up. Upgrade to Gold or Platinum to keep streaming live — RECORD ONLY still works.');
+      }
+      if (e.toString().contains('weekly_minutes_exhausted')) {
+        throw StreamLimitException(
+            'Weekly streaming limit reached for your plan. It resets next week — or use RECORD ONLY to capture this service.');
       }
       if (e.toString().contains('upload_requires_plan')) {
         throw StreamLimitException(
             'Uploading replays needs an active plan. Subscribe to upload recordings.');
       }
-      // The Cloudflare Stream subscription being inactive surfaces as a 403
-      // "Authentication error" from the create_live_input call — name it
-      // plainly instead of a generic failure, and point at the mode that
-      // still works.
+      // Platform-level capacity (account prepaid storage exhausted, CF 10011):
+      // this is COA's problem, never the tenant's. Tenant copy must only talk
+      // about THEIR plan's streaming minutes and the record-only fallback —
+      // no provider, storage or platform details are ever shown to a church.
+      if (e.toString().contains('storage_capacity')) {
+        throw StreamLimitException(
+            'Live streaming is unavailable right now. Check your plan\'s streaming minutes in Streaming, '
+            'or use RECORD ONLY to capture the service — the replay still uploads.');
+      }
+      // An inactive platform video subscription surfaces as a 403
+      // "Authentication error" from the create_live_input call. Also a
+      // platform-level condition: keep the tenant copy provider-neutral and
+      // point at the mode that still works.
       if (e.toString().contains('403') ||
           e.toString().contains('Authentication error')) {
         throw StreamLimitException(
-            'Live streaming is temporarily unavailable (the video service subscription is inactive). '
+            'Live streaming is temporarily unavailable. '
             'Use RECORD ONLY to capture the service — replays still upload.');
       }
       rethrow;
@@ -367,6 +399,17 @@ class UnifiedStreamService {
           .single();
     } catch (e) {
       final raw = e.toString();
+      if (raw.contains('concurrent_streams_exceeded')) {
+        // Plan capability, enforced by private.enforce_stream_concurrency
+        // (replaces the old one-live-stream-unique-index).
+        throw StreamLimitException(
+            'Your plan allows a limited number of live streams at a time and one is already running. '
+            'End the running service first.');
+      }
+      if (raw.contains('visibility_requires_plan')) {
+        throw StreamLimitException(
+            'This stream visibility is not included in your plan. Choose "Members only" or upgrade.');
+      }
       if (raw.contains('23505') ||
           raw.contains('ux_live_streams_one_live_per_church') ||
           raw.contains('duplicate key')) {
@@ -749,6 +792,119 @@ class UnifiedStreamService {
     );
   }
 
+  // ── Clips ───────────────────────────────────────────────────────────────
+  // Cutting is done server-side (Edge `cloudflare-stream` action `create_clip`)
+  // because Cloudflare clips VIDEOS, not live inputs: the function re-ingests
+  // the R2 master when the Cloudflare copy is already gone.
+
+  /// Clips of one stream, newest first. Empty when signed out (RLS is
+  /// members-only for the tenant).
+  Future<List<Map<String, dynamic>>> fetchStreamClips(String streamId) async {
+    if (!_hasSession) return const [];
+    final rows = await _client
+        .from('stream_clips')
+        .select('id, stream_id, title, caption, start_seconds, end_seconds, '
+            'status, clip_url, thumbnail_url, error, created_at')
+        .eq('stream_id', streamId)
+        .order('created_at', ascending: false);
+    return rows.map((r) => Map<String, dynamic>.from(r)).toList();
+  }
+
+  /// Live clip list so a pending clip flips to ready without a manual refresh.
+  Stream<List<Map<String, dynamic>>> watchStreamClips(String streamId) {
+    return _client
+        .from('stream_clips')
+        .stream(primaryKey: ['id'])
+        .eq('stream_id', streamId)
+        .map((rows) => rows.map((r) => Map<String, dynamic>.from(r)).toList());
+  }
+
+  /// This month's clip quota for a church (plan capability, server-computed).
+  Future<Map<String, dynamic>> fetchClipQuota(String churchId) async {
+    if (!_hasSession) return const {};
+    final res = await _client
+        .rpc('get_stream_clip_quota', params: {'p_church_id': churchId});
+    return res is Map ? Map<String, dynamic>.from(res) : <String, dynamic>{};
+  }
+
+  /// Creates a clip (the RPC checks the plan quota and that a real recording
+  /// exists) and asks the Edge Function to cut it.
+  ///
+  /// If the cut times out the row stays pending and the `process_clips` cron
+  /// finishes it, so the returned `render` is informational, never the truth.
+  Future<Map<String, dynamic>> createClip({
+    required String streamId,
+    required int startSeconds,
+    required int endSeconds,
+    String? title,
+    String? caption,
+  }) async {
+    final res = await _client.rpc('create_stream_clip', params: {
+      'p_stream_id': streamId,
+      'p_start': startSeconds,
+      'p_end': endSeconds,
+      'p_title': title,
+      'p_caption': caption,
+    });
+    final out = res is Map ? Map<String, dynamic>.from(res) : <String, dynamic>{};
+    final clipId = out['clip_id'];
+    if (clipId == null) return out;
+    try {
+      final render = await _client.functions.invoke(
+        'cloudflare-stream',
+        body: {'action': 'create_clip', 'clip_id': clipId},
+        headers: await _cloudflareHeaders(),
+      );
+      if (render.data is Map) {
+        out['render'] = Map<String, dynamic>.from(render.data as Map);
+      }
+    } catch (e) {
+      // Never fail the user's action because the renderer was slow: the cron
+      // picks it up.
+      debugPrint('[Stream] Clip render deferred (non-fatal): $e');
+      out['render'] = {'success': false, 'status': 'pending', 'error': '$e'};
+    }
+    return out;
+  }
+
+  /// Creates ONLY the clip row (plan quota + source checked server-side),
+  /// without asking the Edge Function to cut it. Used by the on-device path,
+  /// where the phone does the cut and then calls [attachClipMedia].
+  Future<Map<String, dynamic>> createClipRow({
+    required String streamId,
+    required int startSeconds,
+    required int endSeconds,
+    String? title,
+    String? caption,
+  }) async {
+    final res = await _client.rpc('create_stream_clip', params: {
+      'p_stream_id': streamId,
+      'p_start': startSeconds,
+      'p_end': endSeconds,
+      'p_title': title,
+      'p_caption': caption,
+    });
+    return res is Map ? Map<String, dynamic>.from(res) : <String, dynamic>{};
+  }
+
+  /// Publishes media produced elsewhere (the on-device trim) onto a clip row.
+  Future<Map<String, dynamic>> attachClipMedia({
+    required String clipId,
+    required String clipUrl,
+    String? thumbnailUrl,
+  }) async {
+    final res = await _client.rpc('attach_stream_clip_media', params: {
+      'p_clip_id': clipId,
+      'p_clip_url': clipUrl,
+      'p_thumbnail_url': thumbnailUrl,
+    });
+    return res is Map ? Map<String, dynamic>.from(res) : <String, dynamic>{};
+  }
+
+  Future<void> deleteClip(String clipId) async {
+    await _client.from('stream_clips').delete().eq('id', clipId);
+  }
+
   /// Belt-and-braces: attach a FRESH access token explicitly (deduped +
   /// throttled refresh — see FreshAuthHeader; per-call refreshes raced the
   /// refresh-token rate limit and killed sessions, 2026-12-09).
@@ -775,6 +931,11 @@ class StreamingConfig {
   final int maxStreamDurationSec;
   final int maxQuality; // 0=auto, 480, 720, 1080
 
+  /// True (default) = the allowance follows the church's plan via the server
+  /// entitlement RPC; the stored is_paid/max_minutes_per_week columns are a
+  /// synced display value only. False = COA pinned an explicit override.
+  final bool planManaged;
+
   StreamingConfig({
     required this.tenantId,
     this.backend = StreamingBackend.cloudflare,
@@ -791,6 +952,7 @@ class StreamingConfig {
     this.maxStorageGb = 1.0,
     this.maxStreamDurationSec = 3600,
     this.maxQuality = 720,
+    this.planManaged = true,
   });
 
   factory StreamingConfig.defaultConfig(String tenantId) {
@@ -847,6 +1009,7 @@ class StreamingConfig {
       maxStorageGb: (map['max_storage_gb'] ?? 1.0).toDouble(),
       maxStreamDurationSec: map['max_stream_duration_sec'] ?? 3600,
       maxQuality: map['max_quality'] ?? 720,
+      planManaged: map['plan_managed'] ?? true,
     );
   }
 
@@ -867,6 +1030,7 @@ class StreamingConfig {
       'max_storage_gb': maxStorageGb,
       'max_stream_duration_sec': maxStreamDurationSec,
       'max_quality': maxQuality,
+      'plan_managed': planManaged,
     };
   }
 }
@@ -960,6 +1124,9 @@ class StreamingUsage {
   final double storageLimitGb;
   final bool unlimited;
 
+  /// Server verdict from `get_streaming_usage.can_stream` (plan-aware).
+  final bool? serverCanStream;
+
   StreamingUsage({
     required this.tenantId,
     this.minutesUsed = 0,
@@ -969,13 +1136,19 @@ class StreamingUsage {
     this.storageUsedGb = 0,
     this.storageLimitGb = 1.0,
     this.unlimited = false,
+    this.serverCanStream,
   });
 
   int get minutesRemaining => unlimited ? 999999 : (minutesLimit - minutesUsed).clamp(0, minutesLimit);
-  bool get canStream => unlimited || minutesUsed < minutesLimit;
+  bool get canStream =>
+      serverCanStream ?? (unlimited || (minutesLimit > 0 && minutesUsed < minutesLimit));
   bool get storageExceeded => storageUsedGb >= storageLimitGb;
   double get storagePercent => storageLimitGb > 0 ? (storageUsedGb / storageLimitGb).clamp(0, 1) : 0;
-  double get minutesPercent => unlimited ? 0 : (minutesUsed / minutesLimit).clamp(0, 1);
+  double get minutesPercent {
+    if (unlimited) return 0;
+    if (minutesLimit <= 0) return 0;
+    return (minutesUsed / minutesLimit).clamp(0, 1);
+  }
 
   factory StreamingUsage.fromMap(Map<String, dynamic> map) {
     return StreamingUsage(
@@ -987,6 +1160,7 @@ class StreamingUsage {
       storageUsedGb: (map['storage_used_gb'] ?? 0).toDouble(),
       storageLimitGb: (map['storage_limit_gb'] ?? 1.0).toDouble(),
       unlimited: map['unlimited'] ?? false,
+      serverCanStream: map['can_stream'] is bool ? map['can_stream'] as bool : null,
     );
   }
 }
@@ -1017,10 +1191,14 @@ class StreamLimitException implements Exception {
 
 /// What this church's current plan allows in the streaming studio.
 ///
-/// Backed by the `get_streaming_entitlement` RPC (migration 20261260):
-/// every church gets a grant of trial streaming minutes; an unpaid church
-/// that has burned through the grant must subscribe to stream, upload
-/// replays, or capture in HD. Record-only capture stays free.
+/// Backed by the `get_streaming_entitlement` RPC (plan-driven since migration
+/// 20261295): the allowance follows the church's SUBSCRIPTION PLAN —
+///   silver   = trial minutes only (default 60, platform_settings)
+///   gold     = weekly allowance (default 900 min/week), 720p, 1,000 viewers
+///   platinum = weekly allowance (default 3,000 min/week), 1080p, 5,000 viewers
+/// An unpaid church that burned through its trial grant must upgrade to
+/// stream live or upload replays; RECORD ONLY capture stays free. COA can
+/// pin an explicit override per church (`planManaged = false`).
 class StreamingEntitlement {
   final bool configured;
   final bool isPaid;
@@ -1032,6 +1210,29 @@ class StreamingEntitlement {
   final int weeklyUsed;
   final int weeklyMax;
 
+  /// Effective plan label: 'silver' | 'gold' | 'platinum' | 'custom'.
+  final String plan;
+
+  /// The plan stored on `churches.plan` (before any lapse downgrade).
+  final String? billedPlan;
+
+  /// False when a paid plan's billed window lapsed (> 7 days past
+  /// `subscription_ends_at`), so the effective plan fell back to silver.
+  final bool planActive;
+
+  /// True = allowance follows the plan; false = COA pinned an override.
+  final bool planManaged;
+
+  /// 'plan' or 'config' — where the live allowance numbers came from.
+  final String allowanceSource;
+
+  final int maxViewers;
+  final int retentionDays;
+  final int maxQuality;
+
+  /// True when a paid plan has no weekly cap (weekly_max == 0).
+  final bool unlimitedWeekly;
+
   /// Server-computed gate when the RPC provides it (mirrors the DB triggers:
   /// paid → weekly cap, unpaid → trial+bonus remaining). Null = compute locally.
   final bool? serverCanStream;
@@ -1041,9 +1242,35 @@ class StreamingEntitlement {
   /// blocked but the DB still allows publishing a replay.
   final bool? serverCanUpload;
 
+  /// Server-computed HD capture gate (`can_hd`, paid plans only).
+  final bool? serverCanHd;
+
   /// The canonical streaming id the RPC resolved for the church passed in
   /// (tenant id). `churches.id` differs from it for some churches.
   final String? resolvedChurchId;
+
+  /// How many streams this church may run at once (plan capability). The DB
+  /// trigger `private.enforce_stream_concurrency` is the hard gate.
+  final int concurrentStreams;
+
+  /// Clips the church may create per calendar month (0 = not on the plan).
+  final int clipsPerMonth;
+
+  /// People the church may add as co-hosts (0 = not on the plan).
+  final int cohostsMax;
+
+  /// 'basic' | 'standard' | 'full' — which chat moderation tools are allowed.
+  final String moderationLevel;
+
+  /// 'members' | 'members_public' | 'all' — the strongest visibility the plan
+  /// permits. Viewing is members-only by default for every plan.
+  final String visibilityMax;
+
+  /// Whether the plan may sell tickets for a stream (tied to an event).
+  final bool canTicketed;
+
+  /// Whether the plan gets simulcast/cross-post guidance.
+  final bool canCrosspost;
 
   StreamingEntitlement({
     required this.configured,
@@ -1053,10 +1280,42 @@ class StreamingEntitlement {
     this.bonusMinutes = 0,
     this.weeklyUsed = 0,
     this.weeklyMax = 0,
+    this.plan = 'silver',
+    this.billedPlan,
+    this.planActive = true,
+    this.planManaged = true,
+    this.allowanceSource = 'plan',
+    this.maxViewers = 0,
+    this.retentionDays = 7,
+    this.maxQuality = 360,
+    this.unlimitedWeekly = false,
     this.serverCanStream,
     this.serverCanUpload,
+    this.serverCanHd,
     this.resolvedChurchId,
+    this.concurrentStreams = 1,
+    this.clipsPerMonth = 0,
+    this.cohostsMax = 0,
+    this.moderationLevel = 'basic',
+    this.visibilityMax = 'members',
+    this.canTicketed = false,
+    this.canCrosspost = false,
   });
+
+  String get planLabel {
+    switch (plan) {
+      case 'gold':
+        return 'Gold';
+      case 'platinum':
+        return 'Platinum';
+      case 'silver':
+        return 'Silver';
+      case 'custom':
+        return 'Custom';
+      default:
+        return plan.isEmpty ? 'Silver' : plan;
+    }
+  }
 
   int get trialTotalEffective => trialTotal + bonusMinutes;
 
@@ -1065,8 +1324,9 @@ class StreamingEntitlement {
           ? (trialTotalEffective - trialUsed)
           : 0;
 
-  int get weeklyRemaining =>
-      weeklyMax <= 0 ? 0 : (weeklyMax - weeklyUsed > 0 ? weeklyMax - weeklyUsed : 0);
+  int get weeklyRemaining => unlimitedWeekly
+      ? 999999
+      : (weeklyMax <= 0 ? 0 : (weeklyMax - weeklyUsed > 0 ? weeklyMax - weeklyUsed : 0));
 
   /// Live streaming: server verdict when present, else paid-with-weekly-cap
   /// or trial+bonus minutes remaining.
@@ -1082,13 +1342,19 @@ class StreamingEntitlement {
   bool get canUpload =>
       serverCanUpload ?? (isPaid || trialRemaining > 0);
 
-  /// HD (720p) capture is a paid-only option; everyone else records 360p.
-  bool get canHd => isPaid;
+  /// HD (720p/1080p) capture is a paid-plan option; Silver records 360p.
+  bool get canHd => serverCanHd ?? isPaid;
 
   factory StreamingEntitlement.fromMap(Map<String, dynamic> map) {
     int asInt(dynamic v) => (v is num) ? v.toInt() : int.tryParse('$v') ?? 0;
     bool? asBool(dynamic v) => v is bool ? v : null;
+    String asStr(dynamic v, String fallback) {
+      final s = v?.toString().trim() ?? '';
+      return s.isEmpty ? fallback : s.toLowerCase();
+    }
+
     final churchId = map['church_id']?.toString();
+    final plan = asStr(map['plan'], 'silver');
     return StreamingEntitlement(
       configured: map['configured'] == true,
       isPaid: map['is_paid'] == true,
@@ -1097,10 +1363,29 @@ class StreamingEntitlement {
       bonusMinutes: asInt(map['bonus_minutes']),
       weeklyUsed: asInt(map['weekly_used']),
       weeklyMax: asInt(map['weekly_max']),
+      plan: plan,
+      billedPlan: map['billed_plan']?.toString(),
+      planActive: map['plan_active'] is bool ? map['plan_active'] as bool : true,
+      planManaged: map['plan_managed'] is bool ? map['plan_managed'] as bool : true,
+      allowanceSource: asStr(map['allowance_source'], 'plan'),
+      maxViewers: asInt(map['max_viewers']),
+      retentionDays: asInt(map['retention_days']) == 0 ? 7 : asInt(map['retention_days']),
+      maxQuality: asInt(map['max_quality']) == 0 ? 360 : asInt(map['max_quality']),
+      unlimitedWeekly: map['unlimited_weekly'] == true,
       serverCanStream: asBool(map['can_stream']),
       serverCanUpload: asBool(map['can_upload']),
+      serverCanHd: asBool(map['can_hd']),
       resolvedChurchId:
           (churchId == null || churchId.isEmpty) ? null : churchId,
+      concurrentStreams: asInt(map['concurrent_streams']) == 0
+          ? 1
+          : asInt(map['concurrent_streams']),
+      clipsPerMonth: asInt(map['clips_per_month']),
+      cohostsMax: asInt(map['cohosts_max']),
+      moderationLevel: asStr(map['moderation_level'], 'basic'),
+      visibilityMax: asStr(map['visibility_max'], 'members'),
+      canTicketed: map['can_ticketed'] == true,
+      canCrosspost: map['can_crosspost'] == true,
     );
   }
 }

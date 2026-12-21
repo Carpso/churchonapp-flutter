@@ -6,6 +6,7 @@ import 'package:flutter_web_plugins/url_strategy.dart';
 import 'core/utils/responsive.dart';
 import 'core/theme/app_theme.dart';
 import 'core/services/supabase_service.dart';
+import 'core/services/analytics_service.dart';
 import 'core/services/tenant_service.dart';
 import 'core/services/app_update_service.dart';
 import 'core/services/notification_service.dart';
@@ -535,6 +536,9 @@ class _ChurchOnAppState extends ConsumerState<ChurchOnApp> with WidgetsBindingOb
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.detached) {
       ap.audioHandler?.stop();
+    } else if (state == AppLifecycleState.paused || state == AppLifecycleState.inactive) {
+      // Ship buffered product-analytics events before the OS suspends us.
+      unawaited(ref.read(analyticsServiceProvider).flush());
     } else if (state == AppLifecycleState.resumed) {
       // Re-sync the FCM token on resume — covers a token rotation that happened
       // while the app was backgrounded/killed.

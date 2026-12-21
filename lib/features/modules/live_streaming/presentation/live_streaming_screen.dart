@@ -3,10 +3,13 @@ import 'package:flutter/material.dart';
 import 'package:shimmer/shimmer.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:church_on_app/core/providers/profile_provider.dart';
 import 'package:church_on_app/core/widgets/branded_stream_poster.dart';
 import 'package:go_router/go_router.dart';
 import 'package:church_on_app/features/modules/live_streaming/data/live_stream_service.dart';
+import 'package:church_on_app/features/modules/live_streaming/data/stream_library_service.dart';
+import 'package:church_on_app/features/modules/live_streaming/presentation/widgets/stream_reminder_bell.dart';
 import 'package:church_on_app/core/services/unified_stream_service.dart';
 import 'package:church_on_app/features/media/presentation/transcript_status_chip.dart';
 
@@ -47,6 +50,14 @@ class LiveStreamingScreen extends ConsumerWidget {
             const Text('Live Streaming'),
           ],
         ),
+        actions: [
+          // The plan every tenant church buys, in plain numbers.
+          IconButton(
+            tooltip: 'Streaming plan',
+            icon: const Icon(LucideIcons.crown, size: 20),
+            onPressed: () => context.push('/streaming-plan'),
+          ),
+        ],
       ),
       body: RefreshIndicator(
         onRefresh: () async {
@@ -91,7 +102,7 @@ class LiveStreamingScreen extends ConsumerWidget {
               ),
             if (isLeader) const SizedBox(height: 16),
             activeStreamsAsync.when(
-              data: (streams) => _activeSection(context, streams, myTenantId),
+              data: (streams) => _activeSection(context, streams, myTenantId, isLeader),
               loading: () => Shimmer.fromColors(
                 baseColor: Colors.grey.shade300,
                 highlightColor: Colors.grey.shade100,
@@ -129,6 +140,36 @@ class LiveStreamingScreen extends ConsumerWidget {
               loading: () => const SizedBox.shrink(),
               error: (_, __) => const SizedBox.shrink(),
             ),
+            const SizedBox(height: 24),
+            // The member's own library, newest first (bookmark on any replay).
+            ref.watch(savedStreamsProvider).maybeWhen(
+                  data: (saved) => saved.isEmpty
+                      ? const SizedBox.shrink()
+                      : Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Icon(LucideIcons.bookmark,
+                                    size: 16,
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .onSurface
+                                        .withValues(alpha: 0.7)),
+                                const SizedBox(width: 6),
+                                const Text('SAVED',
+                                    style: TextStyle(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.bold)),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            ...saved.map((s) =>
+                                _replayTile(context, ref, s, isLeader)),
+                          ],
+                        ),
+                  orElse: () => const SizedBox.shrink(),
+                ),
           ],
         ),
       ),
@@ -215,6 +256,7 @@ class LiveStreamingScreen extends ConsumerWidget {
     BuildContext context,
     List<Map<String, dynamic>> streams,
     String? myTenantId,
+    bool isLeader,
   ) {
     if (streams.isEmpty) {
       return Padding(
@@ -260,7 +302,8 @@ class LiveStreamingScreen extends ConsumerWidget {
             subtitle: 'Your church is streaming right now',
           ),
           const SizedBox(height: 10),
-          ...mine.map((stream) => _streamTile(context, stream, mine: true)),
+          ...mine.map((stream) =>
+              _streamTile(context, stream, mine: true, isLeader: isLeader)),
           if (others.isNotEmpty) const SizedBox(height: 20),
         ],
         if (others.isNotEmpty) ...[
@@ -423,6 +466,7 @@ class LiveStreamingScreen extends ConsumerWidget {
     BuildContext context,
     Map<String, dynamic> stream, {
     bool mine = false,
+    bool isLeader = false,
   }) {
     final theme = Theme.of(context);
     final churchName = _churchName(stream);
@@ -454,7 +498,22 @@ class LiveStreamingScreen extends ConsumerWidget {
           overflow: TextOverflow.ellipsis,
           style: TextStyle(color: theme.colorScheme.onSurface.withValues(alpha: 0.6)),
         ),
-        trailing: const Icon(Icons.play_circle_fill, color: Colors.red),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // Broadcast controls: visibility, slow mode, co-hosts, blocked
+            // words. Leaders of the broadcasting church only (the RPCs check).
+            if (mine && isLeader)
+              IconButton(
+                tooltip: 'Broadcast settings',
+                icon: const Icon(LucideIcons.settings, size: 18),
+                onPressed: () => context.push(
+                  '/stream-settings/${stream['id']}',
+                ),
+              ),
+            const Icon(Icons.play_circle_fill, color: Colors.red),
+          ],
+        ),
         onTap: () => _openPlayer(context, stream, live: true),
       ),
     );
@@ -511,7 +570,7 @@ class LiveStreamingScreen extends ConsumerWidget {
                 onPressed: () => _startScheduledNow(context, ref, stream),
                 child: const Text('Start Now', style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold)),
               )
-            : null,
+            : StreamReminderBell(streamId: stream['id']?.toString() ?? ''),
       ),
     );
   }
@@ -572,22 +631,36 @@ class LiveStreamingScreen extends ConsumerWidget {
               ),
           ],
         ),
-        trailing: ready
-            ? const Icon(Icons.play_circle_fill, color: Colors.red)
-            : working
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : (failed && isLeader && streamId != null
-                    ? IconButton(
-                        tooltip: 'Retry archive',
-                        icon: const Icon(LucideIcons.refreshCw,
-                            size: 18, color: Colors.red),
-                        onPressed: () => _retryArchive(context, ref, streamId),
-                      )
-                    : const SizedBox.shrink()),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (ready && streamId != null) _SaveButton(streamId: streamId),
+            // Clips live with the replay: the service is already recorded.
+            if (ready && isLeader && streamId != null)
+              IconButton(
+                tooltip: 'Clips',
+                icon: const Icon(LucideIcons.scissors, size: 18),
+                onPressed: () => context.push('/stream-clips/$streamId'),
+              ),
+            if (ready)
+              const Icon(Icons.play_circle_fill, color: Colors.red)
+            else if (working)
+              const SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            else if (failed && isLeader && streamId != null)
+              IconButton(
+                tooltip: 'Retry archive',
+                icon: const Icon(LucideIcons.refreshCw,
+                    size: 18, color: Colors.red),
+                onPressed: () => _retryArchive(context, ref, streamId),
+              )
+            else
+              const SizedBox.shrink(),
+          ],
+        ),
         onTap: ready ? () => _openPlayer(context, stream, live: false) : null,
       ),
     );
@@ -618,7 +691,7 @@ class LiveStreamingScreen extends ConsumerWidget {
   /// Opens the viewer. Live streams use HLS; replays use the R2 archive URL —
   /// the permanent master copy, so a finished service stays playable in-app
   /// even after Cloudflare Stream expires the recording.
-  void _openPlayer(BuildContext context, Map<String, dynamic> stream, {required bool live}) {
+  Future<void> _openPlayer(BuildContext context, Map<String, dynamic> stream, {required bool live}) async {
     final streamId = stream['id']?.toString();
     // Live: HLS first, then the WHEP endpoint (a WHIP broadcast has no HLS).
     // Replay: R2 master → Cloudflare recording → last-resort live manifest.
@@ -637,8 +710,48 @@ class LiveStreamingScreen extends ConsumerWidget {
       );
       return;
     }
+
+    // Membership / ticket gate. The server is authoritative (the viewer
+    // session RPC refuses too); this only decides what the member sees.
+    var playUrl = url;
+    if (streamId != null && streamId.isNotEmpty) {
+      try {
+        final access = await Supabase.instance.client
+            .rpc('stream_watch_access', params: {'p_stream_id': streamId});
+        final map = access is Map ? Map<String, dynamic>.from(access) : <String, dynamic>{};
+        if (map['allowed'] != true) {
+          if (!context.mounted) return;
+          await _showAccessDenied(context, map, stream);
+          return;
+        }
+      } catch (e) {
+        // Fail open: a flaky network must never hide a member's own service.
+        debugPrint('[Stream] watch access check failed (fail-open): $e');
+      }
+
+      // Signed playback (when the platform has it enabled) returns a URL that
+      // only this allowed caller can use; it falls back to the raw URL.
+      try {
+        final res = await Supabase.instance.client.functions.invoke(
+          'cloudflare-stream',
+          body: {
+            'action': 'sign_playback',
+            'stream_id': streamId,
+            'kind': live ? 'live' : 'recording',
+          },
+        );
+        final data = res.data;
+        if (data is Map && data['url'] is String && (data['url'] as String).isNotEmpty) {
+          playUrl = data['url'] as String;
+        }
+      } catch (e) {
+        debugPrint('[Stream] signed playback unavailable, using the raw URL: $e');
+      }
+    }
+
+    if (!context.mounted) return;
     context.push('/live-player', extra: {
-      'streamUrl': url,
+      'streamUrl': playUrl,
       'streamId': streamId,
       // The broadcasting church — the viewer brands (logo/name/announcements)
       // and chat-gates on THIS id, never on the viewer's own church.
@@ -647,6 +760,50 @@ class LiveStreamingScreen extends ConsumerWidget {
       'isAudioOnly': stream['is_audio_only'] == true,
       'thumbnailUrl': stream['thumbnail_url']?.toString(),
     });
+  }
+
+  /// Explains why a member cannot watch, and offers the ticket flow when that
+  /// is the reason (the stream is sold through the normal event ticketing).
+  Future<void> _showAccessDenied(
+    BuildContext context,
+    Map<String, dynamic> access,
+    Map<String, dynamic> stream,
+  ) async {
+    final reason = access['reason']?.toString() ?? '';
+    final eventId = access['event_id']?.toString();
+    final theme = Theme.of(context);
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(switch (reason) {
+          'ticket_required' => 'Ticket required',
+          'members_only' => 'Members only',
+          _ => 'Cannot watch right now',
+        }),
+        content: Text(
+          switch (reason) {
+            'ticket_required' =>
+              'This service is sold as an event ticket. Get a ticket to watch it live or on replay.',
+            'members_only' =>
+              'This broadcast is open to members of its church only.',
+            'not_authenticated' => 'Please sign in to watch this service.',
+            _ => 'This service is not available to your account.',
+          },
+          style: theme.textTheme.bodyMedium,
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+          if (reason == 'ticket_required' && eventId != null)
+            FilledButton(
+              onPressed: () {
+                Navigator.pop(ctx);
+                context.push('/events/$eventId/tickets');
+              },
+              child: const Text('GET A TICKET'),
+            ),
+        ],
+      ),
+    );
   }
 
   String _formatScheduled(dynamic scheduledAt) {
@@ -867,6 +1024,42 @@ class _LiveCountdownChipState extends State<_LiveCountdownChip> {
           Text(text, style: const TextStyle(color: Color(0xFFD32F2F), fontSize: 11, fontWeight: FontWeight.w700)),
         ],
       ),
+    );
+  }
+}
+
+/// Bookmark toggle for one replay. Saved services get their own section, so a
+/// member can keep a service without digging through the archive again.
+class _SaveButton extends ConsumerWidget {
+  const _SaveButton({required this.streamId});
+
+  final String streamId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final saved = ref.watch(streamSavedProvider(streamId)).value ?? false;
+    return IconButton(
+      tooltip: saved ? 'Remove from saved' : 'Save this service',
+      icon: Icon(
+        LucideIcons.bookmark,
+        size: 18,
+        color: saved ? const Color(0xFFFFD700) : null,
+      ),
+      onPressed: () async {
+        try {
+          await ref.read(streamLibraryServiceProvider).toggle(streamId);
+          ref.invalidate(savedStreamsProvider);
+        } catch (e) {
+          if (!context.mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(e.toString().contains('watch_not_allowed')
+                  ? 'You can only save services you can watch.'
+                  : 'Could not save this service.'),
+            ),
+          );
+        }
+      },
     );
   }
 }

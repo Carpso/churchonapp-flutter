@@ -504,8 +504,9 @@ class _StreamAdminScreenState extends ConsumerState<StreamAdminScreen> {
               if (ingest == 'whip') ...[
                 const SizedBox(height: 8),
                 const Text(
-                  'Phone-camera (WHIP) broadcasts are live-only and are never '
-                  'recorded by Cloudflare, so stopping one yields no replay.',
+                  'Phone-camera broadcasts are live-only and are never '
+                  'recorded, so stopping one yields no replay. Use RECORD ONLY '
+                  'or OBS if you need the service saved.',
                   style: TextStyle(fontSize: 11),
                 ),
               ],

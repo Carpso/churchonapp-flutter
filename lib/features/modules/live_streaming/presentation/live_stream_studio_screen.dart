@@ -661,11 +661,13 @@ class _LiveStreamStudioScreenState extends ConsumerState<LiveStreamStudioScreen>
     showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Streaming minutes used up'),
+        title: const Text('No streaming minutes left'),
         content: const Text(
-          'Your church has no streaming minutes left on the current plan. '
-          'You can still record this service on this phone (Record only). '
-          'To go live to your members, upgrade/renew your streaming plan.',
+          'Your church has used the streaming minutes included in its plan. '
+          'You can still capture this service: it will be RECORDED ON THIS PHONE '
+          'and saved to your Sermons library after you stop. It will NOT be '
+          'streamed live, so members cannot watch it now.\n\n'
+          'Upgrade or renew your church plan to go live again.',
         ),
         actions: [
           TextButton(
@@ -673,10 +675,7 @@ class _LiveStreamStudioScreenState extends ConsumerState<LiveStreamStudioScreen>
             child: const Text('RECORD ONLY'),
           ),
           FilledButton(
-            onPressed: () {
-              Navigator.pop(ctx);
-              // Leave them in record-only mode; admin can upgrade from subscription.
-            },
+            onPressed: () => Navigator.pop(ctx),
             child: const Text('OK'),
           ),
         ],
@@ -684,15 +683,29 @@ class _LiveStreamStudioScreenState extends ConsumerState<LiveStreamStudioScreen>
     );
   }
 
+  /// Default capture height for every church unless HD is switched on.
+  static const int _kDefaultQuality = 360;
+
+  /// Capture height for this broadcast.
+  ///
+  /// 360p is the DEFAULT even on a paid plan (a 2-3 h service at 360p costs a
+  /// fraction of the data, battery and heat of 720p/1080p, on the uplink AND on
+  /// the local recording). HD is an explicit opt-in, and the plan's max quality
+  /// is the ceiling: Silver 360p, Gold 720p, Platinum 1080p.
+  int get _captureHeight {
+    if (!_hd) return _kDefaultQuality;
+    final max = _entitlement?.maxQuality ?? _kDefaultQuality;
+    if (max >= 1080) return 1080;
+    if (max >= 720) return 720;
+    return _kDefaultQuality;
+  }
+
   Map<String, dynamic> _videoConstraint() {
-    // 360p (640x360 @ 20fps) is the DEFAULT for everyone: a full 2-3 hour
-    // service at this size costs a fraction of the data, battery and heat of
-    // 720p - on the WHIP uplink AND on the local recording written to disk.
-    // HD (720p) is an explicit opt-in reserved for churches on a paid plan.
-    final hd = _hd && (_entitlement?.canHd ?? false);
-    final base = hd
-        ? <String, dynamic>{'width': 1280, 'height': 720, 'frameRate': 24}
-        : <String, dynamic>{'width': 640, 'height': 360, 'frameRate': 20};
+    final base = switch (_captureHeight) {
+      1080 => <String, dynamic>{'width': 1920, 'height': 1080, 'frameRate': 30},
+      720 => <String, dynamic>{'width': 1280, 'height': 720, 'frameRate': 24},
+      _ => <String, dynamic>{'width': 640, 'height': 360, 'frameRate': 20},
+    };
     final id = _selectedDeviceId;
     if (id != null && id.isNotEmpty) {
       return {...base, 'deviceId': id};
@@ -1099,6 +1112,12 @@ class _LiveStreamStudioScreenState extends ConsumerState<LiveStreamStudioScreen>
           _isLoading = false;
         });
         _setWakeLock(true);
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text(
+              'Recording only - this service is NOT being streamed live. It will be saved to your Sermons library.'),
+          backgroundColor: Color(0xFFFFB020),
+          duration: Duration(seconds: 6),
+        ));
       }
     } catch (e) {
       debugPrint("Record-only start error: $e");
@@ -2400,83 +2419,137 @@ class _LiveStreamStudioScreenState extends ConsumerState<LiveStreamStudioScreen>
   /// the consequence stated is the fix.
   Widget _buildIngestChooser(BuildContext context) {
     final canStream = _entitlement?.canStream ?? true; // fail-open until loaded
+    // ONE combined control: the three ways to capture a service are segments of
+    // a single choice, not three separate buttons. The default segment is
+    // chosen automatically from the church's plan (LIVE when the plan has
+    // minutes left, RECORD when it does not), so a leader can just press the
+    // big button - the Facebook-Live shape - and still switch explicitly.
+    final mode = _recordOnlyMode
+        ? 2
+        : (_useQuickCamera ? 0 : 1);
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(
-            'How will you broadcast?',
-            style: TextStyle(
-              color: Colors.white.withValues(alpha: 0.85),
-              fontSize: 12,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-          const SizedBox(height: 8),
           if (!canStream)
             Container(
-              margin: const EdgeInsets.only(bottom: 8),
-              padding: const EdgeInsets.all(10),
+              margin: const EdgeInsets.only(bottom: 10),
+              padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: Colors.orange.withValues(alpha: 0.15),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: Colors.orange.withValues(alpha: 0.5)),
+                color: const Color(0xFFFFB020).withValues(alpha: 0.16),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                    color: const Color(0xFFFFB020).withValues(alpha: 0.6)),
               ),
-              child: const Text(
-                'No streaming minutes left on this plan. Recording is available now. Upgrade to go live.',
-                style: TextStyle(color: Colors.orange, fontSize: 11, fontWeight: FontWeight.w600),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(LucideIcons.alertTriangle,
+                          size: 16, color: Color(0xFFFFB020)),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'NO STREAMING MINUTES LEFT ON THIS PLAN',
+                          style: TextStyle(
+                            color: const Color(0xFFFFB020),
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: 0.4,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'This service will be RECORDED ON THIS PHONE ONLY. It will NOT be '
+                    'streamed live, so members cannot watch it now. The recording is '
+                    'saved to your Sermons library automatically after you stop.',
+                    style: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.85),
+                      fontSize: 11,
+                      height: 1.35,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Upgrade or renew your church plan to go live again.',
+                    style: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.55),
+                      fontSize: 10.5,
+                    ),
+                  ),
+                ],
               ),
             ),
-          _ingestOption(
-            context,
-            icon: LucideIcons.camera,
-            title: 'Quick camera - LIVE + REPLAY',
-            subtitle: _useQuickCamera && !_recordOnlyMode
-                ? 'Live from this phone. Also recorded on the phone for replay.'
-                : 'Tap to stream from this phone camera',
-            selected: _useQuickCamera && !_recordOnlyMode,
-            onTap: () {
-              if (_entitlement != null && !_entitlement!.canStream) {
-                _showUpgradePrompt();
-                setState(() { _recordOnlyMode = true; _useQuickCamera = false; });
-                return;
-              }
-              setState(() { _useQuickCamera = true; _recordOnlyMode = false; });
-            },
+          Row(
+            children: [
+              Expanded(
+                child: _ingestChip(
+                  icon: LucideIcons.camera,
+                  label: 'LIVE',
+                  selected: mode == 0,
+                  locked: !canStream,
+                  onTap: () {
+                    if (!canStream) {
+                      _showUpgradePrompt();
+                      return;
+                    }
+                    setState(() {
+                      _useQuickCamera = true;
+                      _recordOnlyMode = false;
+                    });
+                  },
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: _ingestChip(
+                  icon: LucideIcons.radio,
+                  label: 'ENCODER',
+                  selected: mode == 1,
+                  locked: !canStream,
+                  onTap: () {
+                    if (!canStream) {
+                      _showUpgradePrompt();
+                      return;
+                    }
+                    setState(() {
+                      _useQuickCamera = false;
+                      _recordOnlyMode = false;
+                    });
+                  },
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: _ingestChip(
+                  icon: LucideIcons.disc,
+                  label: 'RECORD',
+                  selected: mode == 2,
+                  onTap: () => setState(() {
+                    _recordOnlyMode = true;
+                    _useQuickCamera = false;
+                  }),
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 6),
-          _ingestOption(
-            context,
-            icon: LucideIcons.radio,
-            title: 'RTMP encoder (OBS / app)',
-            subtitle: !_useQuickCamera && !_recordOnlyMode
-                ? 'Use OBS / any RTMP app. Recorded + replay.'
-                : 'Tap to stream with OBS / any RTMP app',
-            selected: !_useQuickCamera && !_recordOnlyMode,
-            onTap: () {
-              if (_entitlement != null && !_entitlement!.canStream) {
-                _showUpgradePrompt();
-                setState(() { _recordOnlyMode = true; _useQuickCamera = false; });
-                return;
-              }
-              setState(() { _useQuickCamera = false; _recordOnlyMode = false; });
-            },
-          ),
-          const SizedBox(height: 6),
-          _ingestOption(
-            context,
-            icon: LucideIcons.disc,
-            title: 'Record only - NO LIVE',
-            subtitle: _recordOnlyMode
-                ? 'Captures the service to this phone. No viewers, works offline.'
-                : 'Just record the service - no live viewers needed',
-            selected: _recordOnlyMode,
-            onTap: () => setState(() {
-              _recordOnlyMode = true;
-              _useQuickCamera = false;
-            }),
+          Text(
+            mode == 0
+                ? 'Phone / USB camera: streams live and records a replay on this phone.'
+                : mode == 1
+                    ? 'OBS or an external camera encoder: streams live and keeps a replay.'
+                    : 'Records this phone only - works with no signal and no plan.',
+            style: TextStyle(
+              color: Colors.white.withValues(alpha: 0.6),
+              fontSize: 10.5,
+            ),
           ),
           const SizedBox(height: 10),
           // Capture quality: 360p is the default for everyone (battery + data
@@ -2495,12 +2568,66 @@ class _LiveStreamStudioScreenState extends ConsumerState<LiveStreamStudioScreen>
               const SizedBox(width: 10),
               _qualityChip(context, label: 'SD 360p', hd: false),
               const SizedBox(width: 6),
-              _qualityChip(context, label: 'HD 720p', hd: true),
+              _qualityChip(context, label: _hdLabel, hd: true),
             ],
           ),
         ],
       ),
     );
+  }
+
+  /// One segment of the combined broadcast-mode control. A locked segment
+  /// (no streaming minutes on the plan) still explains itself when tapped.
+  Widget _ingestChip({
+    required IconData icon,
+    required String label,
+    required bool selected,
+    required VoidCallback onTap,
+    bool locked = false,
+  }) {
+    const accent = Color(0xFFFFDA03);
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        decoration: BoxDecoration(
+          color: selected ? accent.withValues(alpha: 0.16) : Colors.black26,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: selected ? accent : Colors.white24,
+            width: selected ? 1.6 : 1,
+          ),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              locked ? LucideIcons.lock : icon,
+              size: 16,
+              color: selected ? accent : Colors.white70,
+            ),
+            const SizedBox(height: 4),
+            Text(
+              label,
+              style: TextStyle(
+                color: selected ? accent : Colors.white70,
+                fontSize: 10.5,
+                fontWeight: FontWeight.w900,
+                letterSpacing: 0.5,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Label for the HD chip: the plan's ceiling (Gold 720p, Platinum 1080p).
+  String get _hdLabel {
+    final max = _entitlement?.maxQuality ?? 360;
+    if (max >= 1080) return 'FHD 1080p';
+    if (max >= 720) return 'HD 720p';
+    return 'HD';
   }
 
   /// One capture-quality pill. HD is locked (with a "(plan)" hint) for
@@ -2510,7 +2637,8 @@ class _LiveStreamStudioScreenState extends ConsumerState<LiveStreamStudioScreen>
     required String label,
     required bool hd,
   }) {
-    final hdAllowed = _entitlement?.canHd ?? false;
+    final hdAllowed =
+        (_entitlement?.canHd ?? false) && (_entitlement?.maxQuality ?? 0) > 360;
     final selected = hd ? (_hd && hdAllowed) : !_hd;
     final locked = hd && !hdAllowed;
     const accent = Color(0xFFFFDA03);
@@ -2533,64 +2661,6 @@ class _LiveStreamStudioScreenState extends ConsumerState<LiveStreamStudioScreen>
             fontSize: 11,
             fontWeight: FontWeight.bold,
           ),
-        ),
-      ),
-    );
-  }
-
-  Widget _ingestOption(
-    BuildContext context, {
-    required IconData icon,
-    required String title,
-    required String subtitle,
-    required bool selected,
-    required VoidCallback onTap,
-    bool warn = false,
-  }) {
-    final accent = warn ? const Color(0xFFFFB020) : const Color(0xFFFFDA03);
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        width: double.infinity,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        decoration: BoxDecoration(
-          color: selected ? accent.withValues(alpha: 0.16) : Colors.black26,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: selected ? accent : Colors.white24,
-            width: selected ? 1.6 : 1,
-          ),
-        ),
-        child: Row(
-          children: [
-            Icon(icon, size: 18, color: selected ? accent : Colors.white70),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    title,
-                    style: TextStyle(
-                      color: selected ? accent : Colors.white70,
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w900,
-                    ),
-                  ),
-                  Text(
-                    subtitle,
-                    style: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.6),
-                      fontSize: 10.5,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            if (selected)
-              Icon(LucideIcons.checkCircle, size: 16, color: accent),
-          ],
         ),
       ),
     );

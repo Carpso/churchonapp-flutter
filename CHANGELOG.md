@@ -1,5 +1,37 @@
 # Changelog
 
+## Unreleased - 2026-12-21 (streaming plans & capabilities, clips, engagement, moderation, product analytics, session resilience)
+
+**Streaming: plans now gate capabilities, not just minutes (migrations `20261295`-`20261307`)**
+- `private.stream_capabilities()` resolves per-plan concurrency (1/1/2), clips per month (0/10/100), co-hosts (0/0/3), chat moderation level (basic/standard/full), visibility ceiling, ticketed streams and cross-post guidance; `private.stream_entitlement_core` merges them into the one entitlement JSON, so no client ever resolves a plan itself.
+- Enforced, not displayed: concurrency via `private.enforce_stream_concurrency` (per-church advisory lock, replacing the hard-coded one-live-stream unique index), visibility via a trigger, capture quality (360p default, Silver 360 / Gold 720 / Platinum 1080) and clip quota in the RPC.
+- Delivered-minute accounting (`get_tenant_delivery_usage`): viewers x minutes from `stream_view_sessions` - the real Cloudflare cost driver - now shown per church in the COA console.
+- `/streaming-plan`: tenant-facing plan, usage, capability grid and tier catalog, all server-resolved.
+
+**Clips (R2-first)**
+- `stream_clips` + `create_stream_clip` (range, real recording and monthly quota checked before a row exists) and `attach_stream_clip_media`.
+- Cutting: HLS segments archived to R2 and reassembled (`archive_hls`, cron `stream-hls-archive`) - no transcode, no Stream storage - or Cloudflare's clip API when the video still exists; the Cloudflare copy is now released only after the segment archive is ready.
+- Android on-device trim (`VideoClipper.kt`, MediaExtractor + MediaMuxer, no new dependency), `/stream-clips/:streamId` editor.
+
+**Engagement, moderation and safety**
+- Reactions (`stream_reactions`, members only, flood-guarded), chat moderation (delete/pin/mute/ban/slow mode/blocked words masked), member reports with a leader triage queue, pinned messages and a "message removed" state.
+- Follow + pre-service reminders (`stream_follows`, `stream_reminders`, cron `stream-reminder-push`).
+- Co-hosts, broadcast settings screen (`/stream-settings/:streamId`), lower-thirds queue with lyric import shown on the projector, per-viewer retention curve, DVR seek when the player exposes the live window, saved services library.
+- Ticketed streams reuse the existing event ticketing + platform payment gateway; `stream_watch_access` is the single access rule (also used by the Edge function), and the viewer session refuses non-watchers.
+- Signed playback (`sign_playback`, RS256 JWT) ready for when a Cloudflare signing key is configured.
+
+**Product analytics (COA)**
+- `app_events` extended (session, screen, platform, version, duration) with 400-day retention; a batched `AnalyticsService` and a GoRouter observer record every screen open/close automatically.
+- Staff RPCs `get_product_analytics` (DAU/WAU/MAU, top screens/events, platforms) and `get_user_retention_cohorts`, surfaced in `/product-analytics`.
+
+**Auth & 2FA fixes**
+- Session loss no longer signs the user out on a rate-limited/failed refresh: recovery is forced (not throttled), retried, can restore the last good session, and only signs out when the token is definitively rejected. The web restore poll can no longer clobber a restored session.
+- Router no longer guesses while onboarding state loads (removes a Home <-> Welcome blink), and the welcome overlay shows at most once per run.
+- 2FA setup: the QR now encodes a real `otpauth://` URI (GoTrue's `totp.qrCode` is an SVG data URI), the setup key is visible/copyable and the code field is readable on light themes; `/factors` calls require a real session.
+
+**Release**
+- Web deployed (`2f0846a7.churchonapp.pages.dev`); APK `+404` and AAB `+405` published to R2 with `latest` pointers and `latest.json`; `app_release_config` published (latest 405, min supported 345).
+
 ## Unreleased - 2026-12-19 (streaming access + recorded sermons, plan upgrade ids, tenant-type switching, Google sign-in/MFA)
 
 **Streaming access & recorded sermons (migration `20261290`, applied live)**

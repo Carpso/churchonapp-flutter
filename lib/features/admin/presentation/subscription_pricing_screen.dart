@@ -37,6 +37,18 @@ class _SubscriptionPricingScreenState extends ConsumerState<SubscriptionPricingS
 
   final _featureFields = [
     {'key': 'streaming_trial_minutes', 'label': 'Streaming Trial Minutes', 'default': '60'},
+    {'key': 'streaming_silver_minutes_per_week', 'label': 'Streaming Silver Minutes/Week (trial plan)', 'default': '0'},
+    {'key': 'streaming_gold_minutes_per_week', 'label': 'Streaming Gold Minutes/Week', 'default': '900'},
+    {'key': 'streaming_platinum_minutes_per_week', 'label': 'Streaming Platinum Minutes/Week', 'default': '3000'},
+    {'key': 'streaming_silver_max_viewers', 'label': 'Streaming Silver Max Viewers', 'default': '100'},
+    {'key': 'streaming_gold_max_viewers', 'label': 'Streaming Gold Max Viewers', 'default': '1000'},
+    {'key': 'streaming_platinum_max_viewers', 'label': 'Streaming Platinum Max Viewers', 'default': '5000'},
+    {'key': 'streaming_silver_retention_days', 'label': 'Streaming Silver Retention (days)', 'default': '7'},
+    {'key': 'streaming_gold_retention_days', 'label': 'Streaming Gold Retention (days)', 'default': '90'},
+    {'key': 'streaming_platinum_retention_days', 'label': 'Streaming Platinum Retention (days)', 'default': '180'},
+    {'key': 'streaming_silver_max_quality', 'label': 'Streaming Silver Max Quality (360/480/720/1080)', 'default': '360'},
+    {'key': 'streaming_gold_max_quality', 'label': 'Streaming Gold Max Quality (360/480/720/1080)', 'default': '720'},
+    {'key': 'streaming_platinum_max_quality', 'label': 'Streaming Platinum Max Quality (360/480/720/1080)', 'default': '1080'},
     {'key': 'coins_daily_open_reward', 'label': 'Daily Open Coins', 'default': '25'},
     {'key': 'coins_streak_bonus_per_day', 'label': 'Streak Bonus per Day', 'default': '50'},
     {'key': 'coins_attendance_reward', 'label': 'Attendance Coins', 'default': '50'},

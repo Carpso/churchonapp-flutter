@@ -42,6 +42,11 @@ class _StreamingAdminScreenState extends ConsumerState<StreamingAdminScreen> {
   Map<String, dynamic>? _config;
   StreamingEntitlement? _entitlement;
   List<Map<String, dynamic>> _grants = const [];
+  Map<String, dynamic>? _platformUsage;
+  /// Delivered-minute accounting for the selected church (30 days). This is the
+  /// REAL cost driver: Cloudflare bills viewers x minutes, not broadcast
+  /// minutes, so a plan's viewer number matters more than its minute cap.
+  Map<String, dynamic>? _delivery;
   bool _busy = false;
 
   SupabaseClient get _client => Supabase.instance.client;
@@ -50,6 +55,7 @@ class _StreamingAdminScreenState extends ConsumerState<StreamingAdminScreen> {
   void initState() {
     super.initState();
     _loadChurches();
+    _loadPlatformUsage();
   }
 
   @override
@@ -66,6 +72,23 @@ class _StreamingAdminScreenState extends ConsumerState<StreamingAdminScreen> {
       setState(() => _query = v.trim());
       _loadChurches();
     });
+  }
+
+  /// Shared-account view: how much of the one Cloudflare Stream account the
+  /// tenant base is consuming (plan counts, weekly capacity vs usage, delivery
+  /// cost estimate). Staff-only server RPC.
+  Future<void> _loadPlatformUsage() async {
+    try {
+      final res = await _client.rpc(
+        'get_streaming_platform_usage',
+        params: {'p_days': 30},
+      );
+      if (!mounted) return;
+      final map = res is Map ? Map<String, dynamic>.from(res) : null;
+      setState(() => _platformUsage = map);
+    } catch (e) {
+      debugPrint('streaming platform usage failed: $e');
+    }
   }
 
   /// PostgREST `or=` filters treat commas/parens/quotes as syntax, so a typed
@@ -149,6 +172,7 @@ class _StreamingAdminScreenState extends ConsumerState<StreamingAdminScreen> {
       _config = null;
       _entitlement = null;
       _grants = const [];
+      _delivery = null;
       _busy = true;
     });
     try {
@@ -168,6 +192,16 @@ class _StreamingAdminScreenState extends ConsumerState<StreamingAdminScreen> {
           .eq('church_id', key)
           .order('created_at', ascending: false)
           .limit(10);
+      // Delivered minutes (viewers x minutes) - the actual Cloudflare bill for
+      // this church. Non-fatal: an empty card is better than a failed screen.
+      Map<String, dynamic>? delivery;
+      try {
+        final d = await _client.rpc('get_tenant_delivery_usage',
+            params: {'p_church_id': key, 'p_days': 30});
+        if (d is Map) delivery = Map<String, dynamic>.from(d);
+      } catch (e) {
+        debugPrint('delivery usage failed (non-fatal): $e');
+      }
       if (!mounted) return;
       setState(() {
         _config = cfg == null ? null : Map<String, dynamic>.from(cfg);
@@ -175,6 +209,7 @@ class _StreamingAdminScreenState extends ConsumerState<StreamingAdminScreen> {
         _grants = (grants as List)
             .map((e) => Map<String, dynamic>.from(e as Map))
             .toList();
+        _delivery = delivery;
         _busy = false;
       });
     } catch (e) {
@@ -240,6 +275,8 @@ class _StreamingAdminScreenState extends ConsumerState<StreamingAdminScreen> {
       'trial_minutes_exhausted': 'This church has no trial minutes left.',
       'weekly_minutes_exhausted': 'This church reached its weekly cap.',
       'upload_requires_plan': 'Publishing a replay needs an active plan.',
+      'storage_capacity':
+          'Cloudflare video storage is exhausted at platform level (not this church\'s plan). Use RECORD ONLY to capture services.',
     };
     for (final entry in map.entries) {
       if (raw.contains(entry.key)) return entry.value;
@@ -267,6 +304,7 @@ class _StreamingAdminScreenState extends ConsumerState<StreamingAdminScreen> {
         'Granted $applied min — ${church['name']} bonus balance is now ${bonus ?? '?'} min',
       );
       await _selectChurch(church);
+      _loadPlatformUsage();
     } catch (e) {
       if (!mounted) return;
       setState(() => _busy = false);
@@ -334,24 +372,33 @@ class _StreamingAdminScreenState extends ConsumerState<StreamingAdminScreen> {
     final church = _selectedChurch;
     if (church == null) return;
     final cfg = _config;
-    var isPaid = cfg?['is_paid'] == true;
-    final weeklyCtrl =
-        TextEditingController(text: '${cfg?['max_minutes_per_week'] ?? 480}');
-    final viewersCtrl =
-        TextEditingController(text: '${cfg?['max_viewers'] ?? 1000}');
-    final retentionCtrl =
-        TextEditingController(text: '${cfg?['retention_days'] ?? 90}');
-    var quality = (cfg?['max_quality'] as num?)?.toInt() ?? 1080;
+    final ent = _entitlement;
+    var isPaid = ent?.isPaid ?? (cfg?['is_paid'] == true);
+    final weeklyCtrl = TextEditingController(
+        text: '${ent?.weeklyMax ?? cfg?['max_minutes_per_week'] ?? 0}');
+    final viewersCtrl = TextEditingController(
+        text: '${ent?.maxViewers ?? cfg?['max_viewers'] ?? 1000}');
+    final retentionCtrl = TextEditingController(
+        text: '${ent?.retentionDays ?? cfg?['retention_days'] ?? 90}');
+    var quality = ent?.maxQuality ?? (cfg?['max_quality'] as num?)?.toInt() ?? 720;
     final saved = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDlg) => AlertDialog(
-          title: Text('Streaming plan — ${church['name']}'),
+          title: Text('Streaming override — ${church['name']}'),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                Text(
+                  'Saving pins a custom allowance for this church (plan-managed OFF). '
+                  'Use PLAN-MANAGED to let the church\'s subscription plan set it again.',
+                  style: Theme.of(ctx).textTheme.bodySmall,
+                ),
+                const SizedBox(height: 8),
                 SwitchListTile.adaptive(
+                  contentPadding: EdgeInsets.zero,
                   value: isPaid,
                   onChanged: (v) => setDlg(() => isPaid = v),
                   title: const Text('Paid plan'),
@@ -428,12 +475,38 @@ class _StreamingAdminScreenState extends ConsumerState<StreamingAdminScreen> {
         },
       );
       if (!mounted) return;
-      _snack('Streaming plan saved for ${church['name']}');
+      _snack('Streaming override saved for ${church['name']}');
       await _selectChurch(church);
+      _loadPlatformUsage();
     } catch (e) {
       if (!mounted) return;
       setState(() => _busy = false);
       _snack('Save failed: ${_friendlyError(e)}', error: true);
+    }
+  }
+
+  Future<void> _setPlanManaged(bool managed) async {
+    final church = _selectedChurch;
+    if (church == null) return;
+    setState(() => _busy = true);
+    try {
+      await _client.rpc(
+        'set_streaming_plan_managed',
+        params: {
+          'p_church_id': _resolvedId(church),
+          'p_managed': managed,
+        },
+      );
+      if (!mounted) return;
+      _snack(managed
+          ? '${church['name']} now follows its subscription plan.'
+          : '${church['name']} pinned to the current values.');
+      await _selectChurch(church);
+      _loadPlatformUsage();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _busy = false);
+      _snack('Update failed: ${_friendlyError(e)}', error: true);
     }
   }
 
@@ -466,6 +539,8 @@ class _StreamingAdminScreenState extends ConsumerState<StreamingAdminScreen> {
             ),
           ),
           const SizedBox(height: 18),
+          _buildPlatformUsage(theme),
+          const SizedBox(height: 14),
           TextField(
             controller: _searchCtrl,
             onChanged: _onSearch,
@@ -593,6 +668,118 @@ class _StreamingAdminScreenState extends ConsumerState<StreamingAdminScreen> {
     );
   }
 
+  Widget _buildPlatformUsage(ThemeData theme) {
+    final u = _platformUsage;
+    if (u == null) return const SizedBox.shrink();
+    final plans = (u['plan_counts'] is Map)
+        ? Map<String, dynamic>.from(u['plan_counts'] as Map)
+        : <String, dynamic>{};
+    final top = (u['top_churches'] is List)
+        ? (u['top_churches'] as List)
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList()
+        : <Map<String, dynamic>>[];
+    String n(dynamic v) => v is num ? v.round().toString() : '$v';
+    return PremiumCard(
+      radius: 18,
+      margin: EdgeInsets.zero,
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Platform streaming usage (${u['window_days'] ?? 30}d)',
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w900,
+                    color: theme.colorScheme.onSurface,
+                  ),
+                ),
+              ),
+              PremiumPill(
+                label: 'SHARED CF STREAM ACCOUNT',
+                dense: true,
+                color: theme.colorScheme.primary,
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: _stat(theme, 'Churches',
+                    '${u['churches'] ?? 0} (${u['paid_churches'] ?? 0} paid / ${u['trial_churches'] ?? 0} trial)'),
+              ),
+              Expanded(
+                child: _stat(theme, 'Plans', plans.isEmpty
+                    ? '—'
+                    : plans.entries.map((e) => '${e.key} ${e.value}').join(' · ')),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: _stat(
+                    theme,
+                    'This week (used / capacity)',
+                    '${n(u['weekly_used_minutes'])} / ${n(u['weekly_capacity_minutes'])} min'),
+              ),
+              Expanded(
+                child: _stat(theme, 'Window minutes',
+                    '${n(u['window_used_minutes'])} min'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: _stat(
+                    theme,
+                    'Streams / recordings',
+                    '${u['window_streams'] ?? 0} · ${u['window_recordings'] ?? 0} archived to R2'),
+              ),
+              Expanded(
+                child: _stat(
+                    theme,
+                    'Est. delivery',
+                    'USD ${u['estimated_delivery_usd'] ?? 0} / K${u['estimated_delivery_zmw'] ?? 0}'),
+              ),
+            ],
+          ),
+          if (top.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Text(
+              'Top churches by minutes',
+              style: theme.textTheme.labelSmall?.copyWith(
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.8,
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 6),
+            ...top.take(6).map(
+                  (t) => Padding(
+                    padding: const EdgeInsets.only(bottom: 2),
+                    child: Text(
+                      '${t['church'] ?? 'Church'} · ${t['plan'] ?? 'silver'} · ${t['minutes'] ?? 0} min',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ),
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget _buildDetail(ThemeData theme) {
     final church = _selectedChurch!;
     final cfg = _config;
@@ -603,7 +790,7 @@ class _StreamingAdminScreenState extends ConsumerState<StreamingAdminScreen> {
         child: Center(child: CircularProgressIndicator()),
       );
     }
-    final isPaid = cfg?['is_paid'] == true;
+    final isPaid = ent?.isPaid ?? (cfg?['is_paid'] == true);
     final totalEffective = ent?.trialTotalEffective ??
         ((cfg?['trial_minutes_total'] as num?)?.toInt() ?? 0) +
             ((cfg?['bonus_minutes'] as num?)?.toInt() ?? 0);
@@ -613,6 +800,17 @@ class _StreamingAdminScreenState extends ConsumerState<StreamingAdminScreen> {
         ent?.bonusMinutes ?? (cfg?['bonus_minutes'] as num?)?.toInt() ?? 0;
     final weeklyMax =
         ent?.weeklyMax ?? (cfg?['max_minutes_per_week'] as num?)?.toInt() ?? 0;
+    final planLabel = ent == null
+        ? (isPaid ? 'PAID' : 'TRIAL')
+        : '${ent.planLabel.toUpperCase()}'
+            '${ent.planManaged ? '' : ' · OVERRIDE'}';
+    final planSource = ent == null
+        ? ''
+        : ' · ${ent.allowanceSource == 'config' ? 'pinned override' : 'plan allowance'}'
+            '${ent.planActive ? '' : ' (billed plan lapsed → ${ent.billedPlan ?? 'silver'})'}';
+    final weeklyText = ent?.unlimitedWeekly == true
+        ? '${ent?.weeklyUsed ?? 0} / unlimited min'
+        : '${ent?.weeklyUsed ?? 0} / $weeklyMax min';
     return PremiumCard(
       radius: 18,
       margin: const EdgeInsets.only(bottom: 18),
@@ -632,7 +830,7 @@ class _StreamingAdminScreenState extends ConsumerState<StreamingAdminScreen> {
                 ),
               ),
               PremiumPill(
-                label: isPaid ? 'PAID PLAN' : 'TRIAL + BONUS',
+                label: planLabel,
                 dense: true,
                 color: isPaid
                     ? const Color(0xFF059669)
@@ -645,11 +843,42 @@ class _StreamingAdminScreenState extends ConsumerState<StreamingAdminScreen> {
           Text(
             cfg == null
                 ? 'No allowance row yet for ${church['name']} — granting minutes or saving a plan creates one.'
-                : 'Streaming ID ${_resolvedId(church)}',
+                : 'Streaming ID ${_resolvedId(church)}$planSource',
             style: theme.textTheme.bodySmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
             ),
           ),
+          if (ent != null) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                PremiumPill(
+                  label: '${ent.maxViewers} viewers',
+                  dense: true,
+                  color: theme.colorScheme.primary,
+                ),
+                PremiumPill(
+                  label: '${ent.retentionDays}d retention',
+                  dense: true,
+                  color: theme.colorScheme.primary,
+                ),
+                PremiumPill(
+                  label: '${ent.maxQuality}p max',
+                  dense: true,
+                  color: theme.colorScheme.primary,
+                ),
+                PremiumPill(
+                  label: ent.canHd ? 'HD enabled' : '360p only',
+                  dense: true,
+                  color: ent.canHd
+                      ? const Color(0xFF059669)
+                      : theme.colorScheme.onSurfaceVariant,
+                ),
+              ],
+            ),
+          ],
           const SizedBox(height: 14),
           Row(
             children: [
@@ -669,11 +898,7 @@ class _StreamingAdminScreenState extends ConsumerState<StreamingAdminScreen> {
           Row(
             children: [
               Expanded(
-                child: _stat(
-                  theme,
-                  'This week',
-                  '${ent?.weeklyUsed ?? 0} / $weeklyMax min',
-                ),
+                child: _stat(theme, 'This week', weeklyText),
               ),
               Expanded(
                 child: _stat(
@@ -684,6 +909,35 @@ class _StreamingAdminScreenState extends ConsumerState<StreamingAdminScreen> {
               ),
             ],
           ),
+          if (_delivery != null) ...[
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: _stat(theme, 'Delivered 30d',
+                      '${_delivery!['delivered_minutes'] ?? 0} min'),
+                ),
+                Expanded(
+                  child: _stat(theme, 'Unique viewers',
+                      '${_delivery!['unique_viewers'] ?? 0}'),
+                ),
+                Expanded(
+                  child: _stat(theme, 'Est. delivery',
+                      '\$${_delivery!['estimated_delivery_cost_usd'] ?? 0}'),
+                ),
+              ],
+            ),
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                'Delivered minutes = viewers × minutes watched (the real cost). '
+                'Fair use for this plan: ${_delivery!['fair_use_viewers'] ?? 0} viewers.',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          ],
           const SizedBox(height: 16),
           Text(
             'GRANT MINUTES (ledgered)',
@@ -722,7 +976,27 @@ class _StreamingAdminScreenState extends ConsumerState<StreamingAdminScreen> {
             child: FilledButton.icon(
               onPressed: _busy ? null : _editPlan,
               icon: const Icon(LucideIcons.slidersHorizontal, size: 16),
-              label: const Text('SET STREAMING PLAN'),
+              label: const Text('PIN CUSTOM ALLOWANCE'),
+            ),
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: _busy
+                  ? null
+                  : () => _setPlanManaged(ent?.planManaged == false),
+              icon: Icon(
+                ent?.planManaged == false
+                    ? LucideIcons.refreshCw
+                    : LucideIcons.lock,
+                size: 16,
+              ),
+              label: Text(
+                ent?.planManaged == false
+                    ? 'FOLLOW CHURCH PLAN AGAIN'
+                    : 'PIN OVERRIDE (CURRENTLY PLAN-MANAGED)',
+              ),
             ),
           ),
           if (_grants.isNotEmpty) ...[

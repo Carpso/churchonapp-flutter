@@ -128,6 +128,23 @@ class StreamAnalyticsService {
     }
   }
 
+  /// Per-minute audience retention for one service: `[{minute, viewers, pct}]`
+  /// where `pct` is relative to the busiest minute. Built from the one sample
+  /// per viewer per minute that `stream_viewer_heartbeat` records, so it shows
+  /// when people actually leave, not just how many joined.
+  Future<List<Map<String, dynamic>>> getRetention(String streamId) async {
+    try {
+      final res = await _client.rpc('get_stream_retention', params: {'p_stream_id': streamId});
+      if (res is List) {
+        return res.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+      }
+      return const [];
+    } catch (e) {
+      debugPrint('get_stream_retention failed: $e');
+      return const [];
+    }
+  }
+
   static String _d(DateTime? dt) {
     final d = dt ?? DateTime.now();
     final m = d.month.toString().padLeft(2, '0');

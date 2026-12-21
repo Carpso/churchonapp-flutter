@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons/lucide_icons.dart';
@@ -22,6 +23,35 @@ class _TwoFactorSetupScreenState extends ConsumerState<TwoFactorSetupScreen> {
   bool _isLoading = true;
   bool _totpUnavailable = false;
 
+  /// No usable user session yet (token empty / mid-refresh / expired). The MFA
+  /// API cannot be called at all in that state, so show that instead of a raw
+  /// 403 or a QR code that can never be verified.
+  bool _sessionRequired = false;
+
+  /// The real `otpauth://totp/...` URI the authenticator app needs.
+  ///
+  /// The enroll response's `totp.qrCode` is an **SVG data URI** of the QR image,
+  /// NOT that URI. Feeding it to `QrImageView` encodes the whole SVG markup as
+  /// QR content: a dense, unscannable code that contains none of the secret.
+  String _otpAuthUri(String secret) {
+    final email = ref.read(authProvider).user?.email ?? 'account';
+    final label = Uri.encodeComponent('ChurchOnApp:$email');
+    return 'otpauth://totp/$label'
+        '?secret=$secret&issuer=ChurchOnApp&algorithm=SHA1&digits=6&period=30';
+  }
+
+  /// Base32 secret split in 4-character groups so it can be read aloud or
+  /// typed without losing the place.
+  String get _groupedSecret {
+    final s = _manualSecret ?? '';
+    if (s.isEmpty) return 'Key unavailable';
+    final out = <String>[];
+    for (var i = 0; i < s.length; i += 4) {
+      out.add(s.substring(i, i + 4 > s.length ? s.length : i + 4));
+    }
+    return out.join(' ');
+  }
+
   @override
   void initState() {
     super.initState();
@@ -30,6 +60,12 @@ class _TwoFactorSetupScreenState extends ConsumerState<TwoFactorSetupScreen> {
 
   Future<void> _init2fa() async {
     final service = ref.read(twoFactorServiceProvider);
+    if (mounted) {
+      setState(() {
+        _isLoading = true;
+        _sessionRequired = false;
+      });
+    }
     try {
       final enabled = await service.is2faEnabled();
 
@@ -42,15 +78,25 @@ class _TwoFactorSetupScreenState extends ConsumerState<TwoFactorSetupScreen> {
         // Enroll server-side — the secret never touches the client DB.
         final enrollResponse = await service.enroll();
         if (!mounted) return;
+        final secret = enrollResponse.totp?.secret ?? '';
         setState(() {
           _factorId = enrollResponse.id;
-          _qrData = enrollResponse.totp?.qrCode;
-          _manualSecret = enrollResponse.totp?.secret;
+          _manualSecret = secret.isEmpty ? null : secret;
+          _qrData = secret.isEmpty ? null : _otpAuthUri(secret);
           _isLoading = false;
         });
       }
     } catch (e) {
       if (!mounted) return;
+      // No user token (or an expired one): nothing can be enrolled. Offer a
+      // retry (the session may still be recovering) plus a sign-in path.
+      if (TwoFactorService.isSessionError(e)) {
+        setState(() {
+          _sessionRequired = true;
+          _isLoading = false;
+        });
+        return;
+      }
       // TOTP is disabled at the project level — this is not a user error.
       if (TwoFactorService.isTotpUnavailableError(e)) {
         setState(() {
@@ -91,7 +137,12 @@ class _TwoFactorSetupScreenState extends ConsumerState<TwoFactorSetupScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text("Invalid code. Try again."), backgroundColor: Colors.red),
+          SnackBar(
+            content: Text(TwoFactorService.isSessionError(e)
+                ? MfaSessionRequiredException.userMessage
+                : "Invalid code. Try again."),
+            backgroundColor: Colors.red,
+          ),
         );
       }
     }
@@ -111,20 +162,38 @@ class _TwoFactorSetupScreenState extends ConsumerState<TwoFactorSetupScreen> {
     );
 
     if (confirm == true) {
-      await ref.read(twoFactorServiceProvider).disable2fa();
+      try {
+        await ref.read(twoFactorServiceProvider).disable2fa();
+      } catch (e) {
+        if (!mounted) return;
+        if (TwoFactorService.isSessionError(e)) {
+          setState(() => _sessionRequired = true);
+          return;
+        }
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not disable 2FA: $e'), backgroundColor: Colors.red),
+        );
+        return;
+      }
       // Re-enroll a fresh factor for the setup flow.
       try {
         final enrollResponse =
             await ref.read(twoFactorServiceProvider).enroll();
+        if (!mounted) return;
+        final secret = enrollResponse.totp?.secret ?? '';
         setState(() {
           _isVerified = false;
           _factorId = enrollResponse.id;
-          _qrData = enrollResponse.totp?.qrCode;
-          _manualSecret = enrollResponse.totp?.secret;
+          _manualSecret = secret.isEmpty ? null : secret;
+          _qrData = secret.isEmpty ? null : _otpAuthUri(secret);
           _verificationCode = '';
         });
       } catch (e) {
         if (!mounted) return;
+        if (TwoFactorService.isSessionError(e)) {
+          setState(() => _sessionRequired = true);
+          return;
+        }
         if (TwoFactorService.isTotpUnavailableError(e)) {
           setState(() {
             _isVerified = false;
@@ -198,7 +267,68 @@ class _TwoFactorSetupScreenState extends ConsumerState<TwoFactorSetupScreen> {
                 style: TextStyle(color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.4), fontSize: 13),
             ),
             const SizedBox(height: 40),
-            if (_totpUnavailable) ...[
+            if (_sessionRequired) ...[
+              Container(
+                padding: const EdgeInsets.all(24),
+                decoration: BoxDecoration(
+                  color: Colors.amber.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: Colors.amber.withValues(alpha: 0.3)),
+                ),
+                child: Column(
+                  children: [
+                    const Icon(LucideIcons.lock, color: Colors.amber, size: 40),
+                    const SizedBox(height: 12),
+                    const Text(
+                      MfaSessionRequiredException.userMessage,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'Your session may still be restoring. Retry in a moment, or sign in again.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Theme.of(context)
+                            .colorScheme
+                            .onSurface
+                            .withValues(alpha: 0.6),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 20),
+              ElevatedButton.icon(
+                onPressed: _init2fa,
+                icon: const Icon(LucideIcons.refreshCw),
+                label: const Text('RETRY'),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.amber,
+                  foregroundColor: Colors.black,
+                  minimumSize: const Size(double.infinity, 56),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                onPressed: () async {
+                  await ref.read(authProvider.notifier).signOut();
+                  if (context.mounted) context.go('/login');
+                },
+                icon: const Icon(LucideIcons.logIn),
+                label: const Text('SIGN IN AGAIN'),
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(double.infinity, 56),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                ),
+              ),
+            ] else if (_totpUnavailable) ...[
               Container(
                 padding: const EdgeInsets.all(24),
                 decoration: BoxDecoration(
@@ -228,38 +358,95 @@ class _TwoFactorSetupScreenState extends ConsumerState<TwoFactorSetupScreen> {
                 ),
               ),
             ] else if (!_isVerified) ...[
-              Container(
-                padding: const EdgeInsets.all(24),
-                decoration: BoxDecoration(
-                  color: Theme.of(context).colorScheme.surface,
-                  borderRadius: BorderRadius.circular(20),
+              if (_qrData != null)
+                Container(
+                  padding: const EdgeInsets.all(24),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: QrCodeWithLogo(
+                    data: _qrData!,
+                    size: 200,
+                    logoSize: 40,
+                  ),
+                )
+              else
+                Container(
+                  padding: const EdgeInsets.all(20),
+                  decoration: BoxDecoration(
+                    color: Colors.orange.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: const Text(
+                    'Could not get a setup key. Tap RETRY to try again.',
+                    textAlign: TextAlign.center,
+                  ),
                 ),
-                child: QrCodeWithLogo(
-                  data: _qrData ?? '',
-                  size: 200,
-                  logoSize: 40,
-                ),
-              ),
               const SizedBox(height: 12),
               Text(
-                "Or enter this key manually:",
-                style: const TextStyle(color: Colors.white38, fontSize: 11),
+                "Can't scan this screen with the same phone? Open your authenticator app, choose \"Enter a setup key\" and type this:",
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: Theme.of(context)
+                      .colorScheme
+                      .onSurface
+                      .withValues(alpha: 0.6),
+                  fontSize: 11,
+                ),
               ),
               const SizedBox(height: 8),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                 decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.05),
+                  color: Theme.of(context)
+                      .colorScheme
+                      .onSurface
+                      .withValues(alpha: 0.05),
                   borderRadius: BorderRadius.circular(12),
-                ),
-                child: SelectableText(
-                  _manualSecret ?? '',
-                  style: const TextStyle(
-                    color: Colors.amber,
-                    fontSize: 12,
-                    letterSpacing: 2,
-                    fontFamily: 'monospace',
+                  border: Border.all(
+                    color: Theme.of(context)
+                        .colorScheme
+                        .onSurface
+                        .withValues(alpha: 0.15),
                   ),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: SelectableText(
+                        _groupedSecret,
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.onSurface,
+                          fontSize: 13,
+                          fontWeight: FontWeight.bold,
+                          letterSpacing: 1.5,
+                          fontFamily: 'monospace',
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Copy key',
+                      icon: Icon(
+                        LucideIcons.copy,
+                        size: 18,
+                        color: Theme.of(context).colorScheme.onSurface,
+                      ),
+                      onPressed: () async {
+                        final secret = _manualSecret;
+                        if (secret == null || secret.isEmpty) return;
+                        // Capture before the async gap: `context` here is the
+                        // build parameter, so a State `mounted` check alone
+                        // does not satisfy use_build_context_synchronously.
+                        final messenger = ScaffoldMessenger.of(context);
+                        await Clipboard.setData(ClipboardData(text: secret));
+                        if (!mounted) return;
+                        messenger.showSnackBar(
+                          const SnackBar(content: Text('Setup key copied')),
+                        );
+                      },
+                    ),
+                  ],
                 ),
               ),
               const SizedBox(height: 30),
@@ -268,13 +455,27 @@ class _TwoFactorSetupScreenState extends ConsumerState<TwoFactorSetupScreen> {
                 keyboardType: TextInputType.number,
                 maxLength: 6,
                 textAlign: TextAlign.center,
-                style: const TextStyle(color: Colors.white, fontSize: 24, letterSpacing: 8),
+                style: TextStyle(
+                  color: Theme.of(context).colorScheme.onSurface,
+                  fontSize: 24,
+                  letterSpacing: 8,
+                ),
                 decoration: InputDecoration(
                   hintText: "000000",
-                  hintStyle: TextStyle(color: Colors.white.withValues(alpha: 0.2), fontSize: 24, letterSpacing: 8),
+                  hintStyle: TextStyle(
+                    color: Theme.of(context)
+                        .colorScheme
+                        .onSurface
+                        .withValues(alpha: 0.25),
+                    fontSize: 24,
+                    letterSpacing: 8,
+                  ),
                   counterText: '',
                   filled: true,
-                  fillColor: Colors.white.withValues(alpha: 0.05),
+                  fillColor: Theme.of(context)
+                      .colorScheme
+                      .onSurface
+                      .withValues(alpha: 0.05),
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(16),
                     borderSide: BorderSide.none,

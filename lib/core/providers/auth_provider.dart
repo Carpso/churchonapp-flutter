@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'dart:convert';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:flutter/foundation.dart';
 import 'package:google_sign_in/google_sign_in.dart';
@@ -51,6 +52,21 @@ class AuthNotifier extends Notifier<AuthState> {
 
   bool _recoveringSession = false;
 
+  /// Set by [signOut] so the auth listener never "recovers" a logout the user
+  /// actually asked for.
+  bool _explicitSignOut = false;
+
+  /// Last session we know was valid. gotrue deletes the session from memory
+  /// when a token refresh fails, so this snapshot is the only way back without
+  /// a page reload.
+  Session? _lastGoodSession;
+
+  /// Bumped per recovery run so a superseded run cannot overwrite newer state.
+  int _recoverySeq = 0;
+
+  /// Whether the SDK emitted its first auth event (INITIAL_SESSION) yet.
+  bool _sawInitialAuthEvent = false;
+
   /// Redirect target for OAuth flows.
   /// Web uses the current origin so localhost, pages.dev and custom domains
   /// all round-trip correctly (the origin must be allowed in Supabase Auth).
@@ -69,35 +85,37 @@ class AuthNotifier extends Notifier<AuthState> {
   AuthState build() {
     try {
       final client = _client;
+      _lastGoodSession = client.auth.currentSession;
       client.auth.onAuthStateChange.listen((data) {
-        // Preserve 2FA state across token refreshes instead of clobbering it.
-        // On web, ignore null-session events during the initial restore window
-        // so a late-arriving INITIAL_SESSION (with null) doesn't log the user out.
-        if (kIsWeb && data.session == null && state.isLoading) {
+        if (data.event == AuthChangeEvent.initialSession) {
+          _sawInitialAuthEvent = true;
+        }
+        if (data.session != null) {
+          _lastGoodSession = data.session;
+          _explicitSignOut = false;
+        }
+        // A logout the user asked for is final.
+        if (_explicitSignOut) {
+          state = AuthState(user: null, isLoading: false);
           return;
         }
-        // Mid-session loss (typically a rate-limited token refresh, 429):
-        // do NOT instantly drop the signed-in user — that cascades into
-        // profile loss + 401s on every surface ("Member…" names, empty
-        // marketplace). Keep the user, mark loading, attempt ONE deduped
-        // recovery refresh; only clear the user if it truly fails.
-        if (data.session == null && state.user != null && !state.isLoading) {
-          if (_recoveringSession) return;
-          _recoveringSession = true;
-          state = state.copyWith(isLoading: true);
-          Future(() async {
-            try {
-              await FreshAuthHeader.refreshNow(client);
-            } catch (e) {
-              debugPrint('Session recovery refresh failed: $e');
-            }
-            _recoveringSession = false;
-            if (client.auth.currentSession == null) {
-              state = AuthState(user: null, isLoading: false);
-            } else if (state.isLoading) {
-              state = state.copyWith(isLoading: false);
-            }
-          });
+        // On web, ignore null-session events during the initial restore window
+        // so a late-arriving INITIAL_SESSION (with null) doesn't log the user out.
+        if (kIsWeb &&
+            data.session == null &&
+            state.isLoading &&
+            !_recoveringSession &&
+            !_sawInitialAuthEvent) {
+          return;
+        }
+        // Mid-session loss (rate-limited token refresh 429, network blip, or a
+        // refresh token rotated by another tab): gotrue has ALREADY dropped the
+        // session from memory by the time this event fires. Do not drop the
+        // signed-in user with it — recover, and only sign out when the server
+        // says the token is definitively invalid. Dropping the user here is the
+        // "it keeps logging me out" report.
+        if (data.session == null && state.user != null) {
+          _startSessionRecovery();
           return;
         }
         state = state.copyWith(
@@ -114,21 +132,39 @@ class AuthNotifier extends Notifier<AuthState> {
       if (kIsWeb) {
         Future(() async {
           try {
-            // Poll for session restoration from localStorage. The
-            // onAuthStateChange listener above should fire initialSession,
-            // but on web the timing is unreliable, so poll currentUser.
-            for (int i = 0; i < 30; i++) {
+            // Wait for the SDK's own restore: a session appearing in
+            // currentSession, or the first auth event saying there is none.
+            // Bounded (8 s) so a genuinely signed-out visitor is never stuck.
+            for (int i = 0; i < 80; i++) {
               await Future<void>.delayed(const Duration(milliseconds: 100));
               final u = client.auth.currentUser;
               if (u != null) {
                 state = AuthState(user: u, isLoading: false);
                 return;
               }
+              if (_sawInitialAuthEvent && client.auth.currentSession == null) {
+                break;
+              }
             }
-            state = AuthState(user: null, isLoading: false);
+            // Re-read right before publishing: a sign-in may have landed while
+            // the last iteration was finishing.
+            //
+            // NEVER clobber a session the auth listener already restored. This
+            // poll runs for up to 8 s and used to overwrite a good state with
+            // `user: null`, which the router answers by bouncing Home -> landing
+            // -> Home (the "blinking back and forth" report).
+            if (state.user == null) {
+              state = AuthState(user: client.auth.currentUser, isLoading: false);
+            } else {
+              state = state.copyWith(isLoading: false);
+            }
           } catch (e) {
             debugPrint('Web session restore failed: $e');
-            state = AuthState(user: null, isLoading: false);
+            if (state.user == null) {
+              state = AuthState(user: client.auth.currentUser, isLoading: false);
+            } else {
+              state = state.copyWith(isLoading: false);
+            }
           }
         });
         return AuthState(isLoading: true, user: null);
@@ -149,7 +185,97 @@ class AuthNotifier extends Notifier<AuthState> {
     }
   }
 
+  /// Keeps a signed-in user signed in after the SDK dropped the session.
+  ///
+  /// gotrue removes the session from memory whenever a refresh fails for a
+  /// non-retryable reason (a 429 rate limit counts), and only a page reload
+  /// restores it from storage. That is why users "keep being logged out".
+  /// This retries the refresh, falls back to restoring the last known good
+  /// session, and decides on evidence:
+  ///   * session restored       -> stay signed in
+  ///   * rate limit / network   -> stay signed in (nothing proves the token is
+  ///                              dead, and the persisted session survives)
+  ///   * token rejected (400/401) -> sign out for real
+  void _startSessionRecovery() {
+    if (_recoveringSession) return;
+    _recoveringSession = true;
+    final seq = ++_recoverySeq;
+    // Deliberately does NOT set isLoading: the user is still signed in while we
+    // retry, and the router treats isLoading as "go to the splash screen"
+    // (mobile), which is a visible blink for what is usually a silent refresh.
+    Future(() async {
+      Object? lastError;
+      for (var attempt = 0; attempt < 3; attempt++) {
+        if (attempt > 0) {
+          await Future<void>.delayed(Duration(milliseconds: 400 * (1 << attempt)));
+        }
+        if (seq != _recoverySeq) return;
+        try {
+          await FreshAuthHeader.refreshNow(_client, force: true);
+        } catch (e) {
+          lastError = e;
+        }
+        if (_client.auth.currentSession != null) {
+          if (seq != _recoverySeq) return;
+          _recoveringSession = false;
+          state = AuthState(user: _client.auth.currentUser);
+          return;
+        }
+      }
+
+      // The refresh can no longer help (gotrue already cleared the session),
+      // so restore the last session we know was good. If its access token is
+      // still valid this is instant and offline; otherwise gotrue refreshes it.
+      final saved = _lastGoodSession;
+      if (saved != null) {
+        try {
+          await _client.auth.recoverSession(jsonEncode(saved.toJson()));
+        } catch (e) {
+          lastError ??= e;
+        }
+      }
+
+      if (seq != _recoverySeq) return;
+      _recoveringSession = false;
+      if (_client.auth.currentSession != null) {
+        state = AuthState(user: _client.auth.currentUser);
+        return;
+      }
+      if (_isRetryableAuthFailure(lastError)) {
+        debugPrint(
+          '[Auth] session recovery postponed (retryable, staying signed in): $lastError',
+        );
+        state = state.copyWith(isLoading: false);
+        return;
+      }
+      state = AuthState(user: null, isLoading: false);
+    });
+  }
+
+  /// True when [error] does NOT prove the refresh token is invalid.
+  static bool _isRetryableAuthFailure(Object? error) {
+    if (error == null) return true;
+    if (error is AuthRetryableFetchException) return true;
+    if (error is AuthApiException) {
+      final status = error.statusCode ?? '';
+      if (status == '429' || status.startsWith('5')) return true;
+      final code = (error.code ?? '').toLowerCase();
+      if (code.contains('rate') || code.contains('timeout')) return true;
+      return false;
+    }
+    if (error is AuthSessionMissingException) return false;
+    final msg = error.toString().toLowerCase();
+    return msg.contains('429') ||
+        msg.contains('rate limit') ||
+        msg.contains('timeout') ||
+        msg.contains('socket') ||
+        msg.contains('network') ||
+        msg.contains('failed host lookup') ||
+        msg.contains('clientexception');
+  }
+
   Future<void> signIn(String email, String password) async {
+    _explicitSignOut = false;
     state = AuthState(user: state.user, isLoading: true, errorMessage: null);
 
     try {
@@ -220,6 +346,7 @@ class AuthNotifier extends Notifier<AuthState> {
   }
 
   Future<void> signInWithGoogle() async {
+    _explicitSignOut = false;
     state = AuthState(user: state.user, isLoading: true, errorMessage: null);
     try {
       // The web plugin's deprecated signIn flow can produce a blank popup and
@@ -348,6 +475,10 @@ class AuthNotifier extends Notifier<AuthState> {
   }
 
   Future<void> signOut() async {
+    // A logout the user asked for must win over any in-flight recovery.
+    _explicitSignOut = true;
+    _recoverySeq++;
+    _recoveringSession = false;
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove('remember_me');
     await prefs.remove('remembered_email');

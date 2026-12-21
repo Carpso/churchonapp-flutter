@@ -9,6 +9,40 @@ import { getCorsHeaders } from "../_shared/cors.ts";
 const CLOUDFLARE_ACCOUNT_ID = Deno.env.get("CLOUDFLARE_ACCOUNT_ID");
 const CLOUDFLARE_API_TOKEN = Deno.env.get("CLOUDFLARE_API_TOKEN");
 
+// Builds the JSON error response for a failed Cloudflare API call.
+// CF error code 10011 = prepaid Stream storage capacity exhausted. That is an
+// ACCOUNT-level condition (no tenant action/upgrade can fix it), so it is
+// surfaced as the stable `storage_capacity` code with HTTP 503 and the client
+// tells the operator to use RECORD ONLY instead of blaming their plan.
+function cfFailure(
+  data: any,
+  httpStatus: number,
+  fallbackMessage: string,
+  label: string,
+  corsHeaders: Record<string, string>,
+): Response {
+  const errors = Array.isArray(data?.errors) ? data.errors : [];
+  const msg = errors[0]?.message || fallbackMessage;
+  console.error(`[cloudflare-stream] ${label} CF API error ${httpStatus}: ${msg}`);
+  if (errors.some((e: any) => Number(e?.code) === 10011)) {
+    return new Response(
+      JSON.stringify({
+        success: false,
+        error: "storage_capacity",
+        message:
+          "Cloudflare Stream video storage capacity is exhausted at platform level.",
+        code: 10011,
+        errors,
+      }),
+      { status: 503, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+    );
+  }
+  return new Response(
+    JSON.stringify({ success: false, error: msg, errors }),
+    { status: httpStatus, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+  );
+}
+
 serve(async (req) => {
   const corsHeaders = getCorsHeaders(req.headers.get("Origin"));
   if (req.method === "OPTIONS") {
@@ -98,12 +132,15 @@ serve(async (req) => {
     bodyJson = null;
   }
   const earlyAction = bodyJson?.action;
-  const VIEWER_SAFE_ACTIONS = ["refresh_live_input"];
+  const VIEWER_SAFE_ACTIONS = ["refresh_live_input", "sign_playback"];
 
   // SECURITY: only church leadership may manage stream infrastructure
   // (create/delete live inputs, WHIP ingest, video deletion, analytics).
   // Viewers consume HLS directly and never invoke this function.
   let profile: { role: string; tenant_id: string | null; organization_id: string | null } | null = null;
+  // The verified caller id, kept in scope for actions that need it after the
+  // auth block (signed playback checks access for THIS user).
+  let callerId: string | null = null;
 
   if (!isService) {
     const token = (authHeader ?? "").replace("Bearer ", "");
@@ -128,6 +165,7 @@ serve(async (req) => {
       });
     }
     profile = prof;
+    callerId = user.id;
 
     // Kept in step with `get_my_stream_credentials` (migration 20261246).
     //
@@ -159,7 +197,9 @@ serve(async (req) => {
       isService &&
       action !== "archive_recording" &&
       action !== "resolve_recording" &&
-      action !== "detect_broadcast"
+      action !== "detect_broadcast" &&
+      action !== "archive_hls" &&
+      action !== "process_clips"
     ) {
       return new Response(JSON.stringify({ error: "Service key may only archive recordings" }), {
         status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -313,6 +353,18 @@ serve(async (req) => {
           headers: { ...corsHeaders, "Content-Type": "application/json" },
         });
       }
+      case "sign_playback": {
+        // Viewer-safe: any signed-in member may ask for a playback URL of a
+        // stream they are allowed to watch. The access rule is the DB's
+        // (stream_watch_access_as), never this function's guess.
+        const streamId = params?.stream_id;
+        if (!streamId) {
+          return new Response(JSON.stringify({ error: "stream_id is required" }), {
+            status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
+          });
+        }
+        return await signPlayback(supabaseAuth, callerId, params, corsHeaders);
+      }
       case "create_signed_url": {
         const key = Deno.env.get("CLOUDFLARE_STREAM_SIGNING_KEY");
         if (!key) {
@@ -332,6 +384,49 @@ serve(async (req) => {
           });
         }
         return await createSignedUrl(params, key, corsHeaders);
+      }
+      case "create_clip":
+        return await createClip(supabaseAuth, params, profile, corsHeaders);
+      case "process_clips": {
+        // Cron/service only: finishes clips whose request timed out while
+        // Cloudflare was still transcoding.
+        const isStaff = isService ||
+          ["superadmin", "coa_employee"].includes(profile?.role ?? "");
+        if (!isStaff) {
+          return new Response(JSON.stringify({ error: "Staff only" }), {
+            status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" },
+          });
+        }
+        return await processPendingClips(supabaseAuth, corsHeaders);
+      }
+      case "archive_hls": {
+        // Resumable HLS archive: copies a bounded batch of the recording's
+        // segments to R2 so clips no longer depend on Cloudflare storage.
+        const streamId = params?.stream_id;
+        if (!streamId) {
+          return new Response(JSON.stringify({ error: "stream_id is required" }), {
+            status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
+          });
+        }
+        const { data: row } = await supabaseAuth
+          .from("live_streams")
+          .select("id, church_id, status, cloudflare_stream_id, cloudflare_video_id, recording_hls_url, hls_url, preview_url, dash_url, archive_url")
+          .eq("id", streamId)
+          .maybeSingle();
+        if (!row) {
+          return new Response(JSON.stringify({ error: "stream_not_found" }), {
+            status: 404, headers: { ...corsHeaders, "Content-Type": "application/json" },
+          });
+        }
+        if (!isService) {
+          const isSuper = ["superadmin", "coa_employee"].includes(profile?.role ?? "");
+          if (!isSuper && row.church_id !== profile?.tenant_id) {
+            return new Response(JSON.stringify({ error: "Not authorized to archive this stream" }), {
+              status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" },
+            });
+          }
+        }
+        return await archiveHls(supabaseAuth, row, corsHeaders);
       }
       case "whip_offer": {
         // WHIP ingestion must reference a live input the caller owns.
@@ -569,12 +664,7 @@ async function createLiveInput(params: any, corsHeaders: Record<string, string>)
   const data = await response.json();
 
   if (!data.success) {
-    const msg = data.errors?.[0]?.message || "Failed to create live input";
-    console.error(`[cloudflare-stream] create_live_input CF API error ${response.status}: ${msg}`);
-    return new Response(
-      JSON.stringify({ success: false, error: msg, errors: data.errors ?? [] }),
-      { status: response.status, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-    );
+    return cfFailure(data, response.status, "Failed to create live input", "create_live_input", corsHeaders);
   }
 
   // IMPORTANT — do NOT fabricate an HLS URL here.
@@ -1036,12 +1126,7 @@ async function createDirectUpload(params: any, corsHeaders: Record<string, strin
 
   const data = await response.json();
   if (!data.success) {
-    const msg = data.errors?.[0]?.message || "Failed to create upload URL";
-    console.error(`[cloudflare-stream] direct_upload CF API error ${response.status}: ${msg}`);
-    return new Response(
-      JSON.stringify({ success: false, error: msg, errors: data.errors ?? [] }),
-      { status: response.status, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-    );
+    return cfFailure(data, response.status, "Failed to create upload URL", "direct_upload", corsHeaders);
   }
 
   return new Response(
@@ -1086,6 +1171,484 @@ async function getVideo(videoId: string, corsHeaders: Record<string, string>) {
   );
 }
 
+// ── Clips ───────────────────────────────────────────────────────────────────
+// Cuts a highlight out of a finished service. Cloudflare can only clip a
+// VIDEO (never a live input), so the source is chosen in this order:
+//   1. the stream's Cloudflare video, if it still exists,
+//   2. the permanent R2 master re-ingested with POST /stream/copy,
+// then POST /stream/clip, then the temporary copy is deleted.
+// Docs: developers.cloudflare.com/stream/edit-videos/video-clipping/
+const CF_API = "https://api.cloudflare.com/client/v4";
+
+async function cfApi(path: string, init: RequestInit = {}) {
+  const res = await fetch(`${CF_API}/accounts/${CLOUDFLARE_ACCOUNT_ID}${path}`, {
+    ...init,
+    headers: {
+      Authorization: `Bearer ${CLOUDFLARE_API_TOKEN}`,
+      "Content-Type": "application/json",
+      ...(init.headers ?? {}),
+    },
+  });
+  const data = await res.json().catch(() => null);
+  return { res, data };
+}
+
+async function cfVideoState(uid: string): Promise<{ state: string; video?: any }> {
+  const { data } = await cfApi(`/stream/${uid}`);
+  if (!data?.success) return { state: "error" };
+  const r = data.result ?? {};
+  if (r.readyToStream === true || r.status?.state === "ready") return { state: "ready", video: r };
+  if (r.status?.state === "error") return { state: "error" };
+  return { state: "processing" };
+}
+
+async function waitForCfVideo(uid: string, timeoutMs: number): Promise<any | null> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const s = await cfVideoState(uid);
+    if (s.state === "ready") return s.video;
+    if (s.state === "error") return null;
+    await new Promise((resolve) => setTimeout(resolve, 5000));
+  }
+  return null;
+}
+
+// Runs the cut for one clip row. Returns the final state of the row.
+async function runClipPipeline(
+  supabase: any,
+  clip: any,
+  stream: any,
+): Promise<{ status: string; url?: string | null; thumb?: string | null; uid?: string | null; error?: string }> {
+  let sourceUid: string | null = clip.source_video_uid || stream.cloudflare_video_id || null;
+  let tempCopyUid: string | null = null;
+
+  try {
+    // The cut already happened in an earlier (timed-out) run: only poll.
+    if (clip.clip_video_uid) {
+      const done = await waitForCfVideo(clip.clip_video_uid, 60000);
+      if (clip.temp_copy_uid) {
+        await cfApi(`/stream/${clip.temp_copy_uid}`, { method: "DELETE" }).catch(() => {});
+      }
+      if (!done) return { status: "processing", uid: clip.clip_video_uid };
+      return {
+        status: "ready",
+        uid: clip.clip_video_uid,
+        url: done.playback?.hls ?? done.playback?.dash ?? null,
+        thumb: done.thumbnail ?? null,
+      };
+    }
+
+    // R2-first: when the HLS archive is ready, a clip is a segment subset -
+    // no Cloudflare storage and no transcode. This is tried BEFORE Cloudflare
+    // because Stream storage is the account's scarce resource.
+    try {
+      const hlsUrl = await assembleClipFromHls(supabase, clip);
+      if (hlsUrl) return { status: "ready", url: hlsUrl };
+    } catch (e) {
+      console.warn(`[cloudflare-stream] HLS clip assembly failed, falling back: ${e}`);
+    }
+
+    if (!sourceUid) {
+      if (!stream?.archive_url) throw new Error("clip_source_unavailable");
+      const { data } = await cfApi(`/stream/copy`, {
+        method: "POST",
+        body: JSON.stringify({
+          url: stream.archive_url,
+          meta: { name: `clip-source-${clip.id}` },
+        }),
+      });
+      sourceUid = data?.result?.uid ?? null;
+      if (!data?.success || !sourceUid) {
+        throw new Error(data?.errors?.[0]?.message ?? "copy_failed");
+      }
+      tempCopyUid = sourceUid;
+      const src = await waitForCfVideo(sourceUid, 90000);
+      if (!src) throw new Error("source_not_ready");
+    }
+
+    const { data: clipData } = await cfApi(`/stream/clip`, {
+      method: "POST",
+      body: JSON.stringify({
+        clippedFromVideoUID: sourceUid,
+        startTimeSeconds: clip.start_seconds,
+        endTimeSeconds: clip.end_seconds,
+        meta: { name: clip.title || `Highlight ${clip.start_seconds}-${clip.end_seconds}s` },
+      }),
+    });
+    const clipUid: string | null = clipData?.result?.uid ?? null;
+    if (!clipUid) throw new Error(clipData?.errors?.[0]?.message ?? "clip_failed");
+
+    // Persist the uid immediately so a timeout here is still recoverable by
+    // the `process_clips` cron instead of losing the work.
+    await supabase
+      .from("stream_clips")
+      .update({ clip_video_uid: clipUid, temp_copy_uid: tempCopyUid })
+      .eq("id", clip.id);
+
+    // Free the re-ingested source as soon as the clip exists: the clip has its
+    // own video uid and the R2 master is untouched.
+    if (tempCopyUid) {
+      await cfApi(`/stream/${tempCopyUid}`, { method: "DELETE" }).catch(() => {});
+    }
+
+    const done = await waitForCfVideo(clipUid, 60000);
+    if (!done) return { status: "processing", uid: clipUid };
+    return {
+      status: "ready",
+      uid: clipUid,
+      url: done.playback?.hls ?? done.playback?.dash ?? null,
+      thumb: done.thumbnail ?? null,
+    };
+  } catch (e) {
+    if (tempCopyUid) {
+      await cfApi(`/stream/${tempCopyUid}`, { method: "DELETE" }).catch(() => {});
+    }
+    return { status: "failed", error: String(e).slice(0, 500) };
+  }
+}
+
+// ── HLS archive: the R2-first clip source ───────────────────────────────────
+// Cloudflare can clip a video only while it stores it, and Stream storage is a
+// finite prepaid resource. R2 is storage (it cannot run ffmpeg), so the cheap
+// no-transcode route is to archive the recording's HLS rendition as segments:
+// a clip is then "init + a contiguous run of segments", assembled with plain
+// Range-free reads and one PUT. Resumable by design - each call copies a
+// bounded batch and the cron picks up where it stopped.
+const HLS_SEGMENT_BATCH = 120;
+
+async function r2Client() {
+  const R2_ENDPOINT = Deno.env.get("R2_ENDPOINT");
+  const R2_ACCESS_KEY_ID = Deno.env.get("R2_ACCESS_KEY_ID");
+  const R2_SECRET_ACCESS_KEY = Deno.env.get("R2_SECRET_ACCESS_KEY");
+  const R2_BUCKET = Deno.env.get("R2_BUCKET");
+  if (!R2_ENDPOINT || !R2_ACCESS_KEY_ID || !R2_SECRET_ACCESS_KEY || !R2_BUCKET) {
+    throw new Error("R2 is not configured");
+  }
+  const { AwsClient } = await import("https://esm.sh/aws4fetch@1.0.20");
+  const aws = new AwsClient({
+    accessKeyId: R2_ACCESS_KEY_ID,
+    secretAccessKey: R2_SECRET_ACCESS_KEY,
+    service: "s3",
+    region: "auto",
+  });
+  return { aws, base: `${R2_ENDPOINT.replace(/\/+$/, "")}/${R2_BUCKET}` };
+}
+
+async function r2Put(key: string, body: BodyInit, contentType: string) {
+  const { aws, base } = await r2Client();
+  const res = await aws.fetch(`${base}/${key}`, {
+    method: "PUT",
+    headers: {
+      "content-type": contentType,
+      "x-amz-content-sha256": "UNSIGNED-PAYLOAD",
+    },
+    body,
+  });
+  if (!res.ok) throw new Error(`R2 PUT ${key} failed (${res.status})`);
+}
+
+async function r2Get(key: string): Promise<Uint8Array> {
+  const { aws, base } = await r2Client();
+  const res = await aws.fetch(`${base}/${key}`);
+  if (!res.ok) throw new Error(`R2 GET ${key} failed (${res.status})`);
+  return new Uint8Array(await res.arrayBuffer());
+}
+
+function r2PublicUrl(key: string): string {
+  const domain = Deno.env.get("R2_PUBLIC_DOMAIN");
+  return domain ? `https://${domain}/${key}` : key;
+}
+
+/// Parses a master playlist into the lowest-bandwidth rendition's init segment
+/// and timed segment list (lowest rendition = smallest archive, adequate for
+/// highlights and cheapest to assemble).
+async function planHls(manifestUrl: string) {
+  const masterRes = await fetch(manifestUrl);
+  if (!masterRes.ok) throw new Error(`manifest ${masterRes.status}`);
+  const master = await masterRes.text();
+
+  let variantUrl = manifestUrl;
+  let bestBw = Number.POSITIVE_INFINITY;
+  const lines = master.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].startsWith("#EXT-X-STREAM-INF")) {
+      const bw = Number((lines[i].match(/BANDWIDTH=(\d+)/) ?? [])[1] ?? 0);
+      const uri = lines[i + 1]?.trim();
+      if (uri && !uri.startsWith("#") && bw < bestBw) {
+        bestBw = bw;
+        variantUrl = new URL(uri, manifestUrl).toString();
+      }
+    }
+  }
+
+  const mediaRes = await fetch(variantUrl);
+  if (!mediaRes.ok) throw new Error(`playlist ${mediaRes.status}`);
+  const media = await mediaRes.text();
+
+  let init: string | null = null;
+  let pending = 0;
+  const segments: { uri: string; duration: number }[] = [];
+  for (const raw of media.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    if (line.startsWith("#EXT-X-MAP")) {
+      const m = line.match(/URI="([^"]+)"/);
+      if (m) init = new URL(m[1], variantUrl).toString();
+    } else if (line.startsWith("#EXTINF")) {
+      pending = parseFloat(line.slice(8).split(",")[0]) || 0;
+    } else if (!line.startsWith("#")) {
+      segments.push({ uri: new URL(line, variantUrl).toString(), duration: pending });
+      pending = 0;
+    }
+  }
+  return { variantUrl, init, segments };
+}
+
+/// Archives one bounded batch of segments to R2 (resumable).
+async function archiveHls(supabase: any, row: any, corsHeaders: Record<string, string>) {
+  const json = (b: any, s = 200) =>
+    new Response(JSON.stringify(b), { status: s, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+  if (!row?.id) return json({ error: "stream_id required" }, 400);
+
+  let archive = (await supabase
+    .from("stream_hls_archive")
+    .select("*")
+    .eq("stream_id", row.id)
+    .maybeSingle()).data;
+
+  // Give-up guard: a dead segment/manifest must never pin the Cloudflare copy
+  // (storage cost) forever. ~40 cron ticks at 10-minute intervals is 6+ hours.
+  if (archive) {
+    const attempts = (archive.attempts ?? 0) + 1;
+    await supabase
+      .from("stream_hls_archive")
+      .update({ attempts, last_attempt_at: new Date().toISOString() })
+      .eq("stream_id", row.id);
+    if (attempts > 40 && archive.status !== "ready") {
+      await supabase
+        .from("stream_hls_archive")
+        .update({ status: "failed", error: "too_many_attempts" })
+        .eq("stream_id", row.id);
+      await supabase.from("live_streams").update({ hls_archive_status: "failed" }).eq("id", row.id);
+      if (row.cloudflare_video_id) {
+        await cfApi(`/stream/${row.cloudflare_video_id}`, { method: "DELETE" }).catch(() => {});
+      }
+      return json({ error: "hls_archive_failed", attempts }, 500);
+    }
+  }
+
+  if (!archive) {
+    const rec = await resolveRecording(row, undefined);
+    const manifest = rec?.hls ?? row.recording_hls_url ?? null;
+    if (!manifest) {
+      // Nothing to segment: release the Cloudflare copy so it cannot linger
+      // forever waiting for an archive that can never exist.
+      await supabase.from("live_streams").update({ hls_archive_status: "failed" }).eq("id", row.id);
+      if (row.cloudflare_video_id) {
+        await cfApi(`/stream/${row.cloudflare_video_id}`, { method: "DELETE" }).catch(() => {});
+      }
+      return json({ error: "no_manifest" }, 409);
+    }
+
+    const plan = await planHls(manifest);
+    if (!plan.segments.length) return json({ error: "empty_manifest" }, 422);
+
+    const { error: insErr } = await supabase.from("stream_hls_archive").insert({
+      stream_id: row.id,
+      playlist_url: plan.variantUrl,
+      init_uri: plan.init,
+      status: "archiving",
+      total_segments: plan.segments.length,
+    });
+    if (insErr) return json({ error: insErr.message }, 500);
+
+    let start = 0;
+    const rows = plan.segments.map((s, idx) => {
+      const r = { stream_id: row.id, idx, uri: s.uri, duration_seconds: s.duration, start_seconds: start };
+      start += s.duration;
+      return r;
+    });
+    for (let i = 0; i < rows.length; i += 500) {
+      await supabase.from("stream_hls_segments").upsert(rows.slice(i, i + 500), { onConflict: "stream_id,idx" });
+    }
+    archive = { stream_id: row.id, total_segments: plan.segments.length, init_uri: plan.init };
+  }
+
+  // The init segment is needed to decode the first copied segment.
+  if (archive.init_uri) {
+    const initKey = `hls/${row.id}/init.mp4`;
+    if (!(await supabase.from("stream_hls_archive").select("init_r2_key").eq("stream_id", row.id).maybeSingle()).data?.init_r2_key) {
+      const res = await fetch(archive.init_uri);
+      if (res.ok) {
+        await r2Put(initKey, await res.arrayBuffer(), "video/mp4");
+        await supabase.from("stream_hls_archive").update({ init_r2_key: initKey }).eq("stream_id", row.id);
+      }
+    }
+  }
+
+  const { data: pending } = await supabase
+    .from("stream_hls_segments")
+    .select("id, idx, uri")
+    .eq("stream_id", row.id)
+    .eq("archived", false)
+    .order("idx")
+    .limit(HLS_SEGMENT_BATCH);
+
+  for (const seg of pending ?? []) {
+    const res = await fetch(seg.uri);
+    if (!res.ok) continue; // retried on the next tick
+    const key = `hls/${row.id}/${seg.idx}.m4s`;
+    await r2Put(key, await res.arrayBuffer(), "video/iso.segment");
+    await supabase.from("stream_hls_segments").update({ archived: true, r2_key: key }).eq("id", seg.id);
+  }
+
+  const doneRes = await supabase
+    .from("stream_hls_segments")
+    .select("idx", { count: "exact", head: true })
+    .eq("stream_id", row.id)
+    .eq("archived", true);
+  const done = doneRes.count ?? 0;
+  const total = archive.total_segments ?? 0;
+  const ready = total > 0 && done >= total;
+
+  await supabase
+    .from("stream_hls_archive")
+    .update({ archived_segments: done, status: ready ? "ready" : "archiving", updated_at: new Date().toISOString() })
+    .eq("stream_id", row.id);
+  await supabase.from("live_streams").update({ hls_archive_status: ready ? "ready" : "archiving" }).eq("id", row.id);
+
+  // The segments now live in R2: release the Cloudflare copy (this is the
+  // storage cost control the archive used to do immediately).
+  if (ready && row.cloudflare_video_id) {
+    await cfApi(`/stream/${row.cloudflare_video_id}`, { method: "DELETE" }).catch(() => {});
+  }
+
+  return json({ success: true, archived: done, total, status: ready ? "ready" : "archiving" });
+}
+
+/// Builds a clip from archived HLS segments. Returns the public URL, or null
+/// when the archive is not ready for this range.
+async function assembleClipFromHls(supabase: any, clip: any): Promise<string | null> {
+  const archive = (await supabase
+    .from("stream_hls_archive")
+    .select("status, init_r2_key")
+    .eq("stream_id", clip.stream_id)
+    .maybeSingle()).data;
+  if (!archive || archive.status !== "ready") return null;
+
+  const { data: segs } = await supabase
+    .from("stream_hls_segments")
+    .select("idx, r2_key, start_seconds, duration_seconds")
+    .eq("stream_id", clip.stream_id)
+    .eq("archived", true)
+    .lte("start_seconds", clip.end_seconds)
+    .order("idx", { ascending: true });
+
+  const chosen = (segs ?? []).filter(
+    (s: any) => Number(s.start_seconds) + Number(s.duration_seconds) > clip.start_seconds,
+  );
+  if (!chosen.length) return null;
+
+  const chunks: Uint8Array[] = [];
+  if (archive.init_r2_key) chunks.push(await r2Get(archive.init_r2_key));
+  for (const s of chosen) {
+    if (s.r2_key) chunks.push(await r2Get(s.r2_key));
+  }
+  const size = chunks.reduce((n, c) => n + c.length, 0);
+  if (size === 0) return null;
+
+  const out = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.length;
+  }
+
+  const key = `clips/${clip.id}.mp4`;
+  await r2Put(key, out, "video/mp4");
+  return r2PublicUrl(key);
+}
+
+async function createClip(
+  supabase: any,
+  params: any,
+  profile: any,
+  corsHeaders: Record<string, string>,
+) {
+  const json = (body: any, status = 200) =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { ...corsHeaders, "Content-Type": "application/json" },
+    });
+
+  const clipId = params?.clip_id;
+  if (!clipId) return json({ success: false, error: "clip_id is required" }, 400);
+
+  const { data: clip } = await supabase.from("stream_clips").select("*").eq("id", clipId).maybeSingle();
+  if (!clip) return json({ success: false, error: "clip_not_found" }, 404);
+
+  const { data: stream } = await supabase
+    .from("live_streams")
+    .select("id, church_id, cloudflare_video_id, archive_url, recording_hls_url, title")
+    .eq("id", clip.stream_id)
+    .maybeSingle();
+  if (!stream) return json({ success: false, error: "stream_not_found" }, 404);
+
+  const isSuper = ["superadmin", "coa_employee"].includes(profile?.role ?? "");
+  if (!isSuper && stream.church_id !== profile?.tenant_id) {
+    return json({ success: false, error: "Not authorized to clip this stream" }, 403);
+  }
+
+  await supabase.from("stream_clips").update({ status: "processing", error: null }).eq("id", clipId);
+  const out = await runClipPipeline(supabase, clip, stream);
+
+  await supabase
+    .from("stream_clips")
+    .update({
+      status: out.status,
+      clip_url: out.url ?? null,
+      thumbnail_url: out.thumb ?? null,
+      error: out.error ?? null,
+    })
+    .eq("id", clipId);
+
+  return json({ success: out.status !== "failed", ...out });
+}
+
+async function processPendingClips(supabase: any, corsHeaders: Record<string, string>) {
+  const { data: clips } = await supabase
+    .from("stream_clips")
+    .select("*")
+    .in("status", ["pending", "processing"])
+    .order("created_at", { ascending: true })
+    .limit(5);
+
+  const processed: any[] = [];
+  for (const clip of clips ?? []) {
+    const { data: stream } = await supabase
+      .from("live_streams")
+      .select("id, church_id, cloudflare_video_id, archive_url, recording_hls_url, title")
+      .eq("id", clip.stream_id)
+      .maybeSingle();
+
+    const out = await runClipPipeline(supabase, clip, stream ?? {});
+    await supabase
+      .from("stream_clips")
+      .update({
+        status: out.status,
+        clip_url: out.url ?? null,
+        thumbnail_url: out.thumb ?? null,
+        error: out.error ?? null,
+      })
+      .eq("id", clip.id);
+    processed.push({ id: clip.id, status: out.status });
+  }
+
+  return new Response(JSON.stringify({ success: true, processed }), {
+    headers: { ...corsHeaders, "Content-Type": "application/json" },
+  });
+}
+
 async function getAnalytics(params: any, corsHeaders: Record<string, string>) {
   // Cloudflare Stream analytics via GraphQL
   const response = await fetch(
@@ -1103,6 +1666,112 @@ async function getAnalytics(params: any, corsHeaders: Record<string, string>) {
     JSON.stringify(data),
     { headers: { ...corsHeaders, "Content-Type": "application/json" } }
   );
+}
+
+// ── Signed playback ────────────────────────────────────────────────────────
+// The only BYTE-level gate for members-only / ticketed viewing: with
+// `requireSignedURLs` on the Stream asset the manifest needs a short-lived
+// RS256 JWT, and the private key never leaves this function.
+// Docs: developers.cloudflare.com/stream/viewing-videos/securing-your-stream/
+function base64Url(bytes: Uint8Array): string {
+  let s = "";
+  for (const b of bytes) s += String.fromCharCode(b);
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function base64UrlJson(obj: unknown): string {
+  return base64Url(new TextEncoder().encode(JSON.stringify(obj)));
+}
+
+async function signStreamJwt(
+  payload: Record<string, unknown>,
+  kid: string,
+  jwkJson: string,
+): Promise<string> {
+  const unsigned = `${base64UrlJson({ alg: "RS256", kid })}.${base64UrlJson(payload)}`;
+  const key = await crypto.subtle.importKey(
+    "jwk",
+    JSON.parse(jwkJson),
+    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const signature = await crypto.subtle.sign(
+    "RSASSA-PKCS1-v1_5",
+    key,
+    new TextEncoder().encode(unsigned),
+  );
+  return `${unsigned}.${base64Url(new Uint8Array(signature))}`;
+}
+
+// Returns a playable URL for a stream the caller is ALLOWED to watch, signing
+// it when signed playback is enabled. Never returns a URL to a disallowed user.
+async function signPlayback(
+  supabase: any,
+  userId: string | null,
+  params: any,
+  corsHeaders: Record<string, string>,
+) {
+  const json = (body: any, status = 200) =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { ...corsHeaders, "Content-Type": "application/json" },
+    });
+
+  if (!userId) return json({ error: "Unauthorized" }, 401);
+
+  const streamId = params?.stream_id as string;
+  const kind = params?.kind === "recording" ? "recording" : "live";
+
+  const { data: row } = await supabase
+    .from("live_streams")
+    .select("id, hls_url, preview_url, recording_hls_url, archive_url, cloudflare_video_id, cloudflare_stream_id")
+    .eq("id", streamId)
+    .maybeSingle();
+  if (!row) return json({ error: "stream_not_found" }, 404);
+
+  // ONE access rule, shared with the app (`stream_watch_access`).
+  const { data: access } = await supabase.rpc("stream_watch_access_as", {
+    p_stream_id: streamId,
+    p_user_id: userId,
+  });
+  if (!access || access?.allowed !== true) {
+    return json({ allowed: false, ...(access ?? {}) }, 403);
+  }
+
+  const raw: string | null = kind === "recording"
+    ? (row.archive_url || row.recording_hls_url)
+    : (row.hls_url || row.preview_url);
+  if (!raw) return json({ error: "no_playback_url", allowed: true }, 404);
+
+  // The owner turns this on only after enabling requireSignedURLs in Stream.
+  const { data: setting } = await supabase
+    .from("platform_settings")
+    .select("value")
+    .eq("key", "stream_require_signed_playback")
+    .maybeSingle();
+  const requireSigned = String(setting?.value ?? "false") === "true";
+  const kid = Deno.env.get("CLOUDFLARE_STREAM_SIGNING_KEY_ID");
+  const jwk = Deno.env.get("CLOUDFLARE_STREAM_SIGNING_JWK");
+
+  if (!requireSigned || !kid || !jwk) {
+    // Honest degradation: the session + UI gates still apply, the bytes do not.
+    return json({ url: raw, allowed: true, signed: false, enforced: false });
+  }
+
+  const uidMatch = raw.match(/cloudflarestream\.com\/([^/]+)\//);
+  const uid = uidMatch?.[1] ?? row.cloudflare_video_id ?? row.cloudflare_stream_id;
+  if (!uid) return json({ url: raw, allowed: true, signed: false, enforced: false });
+
+  const exp = Math.floor(Date.now() / 1000) + 3600;
+  const token = await signStreamJwt({ sub: uid, kid, exp }, kid, jwk);
+  return json({
+    url: raw.replace(`/${uid}/`, `/${token}/`),
+    allowed: true,
+    signed: true,
+    enforced: true,
+    expires: exp,
+  });
 }
 
 // Generate a signed URL for VOD playback. Uses Cloudflare Stream's
@@ -1516,21 +2185,17 @@ async function archiveRecording(
         .eq("id", row.id);
     }
 
-    // COST CONTROL: the R2 master is now the permanent copy — delete the
-    // Cloudflare copy so the recording stops consuming Stream storage
-    // ($5/month per 1,000 stored minutes). Without this, every RTMPS service
-    // permanently eats the storage bucket and the $5 subscription overflows.
-    // Best-effort and non-fatal: a failed deletion never fails the archive
-    // (playback prefers the R2 master via playable_recording_url; a leftover
-    // CF copy can be deleted manually from the dashboard).
+    // COST CONTROL, STAGED: the R2 master is the permanent copy, but the
+    // Cloudflare copy is kept until its HLS segments are archived too - the
+    // segment archive is what makes clips possible without spending Stream
+    // storage (R2 cannot run ffmpeg). `archiveHls` deletes the Cloudflare copy
+    // as soon as the segment archive is complete, or immediately when there is
+    // no manifest to archive.
     try {
-      await fetch(
-        `https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/stream/${videoId}`,
-        {
-          method: "DELETE",
-          headers: { Authorization: `Bearer ${CLOUDFLARE_API_TOKEN}` },
-        },
-      );
+      await supabase
+        .from("live_streams")
+        .update({ hls_archive_status: "pending" })
+        .eq("id", row.id);
     } catch (_) {}
 
     return json({ success: true, archive_url: archiveUrl, video_id: videoId });

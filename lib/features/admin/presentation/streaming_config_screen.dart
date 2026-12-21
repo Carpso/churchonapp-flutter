@@ -4,6 +4,7 @@ import 'package:lucide_icons/lucide_icons.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:church_on_app/core/config/remote_config.dart';
 import 'package:church_on_app/core/providers/profile_provider.dart';
+import 'package:church_on_app/core/services/unified_stream_service.dart';
 import 'package:church_on_app/core/widgets/shimmer_loader.dart';
 import 'package:church_on_app/core/widgets/premium_toast.dart';
 
@@ -47,6 +48,12 @@ class _StreamingConfigScreenState extends ConsumerState<StreamingConfigScreen> {
   bool _saving = false;
   bool _hasRow = false;
 
+  /// Server-resolved allowance for this church (plan-driven by default). It is
+  /// what the tenant sees: their plan's rationed streaming minutes and the
+  /// quality/viewer/retention limits it includes. Null when it cannot load
+  /// (anonymous or offline) - the raw config row is then the fallback display.
+  StreamingEntitlement? _ent;
+
   /// True once a church-level preference has been changed since load. Drives
   /// the SAVE affordance: when there is nothing tenant-editable left to save,
   /// tenants should not see a SAVE button at all.
@@ -89,6 +96,25 @@ class _StreamingConfigScreenState extends ConsumerState<StreamingConfigScreen> {
         });
       } else {
         setState(() => _loading = false);
+      }
+
+      // Plan-driven allowance (the tenant-facing truth). Fails silently: the
+      // screen still works from the raw row when the RPC is unavailable.
+      try {
+        final ent = await UnifiedStreamService(Supabase.instance.client)
+            .fetchStreamingEntitlement(widget.tenantId);
+        if (mounted && ent != null) {
+          setState(() {
+            _ent = ent;
+            _isPaid = ent.isPaid;
+            _maxMinutesPerWeek = ent.weeklyMax;
+            _maxViewers = ent.maxViewers;
+            _retentionDays = ent.retentionDays;
+            _maxQuality = ent.maxQuality;
+          });
+        }
+      } catch (e) {
+        debugPrint('Streaming entitlement load failed: $e');
       }
     } catch (e) {
       debugPrint('Streaming config load failed: $e');
@@ -272,8 +298,26 @@ class _StreamingConfigScreenState extends ConsumerState<StreamingConfigScreen> {
 
   Widget _planCard(bool staff) {
     final theme = Theme.of(context);
+    final ent = _ent;
+    final planName = ent?.planLabel.toUpperCase() ??
+        (_isPaid ? 'STANDARD STREAMING' : 'TRIAL (LIMITED)');
+    // Tenant-facing wording: only THEIR plan and its rationed minutes. No
+    // provider, storage or platform-capacity detail is ever shown to a church.
+    final String allowanceLine;
+    if (ent == null) {
+      allowanceLine = '$_maxMinutesPerWeek streaming minutes / week';
+    } else if (ent.isPaid) {
+      allowanceLine = ent.unlimitedWeekly
+          ? 'Unlimited live streaming minutes this week'
+          : '${ent.weeklyUsed} of ${ent.weeklyMax} minutes used this week '
+              '(${ent.weeklyRemaining} left)';
+    } else {
+      allowanceLine =
+          '${ent.trialUsed} of ${ent.trialTotalEffective} trial minutes used '
+          '(${ent.trialRemaining} left)';
+    }
     final rows = <String>[
-      '$_maxMinutesPerWeek streaming minutes / week',
+      allowanceLine,
       '$_maxViewers concurrent viewers',
       '$_retentionDays-day recording retention',
       '${_maxStorageGb.toStringAsFixed(0)} GB storage included',
@@ -295,7 +339,7 @@ class _StreamingConfigScreenState extends ConsumerState<StreamingConfigScreen> {
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  _isPaid ? 'STANDARD STREAMING' : 'TRIAL (LIMITED)',
+                  planName,
                   style: TextStyle(
                     fontWeight: FontWeight.bold,
                     color: _isPaid ? Colors.green[800] : Colors.orange[800],

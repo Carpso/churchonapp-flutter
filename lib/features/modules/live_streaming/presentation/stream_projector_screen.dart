@@ -11,6 +11,7 @@ import 'package:church_on_app/core/widgets/marquee_ticker.dart';
 import 'package:church_on_app/features/modules/live_streaming/data/live_stream_overlay_service.dart';
 import 'package:church_on_app/features/modules/live_streaming/data/live_stream_service.dart';
 import 'package:church_on_app/features/modules/live_streaming/data/whep_playback.dart';
+import 'package:church_on_app/features/modules/live_streaming/presentation/widgets/lower_third_overlay.dart';
 
 /// Projector / Big-screen mode — designed to be cast, screen-mirrored or thrown
 /// to a second display (projector, TV, laptop). Shows the public HLS link, a QR
@@ -132,6 +133,9 @@ class StreamProjectorScreen extends ConsumerWidget {
                 ),
               ),
             ),
+          // What the broadcaster put on air from the lower-thirds queue.
+          if (streamId != null && streamId!.isNotEmpty)
+            LowerThirdOverlay(streamId: streamId!),
           Expanded(
             child: Center(
               child: SingleChildScrollView(
