@@ -2397,3 +2397,8 @@ projects can copy/reuse when they wire Lipila:
   - **Blitz**: unchanged total-clock rule, but 6 s per question so it is the fastest mode.
   - **Shared effects**: `_applyCorrect(pts)` / `_applyWrong()` are used by BOTH the single-answer and multi-answer paths (they were duplicated), so the new rules apply everywhere. Mode state (`lives`, global clocks) resets when a question set loads.
   - **Verification**: `flutter analyze lib` 0 issues; 58 quiz tests pass.
+
+- **Session 2026-12-22 (late 11) - Quiz lease payment audit (COA revenue)**:
+  - **Finding**: the lease is charged in-app with `category: 'quiz_engine_lease'` (`quiz_hosting_screen._payAndLease` -> LipilaPaymentGateway -> `lenco-collect`), and `lease_quiz_engine` activates from a CONFIRMED `coa_payments` row. `_shared/settlement.ts` `PLATFORM_INCOME_CATEGORIES` listed `quiz_lease`/`quiz` but NOT `quiz_engine_lease`, so the lease was only kept from being paid out because it fell into `unclassified:` (no payout task). That is luck, not design: had anyone added it to a giving category, COA lease income would have been disbursed to a church.
+  - **Fix**: `quiz_engine_lease`, `quiz_tournament_pass` and `promo_code` added to `PLATFORM_INCOME_CATEGORIES` (explicit platform income, never a payout task). `lenco-settle` + `lenco-webhook` redeployed.
+  - **Verified money path**: platform income never creates `payout_tasks`; church giving does (recipient = treasurer chain); the platform fee sweep settles COA's cut to `coa_settlement_phone`. The K1500 lease is server-anchored (confirmed `coa_payments`) - the client can never activate a lease without payment.

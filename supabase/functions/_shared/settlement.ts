@@ -766,10 +766,16 @@ const GIVING_CATEGORIES = new Set([
   "welfare", "donation", "fundraising", "group_giving", "group giving",
 ]);
 // Platform income — money the platform keeps; never a payout task.
+//
+// Every category the platform actually charges for must be listed EXPLICITLY.
+// `quiz_engine_lease` (what the quiz hosting screen sends) was missing, so a
+// K1500 lease payment was only "unclassified" by luck: adding it to any giving
+// category later would have paid the lease out to a church. Explicit is safe.
 const PLATFORM_INCOME_CATEGORIES = new Set([
   "subscription", "meeting_subscription", "onboarding", "sms", "quiz_lease",
-  "quiz", "ad", "ad_promotion", "job", "job_promotion", "coins", "coin_purchase",
-  "bookshop", "platform_fee", "airtime",
+  "quiz_engine_lease", "quiz_tournament_pass", "quiz", "ad", "ad_promotion",
+  "job", "job_promotion", "coins", "coin_purchase", "bookshop", "platform_fee",
+  "airtime", "promo_code",
 ]);
 
 export async function ensurePayoutTaskForPayment(
