@@ -403,6 +403,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     // Only the tenancy's OWNER TIER is ever asked to pay. Members and
     // non-owner leaders (assistant pastor/bishop, etc.) never see a paywall.
     final isOwner = ref.watch(isTenantOwnerProvider).value ?? false;
+    // The onboarding fee prompt runs DURING the trial too (pay early, unlock
+    // 30 days of Platinum) and stays afterwards until it is paid. Bookshops
+    // pay no onboarding fee, so they are excluded.
+    final needsOnboarding =
+        tenant != null && tenant.isChurch && !tenant.onboardingFeePaid;
+    final showTrialUpgrade = isOwner && needsOnboarding && !isExpired;
 
     final bottomInset =
         MediaQuery.of(context).padding.bottom + kBottomNavigationBarHeight;
@@ -438,6 +444,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                       )
                     : SliverList(
                         delegate: SliverChildListDelegate([
+                          // During the trial: an UPGRADE prompt (not a block) so
+                          // owners can pay the K500 early and lock in Platinum.
+                          if (showTrialUpgrade) ...[
+                            HomeSubscriptionPaywall(tenant: tenant),
+                            const SizedBox(height: 4),
+                          ],
                           const AnnouncementTicker(),
                           const SizedBox(height: 16),
                           FeatureLock(

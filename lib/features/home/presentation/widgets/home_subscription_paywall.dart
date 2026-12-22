@@ -36,6 +36,10 @@ class _HomeSubscriptionPaywallState extends ConsumerState<HomeSubscriptionPaywal
     final isTrial = tenant.isInTrialPeriod;
     final effectivePlan = tenant.effectivePlan;
     final onboardingFee = _onboardingFee;
+    final scheme = Theme.of(context).colorScheme;
+    // Trial = an opportunity (amber), expired = a blocker (error red).
+    final isSoft = !onboardingPaid && isTrial;
+    final accent = isSoft ? const Color(0xFFB45309) : scheme.error;
 
     final settings = ref.watch(platformSettingsProvider).value;
     final goldMonthly = settings?.goldMonthlyFee ??
@@ -48,29 +52,33 @@ class _HomeSubscriptionPaywallState extends ConsumerState<HomeSubscriptionPaywal
       margin: const EdgeInsets.symmetric(vertical: 20),
       padding: const EdgeInsets.all(24),
       decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.errorContainer.withValues(alpha: 0.6),
+        color: isSoft
+            ? accent.withValues(alpha: 0.07)
+            : scheme.errorContainer.withValues(alpha: 0.6),
         borderRadius: BorderRadius.circular(28),
-        border: Border.all(color: Theme.of(context).colorScheme.error.withValues(alpha: 0.3), width: 1.5),
+        border: Border.all(color: accent.withValues(alpha: 0.3), width: 1.5),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Icon(LucideIcons.alertTriangle, color: Theme.of(context).colorScheme.error, size: 28),
+              Icon(isSoft ? LucideIcons.sparkles : LucideIcons.alertTriangle,
+                  color: accent, size: 28),
               const SizedBox(width: 12),
               Expanded(
                 child: Text(
                   _title(onboardingPaid, isTrial),
-                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Theme.of(context).colorScheme.onErrorContainer),
+                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: scheme.onSurface),
                 ),
               ),
+              if (isSoft) _daysLeftChip(tenant, accent),
             ],
           ),
           const SizedBox(height: 16),
           Text(
             _message(onboardingPaid, isTrial, effectivePlan, onboardingFee),
-            style: TextStyle(fontSize: 14, color: Theme.of(context).colorScheme.onSurface, height: 1.5),
+            style: TextStyle(fontSize: 14, color: scheme.onSurface, height: 1.5),
           ),
           if (!onboardingPaid) ...[
             const SizedBox(height: 12),
@@ -85,12 +93,14 @@ class _HomeSubscriptionPaywallState extends ConsumerState<HomeSubscriptionPaywal
               icon: const Icon(LucideIcons.creditCard),
               label: Text(
                 !onboardingPaid
-                    ? 'Pay Onboarding Fee (${formatKwacha(onboardingFee)})'
+                    ? (isTrial
+                        ? 'Pay ${formatKwacha(onboardingFee)} now — upgrade to Platinum'
+                        : 'Pay Onboarding Fee (${formatKwacha(onboardingFee)})')
                     : 'Choose Your Plan',
               ),
               style: ElevatedButton.styleFrom(
-                backgroundColor: Theme.of(context).colorScheme.error,
-                foregroundColor: Theme.of(context).colorScheme.onError,
+                backgroundColor: accent,
+                foregroundColor: Colors.white,
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
               ),
             ),
@@ -116,9 +126,26 @@ class _HomeSubscriptionPaywallState extends ConsumerState<HomeSubscriptionPaywal
   }
 
   String _title(bool onboardingPaid, bool isTrial) {
-    if (!onboardingPaid && isTrial) return "Trial Active";
+    if (!onboardingPaid && isTrial) return "Trial Active — upgrade any time";
     if (!onboardingPaid) return "Onboarding Fee Required";
     return "Choose Your Plan";
+  }
+
+  /// Days left in the trial, so "when do I pay?" is answered on the card.
+  Widget _daysLeftChip(Tenant tenant, Color accent) {
+    final ends = tenant.subscriptionEndsAt;
+    final days = ends?.difference(DateTime.now()).inDays.clamp(0, 3650);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: accent.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Text(
+        days == null ? 'trial' : '$days d left',
+        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: accent),
+      ),
+    );
   }
 
   String _message(bool onboardingPaid, bool isTrial, TenantPlan plan, double onboardingFee) {
@@ -126,7 +153,13 @@ class _HomeSubscriptionPaywallState extends ConsumerState<HomeSubscriptionPaywal
     final platinumMonthly = settings?.platinumMonthlyFee ??
         PlanLimits.forPlan(TenantPlan.platinum).monthlyPriceKwacha;
     if (!onboardingPaid && isTrial) {
-      return "Your 30-day free trial ends ${widget.tenant.subscriptionEndsAt != null ? 'on ${widget.tenant.subscriptionEndsAt!.toLocal().toString().split(' ')[0]}' : 'soon'}. A one-time ${formatKwacha(onboardingFee)} onboarding fee is REQUIRED to keep your church active after the trial — it unlocks 30 days of Platinum (setup, verification and onboarding included). Pay by Mobile Money in the app (installments available).";
+      final ends = widget.tenant.subscriptionEndsAt;
+      final days = ends?.difference(DateTime.now()).inDays;
+      final endsStr = ends != null ? ends.toLocal().toString().split(' ')[0] : 'soon';
+      return "You are on a ${days == null ? '' : '$days-day '}free trial (ends $endsStr) — nothing is charged today. "
+          "When it ends, a one-time ${formatKwacha(onboardingFee)} onboarding fee keeps ${widget.tenant.name} active "
+          "and unlocks 30 days of Platinum (setup, verification and onboarding included). "
+          "You can pay it early by Mobile Money in the app, in full or in 2 installments.";
     }
     if (!onboardingPaid) {
       return "Your trial has ended. A one-time onboarding fee of ${formatKwacha(onboardingFee)} is REQUIRED to reactivate your church — it includes setup, verification and 30 days of Platinum (worth ${formatKwacha(platinumMonthly)}/mo). Pay by Mobile Money in the app; you can split it into installments.";

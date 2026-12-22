@@ -73,6 +73,16 @@
 - The registration draft is PERSISTED (SharedPreferences) as well as in memory, so a Google OAuth page reload on web no longer wipes the form.
 - A user with no church no longer inherits this device's previously selected church: the local selection is only written into a profile when it was an explicit choice in this session, otherwise it is cleared and they pick their church.
 
+**Per-church role scoping (migration `20261311`, applied live)**
+- `set_active_tenant(tenant)` is now the single tenant switch: it re-derives the role from the APPROVED `role_assignments` row for that church (`member` when there is none) and keeps platform staff roles global. `TenantNotifier.setTenant` calls it (legacy non-UUID tenant ids keep the old direct write).
+- `check_role_change_permission()` additionally allows a user to adopt exactly their approved assignment's role for the new tenant, or drop to `member` - it cannot escalate.
+- Verified live inside rolled-back transactions: the same user is `pastor` at the church where they hold an approved assignment and `member` at any other church.
+
+**Trial + onboarding fee prompt**
+- The K500 onboarding prompt now appears DURING the trial as an upgrade card (amber, with days left, pay-early CTA) instead of only after expiry, and it still blocks Home once the trial has ended (owner tier only; bookshops and members never see it).
+- How it is paid: in-app mobile money (Lenco) from the card - full amount or 2 installments (50% now) - tagged `onboarding_fee` on the server-created `coa_payments` row. `sync_church_onboarding_fee()` sums the tagged payments, keeps `onboarding_balance_due` up to date and flips `churches.onboarding_fee_paid` automatically once the total covers the (K500-floored) fee; COA can still approve manually.
+- The monthly plan is chosen AFTER onboarding (`Choose Your Plan` → Silver free / Gold / Platinum), so the one-time setup fee and the recurring plan stay separate.
+
 **Verification**
 - `flutter analyze lib`: 0 issues. Full suite: 603 pass / 1 skipped / 0 fail.
 - `ai-health-probe` cron observed writing `workers-ai:ok` rows every 5 minutes; `?health=ai` returns the provider snapshot and an anonymous `?probe=1` returns 401 as designed.

@@ -600,17 +600,27 @@ class CurrentTenantNotifier extends Notifier<Tenant?> {
       final user = Supabase.instance.client.auth.currentUser;
       if (user != null && tenant.id.isNotEmpty) {
         try {
-          // Self-service tenant switch: update ONLY `tenant_id`. The client
-          // must never include `role` in this statement — the
-          // `trg_profiles_role_change` trigger rejects ANY update that changes
-          // `profiles.role` from a non-superadmin/COA account (P0001), which
-          // made every switch log "Error updating profile tenant_id on
-          // setTenant" and left the role stale. The effective per-tenant role
-          // is derived server-side from approved `role_assignments` rows.
-          await Supabase.instance.client
-              .from('profiles')
-              .update({'tenant_id': tenant.id})
-              .eq('id', user.id);
+          // ONE server-side switch: `set_active_tenant` moves the profile to
+          // this tenancy AND re-scopes the role to it (a pastor of church A is
+          // a plain member in church B unless assigned there). Writing
+          // `tenant_id` directly left church A's role in place.
+          final isUuid = RegExp(
+            r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+          ).hasMatch(tenant.id);
+          if (isUuid) {
+            final res = await Supabase.instance.client.rpc(
+              'set_active_tenant',
+              params: {'p_tenant_id': tenant.id},
+            );
+            debugPrint('[Tenant] active tenant switched: $res');
+          } else {
+            // Legacy non-UUID tenant ids (seed data): role scoping is not
+            // enforced for them, keep the old behaviour.
+            await Supabase.instance.client
+                .from('profiles')
+                .update({'tenant_id': tenant.id})
+                .eq('id', user.id);
+          }
         } catch (e) {
           debugPrint('Error updating profile tenant_id on setTenant: $e');
         }
