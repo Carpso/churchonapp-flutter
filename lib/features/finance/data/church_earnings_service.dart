@@ -50,7 +50,7 @@ class ChurchEarningPayout {
   }
 }
 
-/// A leader's own church earnings â€” server-derived, read-only. Mirrors the
+/// A leader's own church earnings — server-derived, read-only. Mirrors the
 /// chisomo host dashboard: withdrawable balance, what has been paid out, and the
 /// payout ledger. Amounts are computed by `get_my_church_earnings` (SECURITY
 /// DEFINER, tenant-scoped) and can never be set from the client.

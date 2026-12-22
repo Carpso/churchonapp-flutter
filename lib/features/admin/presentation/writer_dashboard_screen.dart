@@ -154,7 +154,7 @@ class _WriterDashboardScreenState extends ConsumerState<WriterDashboardScreen> {
         const SizedBox(width: 14),
         Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           const Text("Writer's Studio", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 20)),
-          Text("$_publishedCount published â€¢ $_pendingCount drafts", style: TextStyle(color: Colors.white.withValues(alpha: 0.7), fontSize: 12)),
+          Text("$_publishedCount published · $_pendingCount drafts", style: TextStyle(color: Colors.white.withValues(alpha: 0.7), fontSize: 12)),
         ])),
       ]),
     );

@@ -203,11 +203,11 @@ class _CoaEmployeeDashboardState extends ConsumerState<CoaEmployeeDashboard> {
   Future<void> _approvePayment(Map<String, dynamic> church) async {
     try {
       final client = Supabase.instance.client;
-      final rc = widgetRemoteConfig(ref);
-      var platinumUntil = DateTime.now().add(Duration(days: rc.platinumPromoDays));
-      if (platinumUntil.isAfter(PlanLimits.promotionEndDate)) {
-        platinumUntil = PlanLimits.promotionEndDate;
-      }
+      // The onboarding fee buys ONE month of Gold - never Platinum. Platinum's
+      // 3,000 min/week at 1080p can generate a Cloudflare Stream delivery bill
+      // (viewers x minutes) far larger than the one-time K500, so the top
+      // streaming tier is only ever granted by a paid plan.
+      const onboardingGoldDays = 30;
       // P3-39: Extend subscription from current end date (or now if expired)
       final currentEnds = church['subscription_ends_at'] != null
           ? DateTime.tryParse(church['subscription_ends_at'].toString())
@@ -222,28 +222,29 @@ class _CoaEmployeeDashboardState extends ConsumerState<CoaEmployeeDashboard> {
         // subscription_status back to 'active' (expire_church_trials only
         // goes TO expired), so a paid church would stay 'expired' forever.
         'subscription_status': 'active',
-        'promotion_platinum_until': platinumUntil.toIso8601String(),
+        // Cleared: nothing grants a Platinum promotion from onboarding any more.
+        'promotion_platinum_until': null,
         'subscription_ends_at': baseDate
-            .add(Duration(days: widgetRemoteConfig(ref).renewalDurationDays))
+            .add(const Duration(days: onboardingGoldDays))
             .toIso8601String(),
         'payment_reference': null,
         'payment_submitted_at': null,
         'is_verified': true,
-        'plan': 'platinum',
+        'plan': 'gold',
       }).eq('id', church['id']);
       // A paid church must actually GET streaming: the paid allowance lives in
       // church_stream_config (keyed by the TENANCY id) and only platform staff
       // may set it, so approval is the moment it switches on. Non-fatal - a
       // payment approval must never fail because of streaming.
       try {
-        final limits = PlanLimits.forPlan(TenantPlan.platinum);
+        final limits = PlanLimits.forPlan(TenantPlan.gold);
         await client.rpc('set_streaming_plan', params: {
           'p_church_id': church['tenant_id'] ?? church['id'],
           'p_is_paid': true,
           'p_weekly_minutes': limits.liveStreamMinutesPerWeek,
           'p_max_viewers': 1000,
           'p_retention_days': 90,
-          'p_max_quality': 1080,
+          'p_max_quality': 720,
         });
       } catch (streamErr) {
         debugPrint('Streaming plan activation failed (non-fatal): $streamErr');

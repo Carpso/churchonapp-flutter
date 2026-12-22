@@ -94,7 +94,7 @@ class _HomeSubscriptionPaywallState extends ConsumerState<HomeSubscriptionPaywal
               label: Text(
                 !onboardingPaid
                     ? (isTrial
-                        ? 'Pay ${formatKwacha(onboardingFee)} now — upgrade to Platinum'
+                        ? 'Pay ${formatKwacha(onboardingFee)} now — unlock Gold'
                         : 'Pay Onboarding Fee (${formatKwacha(onboardingFee)})')
                     : 'Choose Your Plan',
               ),
@@ -127,7 +127,7 @@ class _HomeSubscriptionPaywallState extends ConsumerState<HomeSubscriptionPaywal
 
   String _title(bool onboardingPaid, bool isTrial) {
     if (!onboardingPaid && isTrial) return "Trial Active — upgrade any time";
-    if (!onboardingPaid) return "Onboarding Fee Required";
+    if (!onboardingPaid) return "Onboarding Fee Due";
     return "Choose Your Plan";
   }
 
@@ -149,20 +149,20 @@ class _HomeSubscriptionPaywallState extends ConsumerState<HomeSubscriptionPaywal
   }
 
   String _message(bool onboardingPaid, bool isTrial, TenantPlan plan, double onboardingFee) {
-    final settings = ref.read(platformSettingsProvider).value;
-    final platinumMonthly = settings?.platinumMonthlyFee ??
-        PlanLimits.forPlan(TenantPlan.platinum).monthlyPriceKwacha;
     if (!onboardingPaid && isTrial) {
       final ends = widget.tenant.subscriptionEndsAt;
       final days = ends?.difference(DateTime.now()).inDays;
       final endsStr = ends != null ? ends.toLocal().toString().split(' ')[0] : 'soon';
       return "You are on a ${days == null ? '' : '$days-day '}free trial (ends $endsStr) — nothing is charged today. "
-          "When it ends, a one-time ${formatKwacha(onboardingFee)} onboarding fee keeps ${widget.tenant.name} active "
-          "and unlocks 30 days of Platinum (setup, verification and onboarding included). "
-          "You can pay it early by Mobile Money in the app, in full or in 2 installments.";
+          "Before it ends, a one-time ${formatKwacha(onboardingFee)} onboarding fee unlocks 30 days of Gold "
+          "(setup, verification and onboarding included); it is not mandatory, but without it "
+          "${widget.tenant.name} stays on free Silver with the trial streaming minutes. "
+          "Pay by Mobile Money in the app, in full or in 2 installments.";
     }
     if (!onboardingPaid) {
-      return "Your trial has ended. A one-time onboarding fee of ${formatKwacha(onboardingFee)} is REQUIRED to reactivate your church — it includes setup, verification and 30 days of Platinum (worth ${formatKwacha(platinumMonthly)}/mo). Pay by Mobile Money in the app; you can split it into installments.";
+      return "Your trial has ended — ${widget.tenant.name} is on free Silver. A one-time onboarding fee of "
+          "${formatKwacha(onboardingFee)} unlocks 30 days of Gold (setup, verification and onboarding included). "
+          "Pay by Mobile Money in the app, in full or in installments; after the Gold month you can subscribe to keep it.";
     }
     if (plan == TenantPlan.platinum && !_isAfterPromotion()) {
       return "You're enjoying a free Platinum upgrade after onboarding! This runs until ${_promotionEndStr()}. After that, choose your monthly plan or switch to free Silver.";

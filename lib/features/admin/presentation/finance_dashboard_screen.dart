@@ -19,7 +19,7 @@ import 'package:google_fonts/google_fonts.dart';
 
 import 'ledger_screen.dart';
 
-/// Session-only privacy toggle â€” hides all monetary figures behind `K ****`.
+/// Session-only privacy toggle — hides all monetary figures behind `K ****`.
 /// Deliberately NOT persisted (SharedPreferences) so a shared device never
 /// leaks balances into unencrypted local caches.
 final financePrivacyProvider = StateProvider<bool>((ref) => false);
@@ -58,7 +58,7 @@ class FinanceDashboardScreen extends ConsumerWidget {
         backgroundColor: theme.colorScheme.surface,
         foregroundColor: theme.colorScheme.onSurface,
         actions: [
-          // Privacy toggle â€” masks every currency figure on this dashboard.
+          // Privacy toggle — masks every currency figure on this dashboard.
           IconButton(
             tooltip: hideMoney ? 'Show amounts' : 'Hide amounts',
             icon: Icon(hideMoney ? LucideIcons.eyeOff : LucideIcons.eye),
@@ -236,7 +236,7 @@ class FinanceDashboardScreen extends ConsumerWidget {
   Widget _buildWithdrawableCard(BuildContext context, WidgetRef ref, String tenantId, bool hideMoney) {
     final theme = Theme.of(context);
     final profile = ref.watch(profileProvider).value;
-    // PAYOUTS button â†’ ChurchPayoutScreen (COA settlement engine) is
+    // PAYOUTS button → ChurchPayoutScreen (COA settlement engine) is
     // superadmin/COA-employee-only; pastors/bishops/treasurers still see
     // their church's withdrawable balance but can't open COA settlement.
     final isCoaTeam =
@@ -259,7 +259,7 @@ class FinanceDashboardScreen extends ConsumerWidget {
         } else if (data is List) {
           final list = data;
           if (list.isNotEmpty) {
-            // superadmin returns all churches â€” find this tenant's row
+            // superadmin returns all churches — find this tenant's row
             final match = list.cast<Map<String, dynamic>>().firstWhere(
                   (m) => m['church_id'] == tenantId || m['tenant_id'] == tenantId,
                   orElse: () => list.first as Map<String, dynamic>,
@@ -334,7 +334,7 @@ class FinanceDashboardScreen extends ConsumerWidget {
     // so the same money could be remitted a second time through the proper
     // chain. It now goes through Reporting, from an approved return, which
     // stores the basis, the rate, the period and a quotable reference.
-    // Stacked vertically â€” Row with two Expanded buttons overflowed on narrow phones.
+    // Stacked vertically — Row with two Expanded buttons overflowed on narrow phones.
     return Column(
       children: [
         SizedBox(
@@ -413,7 +413,7 @@ class FinanceDashboardScreen extends ConsumerWidget {
         final total6m = values.fold<double>(0, (s, v) => s + v);
         return ProChartCard(
           title: 'Giving Trend',
-          subtitle: 'Last 6 months â€¢ ${NumberFormat.compactCurrency(symbol: 'K ').format(total6m)} total',
+          subtitle: 'Last 6 months · ${NumberFormat.compactCurrency(symbol: 'K ').format(total6m)} total',
           height: 180,
           child: ProBarChart(values: values, labels: labels),
         );
@@ -508,7 +508,7 @@ class FinanceDashboardScreen extends ConsumerWidget {
           children: [
             Icon(LucideIcons.trendingUp, size: 22, color: theme.colorScheme.onSurface.withValues(alpha: 0.18)),
             const SizedBox(height: 6),
-            Text('No trend yet â€” transactions will plot here', style: TextStyle(color: theme.colorScheme.onSurface.withValues(alpha: 0.45), fontSize: 11, fontWeight: FontWeight.w600)),
+            Text('No trend yet — transactions will plot here', style: TextStyle(color: theme.colorScheme.onSurface.withValues(alpha: 0.45), fontSize: 11, fontWeight: FontWeight.w600)),
           ],
         ),
       );

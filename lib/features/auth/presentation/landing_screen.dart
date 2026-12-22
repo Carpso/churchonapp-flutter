@@ -7,6 +7,7 @@ import '../../../core/services/expansion_service.dart';
 import 'package:church_on_app/core/utils/responsive.dart';
 import 'package:church_on_app/core/config/remote_config.dart';
 import 'package:church_on_app/core/services/app_download.dart';
+import 'package:church_on_app/core/config/app_constants.dart';
 import 'package:url_launcher/url_launcher.dart';
 class LandingScreen extends ConsumerWidget {
   const LandingScreen({super.key});
@@ -1239,7 +1240,7 @@ class LandingScreen extends ConsumerWidget {
             const Divider(color: Colors.white12),
             const SizedBox(height: 20),
             Text(
-              "© 2026 Church On App Global. Powered by Carpso Solutions.",
+              AppConstants.publicCreditLine,
               style: TextStyle(
                 color: Colors.white.withValues(alpha: 0.3),
                 fontSize: 12,

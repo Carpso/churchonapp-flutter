@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:church_on_app/core/config/app_constants.dart';
 
 class AboutScreen extends StatelessWidget {
   const AboutScreen({super.key});
@@ -52,7 +53,7 @@ class AboutScreen extends StatelessWidget {
             _infoRow(LucideIcons.mapPin, "Location", "Lusaka, Zambia", null),
             const SizedBox(height: 40),
             Text(
-              "© 2026 Church On App Global. Powered by Carpso Solutions.",
+              AppConstants.publicCreditLine,
               textAlign: TextAlign.center,
               style: TextStyle(color: Colors.white24, fontSize: 12),
             ),

@@ -173,7 +173,7 @@ class RecommendationEngineService {
           RecommendationItem(
             id: p['id']?.toString() ?? 'prayer_rec',
             title: content.length > 40
-                ? '${content.substring(0, 40).trim()}â€¦'
+                ? '${content.substring(0, 40).trim()}…'
                 : (content.isEmpty ? 'A Prayer Request' : content),
             subtitle: 'Join the prayer wall',
             category: 'Prayer Wall Pick',

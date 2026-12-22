@@ -82,11 +82,22 @@ class Tenant {
     }
   }
 
-  /// The effective plan — if promotion platinum is active, returns platinum.
+  /// The effective plan.
+  ///
+  /// A paid plan only lasts while it is paid: once `subscription_ends_at` has
+  /// passed (plus the 7-day grace the server's stream entitlement also uses)
+  /// the church is back on free Silver. Without this an expired Gold church
+  /// kept Gold limits forever.
   TenantPlan get effectivePlan {
     if (promotionPlatinumUntil != null &&
         DateTime.now().isBefore(promotionPlatinumUntil!)) {
       return TenantPlan.platinum;
+    }
+    final ends = subscriptionEndsAt;
+    if (plan != TenantPlan.silver &&
+        ends != null &&
+        DateTime.now().isAfter(ends.add(const Duration(days: 7)))) {
+      return TenantPlan.silver;
     }
     return plan;
   }

@@ -10,7 +10,7 @@ import '../../../../core/widgets/app_image.dart';
 import '../data/map_live_models.dart';
 import '../data/map_live_service.dart';
 
-/// Church fleet management â€” the missing piece that makes bus tracking real.
+/// Church fleet management — the missing piece that makes bus tracking real.
 ///
 /// Before this, `church_buses` rows existed but nothing could create one, and
 /// `driver_id` was never set, so the bus GPS heartbeat in
@@ -130,7 +130,7 @@ class FleetManagementScreen extends ConsumerWidget {
           ],
           if (bus.recordedAt != null)
             Text('Last ping ${DateFormat.Hm().format(bus.recordedAt!.toLocal())}'
-                '${bus.speedKmh != null ? ' Â· ${bus.speedKmh!.toStringAsFixed(0)} km/h' : ''}',
+                '${bus.speedKmh != null ? ' · ${bus.speedKmh!.toStringAsFixed(0)} km/h' : ''}',
                 style: const TextStyle(fontSize: 11, color: Colors.grey)),
           const SizedBox(height: 8),
           Row(
@@ -253,14 +253,14 @@ class FleetManagementScreen extends ConsumerWidget {
           .eq('id', bus.busId);
       ref.invalidate(liveBusesProvider(tenantId));
       messenger.showSnackBar(
-          const SnackBar(content: Text('Driver assigned â€” they now feed live position.')));
+          const SnackBar(content: Text('Driver assigned — they now feed live position.')));
     } catch (e) {
       messenger.showSnackBar(SnackBar(
           content: Text('Could not assign: $e'), backgroundColor: Colors.red));
     }
   }
 
-  /// Manual ping â€” useful when a driver has no app, or to test the pipeline.
+  /// Manual ping — useful when a driver has no app, or to test the pipeline.
   Future<void> _reportNow(
       BuildContext context, WidgetRef ref, LiveBus bus) async {
     final messenger = ScaffoldMessenger.of(context);
@@ -284,7 +284,7 @@ class FleetManagementScreen extends ConsumerWidget {
           );
       ref.invalidate(liveBusesProvider(tenantId));
       messenger.showSnackBar(const SnackBar(
-          content: Text('Position reported â€” the map will update shortly.')));
+          content: Text('Position reported — the map will update shortly.')));
     } catch (e) {
       messenger.showSnackBar(SnackBar(
           content: Text('Could not get a GPS fix: $e'),
@@ -366,7 +366,7 @@ class _MemberPickerState extends ConsumerState<_MemberPicker> {
               onChanged: _search,
               autofocus: true,
               decoration: const InputDecoration(
-                hintText: 'Search a memberâ€¦',
+                hintText: 'Search a member…',
                 prefixIcon: Icon(LucideIcons.search, size: 20),
               ),
             ),

@@ -340,7 +340,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       if (onboardingAsync.isLoading) return null;
       final tenant = ref.read(currentTenantProvider);
       final tenantInit = ref.read(tenantInitializerProvider);
-      // Public church websites â€” no splash, login or tenant required.
+      // Public church websites — no splash, login or tenant required.
       // Shared links `churchonapp.com/church/<churchId>` and
       // `churchonapp.com/site/<tenantId>` render a published website for
       // anyone (the RLS policy exposes `is_published = true` rows to anon).
@@ -351,7 +351,7 @@ final routerProvider = Provider<GoRouter>((ref) {
         return null;
       }
       // Join-by-code links (`churchonapp.com/join?code=XXXX`) must open directly
-      // â€” the screen itself offers Sign Up / Login when logged out, and the code
+      // — the screen itself offers Sign Up / Login when logged out, and the code
       // is carried through `?redirect=`.
       if (publicPath == '/join' ||
           publicPath.startsWith('/invite-church/') ||
@@ -873,7 +873,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           return user.role == 'writer' || user.isEmployee;
         }
 
-        // Onboarding routes were UNGUARDED (fell through to `true`) â€” any
+        // Onboarding routes were UNGUARDED (fell through to `true`) — any
         // authenticated user could open them. Drivers/riders and bookshop
         // owners only.
         if (route == '/rider-onboarding') {

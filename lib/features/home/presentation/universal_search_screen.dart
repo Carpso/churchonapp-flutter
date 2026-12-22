@@ -125,14 +125,14 @@ class _UniversalSearchScreenState extends ConsumerState<UniversalSearchScreen> {
     _rememberQuery(q);
     try {
       // Client access inside try: an uninitialized backend must fall into
-      // the catch â†’ empty state, never leave the spinner hanging.
+      // the catch → empty state, never leave the spinner hanging.
       final client = Supabase.instance.client;
       final tenant = ref.read(currentTenantProvider);
       final tenantId = tenant?.id;
       final results = <Map<String, dynamic>>[];
       final like = '%$q%';
 
-      // Transcript matches first â€” these can jump straight to the moment the
+      // Transcript matches first — these can jump straight to the moment the
       // words were spoken.
       try {
         final hits = await ref.read(transcriptServiceProvider).searchTranscripts(q);
@@ -177,7 +177,7 @@ class _UniversalSearchScreenState extends ConsumerState<UniversalSearchScreen> {
         results.add({
           'type': 'Event',
           'title': e['title'] ?? '',
-          'subtitle': '${e['location'] ?? ''} â€¢ ${e['date'] ?? ''}',
+          'subtitle': '${e['location'] ?? ''} · ${e['date'] ?? ''}',
           'icon': LucideIcons.calendar,
           'route': '/event/${e['id']}',
         });

@@ -399,16 +399,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       ),
     );
     final tenant = ref.read(currentTenantProvider);
-    final isExpired = tenant != null && tenant.isSubscriptionExpired;
     // Only the tenancy's OWNER TIER is ever asked to pay. Members and
     // non-owner leaders (assistant pastor/bishop, etc.) never see a paywall.
     final isOwner = ref.watch(isTenantOwnerProvider).value ?? false;
-    // The onboarding fee prompt runs DURING the trial too (pay early, unlock
-    // 30 days of Platinum) and stays afterwards until it is paid. Bookshops
-    // pay no onboarding fee, so they are excluded.
+    // The onboarding fee prompt runs DURING the trial and after it: it is a
+    // strong prompt, not a mandate (the church keeps working on Silver).
+    // Bookshops pay no onboarding fee, so they are excluded.
     final needsOnboarding =
         tenant != null && tenant.isChurch && !tenant.onboardingFeePaid;
-    final showTrialUpgrade = isOwner && needsOnboarding && !isExpired;
+    final showUpgradeCard = isOwner && needsOnboarding;
 
     final bottomInset =
         MediaQuery.of(context).padding.bottom + kBottomNavigationBarHeight;
@@ -438,15 +437,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
               SliverToBoxAdapter(child: HomeTopBar(tenant: tenant)),
               SliverPadding(
                 padding: EdgeInsets.symmetric(horizontal: hPad),
-                sliver: (isExpired && isOwner)
-                    ? SliverToBoxAdapter(
-                        child: HomeSubscriptionPaywall(tenant: tenant),
-                      )
-                    : SliverList(
+                sliver: SliverList(
                         delegate: SliverChildListDelegate([
-                          // During the trial: an UPGRADE prompt (not a block) so
-                          // owners can pay the K500 early and lock in Platinum.
-                          if (showTrialUpgrade) ...[
+                          // Owner-tier prompt during the trial AND after it.
+                          if (showUpgradeCard) ...[
                             HomeSubscriptionPaywall(tenant: tenant),
                             const SizedBox(height: 4),
                           ],

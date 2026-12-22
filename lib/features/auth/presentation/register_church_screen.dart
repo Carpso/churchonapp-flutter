@@ -480,7 +480,7 @@ class _RegisterChurchScreenState extends ConsumerState<RegisterChurchScreen> {
               const Text("Registration Received!", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 20)),
               const SizedBox(height: 15),
               Text(
-                "You're on a 30-day FREE trial! After the trial a one-time onboarding fee of $fee is REQUIRED to keep $churchName active — it covers setup, verification and 30 days of Platinum. You can pay it by Mobile Money from your Home screen, or split it into installments.",
+                "You're on a 30-day FREE trial! After the trial (or any time before it ends) a one-time onboarding fee of $fee unlocks 30 days of Gold — it covers setup, verification and onboarding. It is not mandatory, but without it $churchName stays on free Silver with the trial streaming minutes. Pay it by Mobile Money from your Home screen, in full or in installments.",
                 textAlign: TextAlign.center,
                 style: const TextStyle(color: Colors.grey),
               ),

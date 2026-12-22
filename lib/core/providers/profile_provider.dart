@@ -413,12 +413,12 @@ class ProfileNotifier extends Notifier<AsyncValue<UserProfile?>> {
         // recalculated from Tenant2's role_assignments, not carried over.
         final effectiveTenantId =
             selectedTenant?.id ?? profileData['tenant_id']?.toString();
-        // role_assignments.tenant_id is a uuid column ΓÇö only query it with valid
+        // role_assignments.tenant_id is a uuid column — only query it with valid
         // UUIDs, otherwise PostgREST returns 400 and kills the whole profile.
         final isUuidTenant = RegExp(
           r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
         ).hasMatch(effectiveTenantId ?? '');
-        // Platform-level roles (superadmin / coa_employee) are global ΓÇö they
+        // Platform-level roles (superadmin / coa_employee) are global — they
         // must NEVER be overridden or demoted by tenant-scoped role_assignments.
         final isPlatformRole =
             profileData['role'] == 'superadmin' ||

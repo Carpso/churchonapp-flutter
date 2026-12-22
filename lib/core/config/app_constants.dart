@@ -6,6 +6,19 @@ class AppConstants {
   static const String appName = 'Church On App';
   static const String brandPrefix = 'COA';
 
+  // Ownership / Copyright.
+  //
+  // PUBLIC-FACING UI uses [publicCreditLine] only — the author's name is kept
+  // inside the codebase (NOTICE, README, file headers), never on app pages.
+  static const String copyrightYear = '2026';
+  static const String authorName = 'Godfrey Moses Kalambo';
+  static const String companyName = 'Carpso Solutions';
+  static const String companyCity = 'Lusaka, Zambia';
+  static const String publicCreditLine =
+      'Powered by $companyName';
+  static const String copyrightLine =
+      '\u00a9 $copyrightYear $authorName \u00b7 $companyName \u00b7 $companyCity';
+
   /// Bundled brand logo (also the default poster mark when media has no art).
   static const String logoAsset = 'assets/app_logo.png';
   static const String defaultCountry = 'Zambia';

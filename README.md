@@ -4,6 +4,9 @@ A comprehensive church management and community platform built with Flutter, con
 
 **v1.0.0+405 - 1.0.0 | Flutter 3.35.1 | 0 errors, 0 warnings | 603 pass / 1 skipped | December 2026**
 
+> © 2026 Godfrey Moses Kalambo · Carpso Solutions · Lusaka, Zambia. All rights reserved — see [NOTICE](NOTICE).
+> Public-facing app UI shows only "Powered by Carpso Solutions".
+
 ## Features
 
 - **Auth & Profiles** — Email/Google authentication with role-based access (member, admin, pastor, bishop, superadmin). Android SHA-1/256 fingerprint registered; web OAuth authorized origins configured; Supabase site_url → https://churchonapp.com. **Trust & Identity (KYC)** — AES-256 encrypted ID + selfie upload (works on mobile AND web), admin verification workflow

@@ -83,6 +83,15 @@
 - How it is paid: in-app mobile money (Lenco) from the card - full amount or 2 installments (50% now) - tagged `onboarding_fee` on the server-created `coa_payments` row. `sync_church_onboarding_fee()` sums the tagged payments, keeps `onboarding_balance_due` up to date and flips `churches.onboarding_fee_paid` automatically once the total covers the (K500-floored) fee; COA can still approve manually.
 - The monthly plan is chosen AFTER onboarding (`Choose Your Plan` → Silver free / Gold / Platinum), so the one-time setup fee and the recurring plan stay separate.
 
+**Onboarding fee = one month of GOLD (not Platinum), prompt not mandate (migration `20261312`, applied live)**
+- The fee now unlocks **Gold for 30 days** (`onboarding_gold_granted_at`, granted exactly once) instead of the old COA-approval path that set `plan='platinum'` + a Platinum promotion + 1080p streaming. Platinum's 3,000 min/week at 1080p can generate a Cloudflare Stream delivery bill far larger than the one-time K500; the top tier is now only ever granted by a paid plan.
+- `expire_church_trials()` also downgrades a lapsed paid plan back to **Silver** after the 7-day grace, and `Tenant.effectivePlan` mirrors that on the client (an expired Gold church no longer keeps Gold limits forever).
+- The Home prompt is no longer a block: it renders during the trial AND after it for the owner tier (members, non-owner leaders and bookshops never see it). Copy says "not mandatory" and explains that without it the church stays on free Silver with the trial streaming minutes.
+
+**Branding**
+- Public app pages show only "Powered by Carpso Solutions"; the full author/company/location stamp lives in `NOTICE`, the README header, `web/index.html` and `AppConstants`.
+- 26 mojibake sequences (`â€”`, `ΓÇö`, `â€¢`, `â€¦`, `â†’`, `â€™`, `Â·`) across 9 files were repaired to their real characters (the deliberate mojibake DETECTION in `bible_service.dart` was left untouched).
+
 **Verification**
 - `flutter analyze lib`: 0 issues. Full suite: 603 pass / 1 skipped / 0 fail.
 - `ai-health-probe` cron observed writing `workers-ai:ok` rows every 5 minutes; `?health=ai` returns the provider snapshot and an anonymous `?probe=1` returns 401 as designed.
