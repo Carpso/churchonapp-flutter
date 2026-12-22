@@ -32,10 +32,18 @@ class _EventSchedulerScreenState extends ConsumerState<EventSchedulerScreen> {
   @override
   void initState() {
     super.initState();
+    // Only OTHER churches can participate: the host church is already the
+    // event's tenant and used to appear in its own "participating" picker.
+    final myTenantId = ref.read(currentTenantProvider)?.id;
     _churchesFuture = Supabase.instance.client
         .from('churches')
-        .select('id, name')
-        .then((data) => List<Map<String, dynamic>>.from(data))
+        .select('id, name, tenant_id')
+        .then((data) => List<Map<String, dynamic>>.from(data)
+            .where((c) =>
+                myTenantId == null ||
+                (c['tenant_id']?.toString() != myTenantId &&
+                    c['id']?.toString() != myTenantId))
+            .toList())
         .catchError((_) => <Map<String, dynamic>>[]);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       ref.read(eventPassServiceProvider);
@@ -184,24 +192,41 @@ class _EventSchedulerScreenState extends ConsumerState<EventSchedulerScreen> {
                     "location": _locationController.text,
                     "price": double.tryParse(_priceController.text) ?? 0.0,
                     "tenant_id": tenant?.id,
+                    // A conference with linked churches IS an interchurch
+                    // event: without this flag it never showed up under the
+                    // Interchurch filter nor got the badge on its details.
+                    "is_inter_tenant": _selectedChurchIds.isNotEmpty,
                     "organizer_momo_phone": _momoPhoneController.text.trim().isEmpty ? null : _momoPhoneController.text.trim(),
                   });
 
                   final eventId = eventResponse['id'];
+                  var linkFailed = false;
                   if (eventId != null && _selectedChurchIds.isNotEmpty) {
-                    final participatingChurchesInserts = _selectedChurchIds.map((churchId) => {
-                      "event_id": eventId,
-                      "church_id": churchId,
-                    }).toList();
-                    await Supabase.instance.client
-                        .from('event_participating_churches')
-                        .insert(participatingChurchesInserts);
+                    // Best effort: the event already exists, so a linking
+                    // failure must not be reported as "event failed".
+                    try {
+                      final participatingChurchesInserts = _selectedChurchIds.map((churchId) => {
+                        "event_id": eventId,
+                        "church_id": churchId,
+                      }).toList();
+                      await Supabase.instance.client
+                          .from('event_participating_churches')
+                          .insert(participatingChurchesInserts);
+                    } catch (linkErr) {
+                      debugPrint('Linking participating churches failed: $linkErr');
+                      linkFailed = true;
+                    }
                   }
 
                   if (context.mounted) {
                     Navigator.pop(context);
                     ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text("Event Scheduled & Synced with Global Hub!"), backgroundColor: Colors.green),
+                      SnackBar(
+                        content: Text(linkFailed
+                            ? "Event published, but linking the participating churches failed. You can retry from the event."
+                            : "Event Scheduled & Synced with Global Hub!"),
+                        backgroundColor: linkFailed ? Colors.orange : Colors.green,
+                      ),
                     );
                   }
                 } catch (e) {

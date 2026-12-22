@@ -316,10 +316,13 @@ class NewsService {
     // NOTE: no `.order()` on the realtime stream — server-side ordering on
     // realtime channels caused refresh loops + a blank/white home section
     // (same root cause as chat/social). Sort + cap client-side instead.
+    //
+    // Also no `.limit()`: the realtime snapshot returns an ARBITRARY subset
+    // when limited, so the newest article could be missing from the first
+    // page. The table is small; take(10) after sorting is the cap.
     return _client
         .from('kingdom_news')
         .stream(primaryKey: ['id'])
-        .limit(10)
         .map((data) {
       final list = data.map((map) => NewsArticle.fromSupabase(map)).toList()
         ..sort((a, b) => b.pubDate.compareTo(a.pubDate));

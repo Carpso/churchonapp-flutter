@@ -32,6 +32,7 @@ class _OrganizationBranchesScreenState
   String? _selectedOrgId;
   bool _loading = true;
   bool _busy = false;
+  Object? _error;
 
   @override
   void initState() {
@@ -40,7 +41,10 @@ class _OrganizationBranchesScreenState
   }
 
   Future<void> _load() async {
-    setState(() => _loading = true);
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
     try {
       final orgs = await _client
           .from('organizations')
@@ -48,7 +52,9 @@ class _OrganizationBranchesScreenState
           .order('name');
       _orgs = List<Map<String, dynamic>>.from(orgs as List);
 
-      if (_orgs.isNotEmpty && _selectedOrgId == null) {
+      // The previously selected org may have been deleted/renamed away.
+      if (_orgs.isNotEmpty &&
+          !_orgs.any((o) => o['id']?.toString() == _selectedOrgId)) {
         _selectedOrgId = _orgs.first['id']?.toString();
       }
 
@@ -71,7 +77,10 @@ class _OrganizationBranchesScreenState
           .limit(200);
       _unassigned = List<Map<String, dynamic>>.from(unassigned as List);
     } catch (e) {
+      // Never show an empty organisation as if it had no branches: keep the
+      // lists and surface the failure with a retry.
       debugPrint('OrganizationBranches: load failed: $e');
+      if (mounted) setState(() => _error = e);
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -227,6 +236,33 @@ class _OrganizationBranchesScreenState
           : ListView(
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 90),
               children: [
+                if (_error != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: Theme.of(context)
+                            .colorScheme
+                            .errorContainer
+                            .withValues(alpha: 0.35),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(LucideIcons.alertTriangle, size: 18),
+                          const SizedBox(width: 10),
+                          const Expanded(
+                            child: Text(
+                              'Could not load organisations. Check your connection.',
+                              style: TextStyle(fontSize: 12),
+                            ),
+                          ),
+                          TextButton(onPressed: _load, child: const Text('RETRY')),
+                        ],
+                      ),
+                    ),
+                  ),
                 // Organisation selector
                 if (_orgs.isEmpty)
                   const Padding(

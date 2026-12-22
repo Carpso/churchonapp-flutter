@@ -148,11 +148,27 @@ class _EventDetailsScreenState extends ConsumerState<EventDetailsScreen> {
                     const SizedBox(height: 30),
                     // 1. Linked Participating Churches (For interchurch conferences)
                     FutureBuilder<List<Map<String, dynamic>>>(
-                      future: Supabase.instance.client
-                          .from('event_participating_churches')
-                          .select('church_id, churches (name, logo_url)')
-                          .eq('event_id', event['id'])
-                          .then((data) => List<Map<String, dynamic>>.from(data))
+                      // Two plain queries instead of an embedded join: the embed
+                      // depends on PostgREST detecting the FK, and when it did
+                      // not the error was swallowed and participating churches
+                      // silently never showed.
+                      future: () async {
+                        final client = Supabase.instance.client;
+                        final rows = await client
+                            .from('event_participating_churches')
+                            .select('church_id')
+                            .eq('event_id', event['id']);
+                        final ids = (rows as List)
+                            .map((r) => r['church_id']?.toString())
+                            .whereType<String>()
+                            .toList();
+                        if (ids.isEmpty) return <Map<String, dynamic>>[];
+                        final churches = await client
+                            .from('churches')
+                            .select('id, name, logo_url')
+                            .inFilter('id', ids);
+                        return List<Map<String, dynamic>>.from(churches as List);
+                      }()
                           .catchError((_) => <Map<String, dynamic>>[]),
                       builder: (context, snapshot) {
                         if (snapshot.connectionState == ConnectionState.waiting) return const SizedBox.shrink();
@@ -165,10 +181,9 @@ class _EventDetailsScreenState extends ConsumerState<EventDetailsScreen> {
                             const SizedBox(height: 10),
                             Wrap(
                               spacing: 8,
-                              children: list.map((item) {
-                                final ch = item['churches'] as Map<String, dynamic>?;
-                                final name = ch?['name'] ?? 'Partner Church';
-                                final logo = ch?['logo_url'] ?? '';
+                              children: list.map((ch) {
+                                final name = ch['name'] ?? 'Partner Church';
+                                final logo = ch['logo_url'] ?? '';
                                 return Chip(
                                   avatar: logo.toString().isNotEmpty 
                                       ? CircleAvatar(child: AppImage(logo.toString(), width: 24, height: 24, fit: BoxFit.cover))
