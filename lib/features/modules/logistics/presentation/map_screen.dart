@@ -175,7 +175,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
                 church.limits.label,
                 church.plan == TenantPlan.platinum
                     ? 'Platinum priority'
-                    : '${church.limits.maxMembers} member cap',
+                    : '${church.limits.liveStreamMinutesPerWeek} stream min/week',
               ),
               const SizedBox(height: 10),
               _infoRow(

@@ -133,12 +133,12 @@ class SubscriptionManagementScreen extends ConsumerWidget {
               ),
               const SizedBox(height: 20),
               const Text(
-                "Member Tiers",
+                "Member access",
                 style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
               ),
               const SizedBox(height: 4),
               const Text(
-                "Every member starts on Silver for free. Gold and Platinum are premium member tiers unlocked by your church.",
+                "Members never pay a subscription - every member has full access, and the church's plan covers the organisation. The tiers below are the CHURCH's plan (shown here for reference).",
                 style: TextStyle(fontSize: 12),
               ),
               const SizedBox(height: 12),

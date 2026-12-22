@@ -1823,6 +1823,13 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
     } catch (e, stack) {
       debugPrint('TENANT SELECTION ERROR: $e');
       debugPrint("TENANT ERROR: $e\n$stack");
+      // The plan cap trigger blocks joins with a specific message.
+      if (mounted && e.toString().contains('plan_member_cap_reached')) {
+        _toast(
+          "This church has reached its plan's member limit. Ask its leadership to upgrade, or choose another church.",
+          backgroundColor: Colors.orange,
+        );
+      }
     }
   }
 }
