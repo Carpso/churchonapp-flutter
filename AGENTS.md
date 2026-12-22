@@ -2389,3 +2389,11 @@ projects can copy/reuse when they wire Lipila:
   - **REAL BUG (engine categories)**: `_toEngineQuestion` hardcoded `category: engine.QuizCategory.multipleChoice` for EVERY question and dropped `correctIndexes`, so direct-quote, chapter-analysis and speed-round questions were indistinguishable inside the engine (and multi-answer questions lost their answer set there). It now maps from the question's `type`/`style` (`directQuote` / `chapterAnalysis` / `speedRound` / `multipleChoice`) and passes `correctIndexes` for all-that-apply.
   - **Question types**: `QuizQuestion.fromMap` accepts `type` / `question_type` / `style` and normalises `isMultipleAnswer` (see late 8), so the listed types are no longer collapsed to one shape.
   - **Verification**: `flutter analyze lib` 0 issues; 58 quiz tests pass.
+
+- **Session 2026-12-22 (late 10) - Distinct quiz MODE mechanics**:
+  - **Rapid Fire**: NO per-question timer. One GLOBAL 2-minute clock for the whole run (`_rapidFireTotalMs`), +3 s per correct answer (`_rapidFireBonusMs`), 2x points. The clock is recomputed from wall time on every question, and `_nextQuestion` ends the run when it is spent. A "Global clock · Ns left" line shows it.
+  - **Marathon**: the question list is sorted easy -> hard (escalating difficulty) and the per-question window shrinks by 250 ms per question (floor 6 s) - it is now a pace that tightens, not 40 random questions.
+  - **Last Stand (sudden death)**: 3 LIVES (`_lastStandLives`) instead of one mistake ending the run; a wrong answer (or a timeout) costs a heart, and the run ends at zero. Hearts are shown under the question.
+  - **Blitz**: unchanged total-clock rule, but 6 s per question so it is the fastest mode.
+  - **Shared effects**: `_applyCorrect(pts)` / `_applyWrong()` are used by BOTH the single-answer and multi-answer paths (they were duplicated), so the new rules apply everywhere. Mode state (`lives`, global clocks) resets when a question set loads.
+  - **Verification**: `flutter analyze lib` 0 issues; 58 quiz tests pass.

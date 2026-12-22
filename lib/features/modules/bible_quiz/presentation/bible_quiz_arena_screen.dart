@@ -43,13 +43,13 @@ extension QuizStyleX on QuizStyle {
   String get description {
     switch (this) {
       case QuizStyle.rapidFire:
-        return '8s per question · 15 Qs · 2× points';
+        return 'No per-question timer · one 2-min clock · +3s per correct · 2× points';
       case QuizStyle.marathon:
-        return '12s per question · 40 Qs · big streaks';
+        return '40 Qs · difficulty ramps up · timer shrinks · big streaks';
       case QuizStyle.suddenDeath:
-        return '10s per question · 1 mistake ends the run';
+        return '3 lives · a wrong answer costs one · 10s per question';
       case QuizStyle.blitz:
-        return '10s per question · 90s total clock';
+        return '6s per question · 90s total clock';
       case QuizStyle.classic:
         return 'Standard timed rounds';
     }
@@ -64,7 +64,7 @@ extension QuizStyleX on QuizStyle {
       case QuizStyle.suddenDeath:
         return 10;
       case QuizStyle.blitz:
-        return 10;
+        return 6;
       case QuizStyle.classic:
         return 15;
     }
@@ -264,6 +264,18 @@ class _BibleQuizArenaScreenState extends ConsumerState<BibleQuizArenaScreen>
   int? _blitzStartedAt;
   bool _suddenDeathOut = false;
   static const int _blitzTotalMs = 90 * 1000;
+
+  // ── Mode-specific mechanics ──────────────────────────────────────────────
+  /// Rapid Fire runs on ONE global clock (no per-question reset) and every
+  /// correct answer buys extra time.
+  int? _rapidFireStartedAt;
+  int _rapidFireBonusMs = 0;
+  static const int _rapidFireTotalMs = 120 * 1000;
+  static const int _rapidFireTimeBonusMs = 3000;
+
+  /// Last Stand: you get lives instead of a single mistake ending the run.
+  int _lives = 0;
+  static const int _lastStandLives = 3;
 
   @override
   void initState() {
@@ -587,11 +599,26 @@ class _BibleQuizArenaScreenState extends ConsumerState<BibleQuizArenaScreen>
 
     setState(() {
       final seenIds = <String>{};
-      _questions = questionsToUse.where((q) => seenIds.add(q.id)).map(_shuffleQuestionOptions).toList();
+      final deduped = questionsToUse.where((q) => seenIds.add(q.id)).toList();
+      // Marathon: escalate the difficulty across the run (easy -> hard) so the
+      // long format actually feels like a marathon instead of 40 random Qs.
+      if (widget.style == QuizStyle.marathon) {
+        const rank = {'easy': 0, 'medium': 1, 'hard': 2};
+        deduped.sort((a, b) =>
+            (rank[a.difficulty.toLowerCase()] ?? 1)
+                .compareTo(rank[b.difficulty.toLowerCase()] ?? 1));
+      }
+      _questions = deduped.map(_shuffleQuestionOptions).toList();
       if (_questions.isEmpty) {
         _loadingError = true;
         return;
       }
+      // Last Stand starts with lives; every other mode keeps the old rules.
+      _lives = widget.style == QuizStyle.suddenDeath ? _lastStandLives : 0;
+      _rapidFireStartedAt = null;
+      _rapidFireBonusMs = 0;
+      _blitzStartedAt = null;
+      _suddenDeathOut = false;
       _answers.clear();
       _responseTimesMs.clear();
       _questionCorrect
@@ -671,7 +698,8 @@ class _BibleQuizArenaScreenState extends ConsumerState<BibleQuizArenaScreen>
 
   void _startTimer() {
     _timerMs = _effectiveTimePerQuestionSec * 1000;
-    // Blitz: cap the per-question timer at the remaining total clock.
+
+    // Blitz: per-question window capped by the remaining 90s total clock.
     if (widget.style == QuizStyle.blitz) {
       _blitzStartedAt ??= DateTime.now().millisecondsSinceEpoch;
       final remaining = _blitzTotalMs -
@@ -681,6 +709,21 @@ class _BibleQuizArenaScreenState extends ConsumerState<BibleQuizArenaScreen>
       } else {
         _timerMs = _timerMs > remaining ? remaining : _timerMs;
       }
+    }
+
+    // Rapid Fire: NO per-question timer. One global clock for the whole run
+    // (+3s per correct answer), so answering fast is what keeps you alive.
+    if (widget.style == QuizStyle.rapidFire) {
+      _rapidFireStartedAt ??= DateTime.now().millisecondsSinceEpoch;
+      final elapsed = DateTime.now().millisecondsSinceEpoch - _rapidFireStartedAt!;
+      final remaining = _rapidFireTotalMs + _rapidFireBonusMs - elapsed;
+      _timerMs = remaining <= 0 ? 0 : remaining;
+    }
+
+    // Marathon: the pace escalates - the window shrinks as the run goes on.
+    if (widget.style == QuizStyle.marathon && _timerMs > 6000) {
+      final shrunk = _timerMs - (_currentIndex * 250);
+      _timerMs = shrunk < 6000 ? 6000 : shrunk;
     }
     _startTime = DateTime.now().millisecondsSinceEpoch;
     _timer = Timer.periodic(Duration(milliseconds: _timerIntervalMs), (t) {
@@ -704,6 +747,28 @@ class _BibleQuizArenaScreenState extends ConsumerState<BibleQuizArenaScreen>
       return;
     }
     _submitAnswer(-1); // -1 means skipped
+  }
+
+  /// Correct-answer effects shared by BOTH answer paths (single + multi).
+  void _applyCorrect(int pts) {
+    _score += pts;
+    _streak++;
+    if (_streak > _bestStreak) _bestStreak = _streak;
+    if (_streak >= 3) _score += widget.style.streakBonus;
+    // Rapid Fire: a correct answer buys more time on the global clock.
+    if (widget.style == QuizStyle.rapidFire) {
+      _rapidFireBonusMs += _rapidFireTimeBonusMs;
+    }
+  }
+
+  /// Wrong-answer effects. Last Stand spends a LIFE (the run ends only at
+  /// zero); the other modes just reset the streak.
+  void _applyWrong() {
+    _streak = 0;
+    if (widget.style == QuizStyle.suddenDeath) {
+      _lives--;
+      if (_lives <= 0) _suddenDeathOut = true;
+    }
   }
 
   void _selectAnswer(int idx) {
@@ -759,15 +824,9 @@ class _BibleQuizArenaScreenState extends ConsumerState<BibleQuizArenaScreen>
         int pts = _questions[_currentIndex].points;
         pts *= widget.style.pointsMultiplier;
         if (_doubleUsed) pts *= 2;
-        _score += pts;
-        _streak++;
-        if (_streak > _bestStreak) _bestStreak = _streak;
-        if (_streak >= 3) _score += widget.style.streakBonus;
+        _applyCorrect(pts);
       } else {
-        _streak = 0;
-        if (widget.style == QuizStyle.suddenDeath) {
-          _suddenDeathOut = true;
-        }
+        _applyWrong();
       }
 
       _eliminatedOptions.clear();
@@ -843,15 +902,9 @@ class _BibleQuizArenaScreenState extends ConsumerState<BibleQuizArenaScreen>
           int pts = _questions[_currentIndex].points;
           pts *= widget.style.pointsMultiplier;
           if (_doubleUsed) pts *= 2;
-          _score += pts;
-          _streak++;
-          if (_streak > _bestStreak) _bestStreak = _streak;
-          if (_streak >= 3) _score += widget.style.streakBonus;
+          _applyCorrect(pts);
         } else {
-          _streak = 0;
-          if (widget.style == QuizStyle.suddenDeath) {
-            _suddenDeathOut = true;
-          }
+          _applyWrong();
         }
 
         _eliminatedOptions.clear();
@@ -904,6 +957,14 @@ class _BibleQuizArenaScreenState extends ConsumerState<BibleQuizArenaScreen>
     if (widget.style == QuizStyle.blitz && _blitzStartedAt != null) {
       final elapsed = DateTime.now().millisecondsSinceEpoch - _blitzStartedAt!;
       if (elapsed >= _blitzTotalMs) {
+        setState(() => _phase = GamePhase.finished);
+        return;
+      }
+    }
+    // Rapid Fire: one global clock for the whole run.
+    if (widget.style == QuizStyle.rapidFire && _rapidFireStartedAt != null) {
+      final elapsed = DateTime.now().millisecondsSinceEpoch - _rapidFireStartedAt!;
+      if (elapsed >= _rapidFireTotalMs + _rapidFireBonusMs) {
         setState(() => _phase = GamePhase.finished);
         return;
       }
@@ -1731,6 +1792,37 @@ try {
                               'Select all that apply · ${_selectedAnswers.length} selected',
                               style: const TextStyle(
                                 color: Colors.amber,
+                                fontSize: 12,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                        // Last Stand: hearts left (the run ends at zero).
+                        if (widget.style == QuizStyle.suddenDeath)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 8),
+                            child: Text(
+                              List.filled(
+                                _lives.clamp(0, _lastStandLives),
+                                '\u2764',
+                              ).join(' ') + (_lives <= 0 ? '  OUT' : ''),
+                              style: TextStyle(
+                                color: _lives > 1
+                                    ? Colors.redAccent
+                                    : Colors.orangeAccent,
+                                fontSize: 16,
+                                letterSpacing: 2,
+                              ),
+                            ),
+                          ),
+                        // Rapid Fire: the one global clock.
+                        if (widget.style == QuizStyle.rapidFire)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 8),
+                            child: Text(
+                              'Global clock · ${(_timerMs / 1000).ceil()}s left · +3s per correct',
+                              style: const TextStyle(
+                                color: Colors.orangeAccent,
                                 fontSize: 12,
                                 fontWeight: FontWeight.bold,
                               ),
