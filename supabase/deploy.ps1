@@ -443,7 +443,8 @@ $migrations = @(
   "20261306_chat_reports.sql",
   "20261307_stream_saves.sql",
   "20261308_communities_ministries_marketplace_hardening.sql",
-  "20261309_ai_health_and_member_sync.sql"
+  "20261309_ai_health_and_member_sync.sql",
+  "20261310_church_registration_flow.sql"
 )
 
 

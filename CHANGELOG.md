@@ -65,9 +65,18 @@
 - Audio-only / not-ready video sources no longer lay a zero-size child inside `FittedBox` (layout assertion) — they render the audio stage.
 - Share is awaited and guarded; save and comment failures now tell the user instead of failing silently.
 
+**Church registration flow (migration `20261310`, applied live)**
+- `register_church(p_name, p_address, p_country, p_lat, p_lng, p_phone, p_role)` is ONE SECURITY DEFINER transaction: tenant + church row (slug, trial), the creator's role (**pastor by default**, bishop when chosen), the **APPROVED `role_assignments` row** that keeps it, and an organisation for a bishop (reused or created and linked).
+- Root cause it fixes: the creator's `role_assignments` insert was RLS-gated on already being pastor/bishop, so it silently failed; profile role derivation then demoted the founder to `member`. Verified live inside rolled-back transactions for both the pastor and bishop paths.
+- Duplicate names are checked case-insensitively inside the same transaction (`church_name_taken`), instead of a racy client pre-check.
+- The sign-in round trip now returns to the form: `/login` (and `/two-factor-verify`) honour `?redirect=` via the new `authRedirectTarget()` helper instead of a hardcoded `/`.
+- The registration draft is PERSISTED (SharedPreferences) as well as in memory, so a Google OAuth page reload on web no longer wipes the form.
+- A user with no church no longer inherits this device's previously selected church: the local selection is only written into a profile when it was an explicit choice in this session, otherwise it is cleared and they pick their church.
+
 **Verification**
 - `flutter analyze lib`: 0 issues. Full suite: 603 pass / 1 skipped / 0 fail.
 - `ai-health-probe` cron observed writing `workers-ai:ok` rows every 5 minutes; `?health=ai` returns the provider snapshot and an anonymous `?probe=1` returns 401 as designed.
+- `register_church` exercised live for both roles inside rolled-back transactions (approved pastor assignment; bishop organisation created + linked), with the DB verified unchanged afterwards.
 - No APK/AAB built; web not redeployed (no release requested).
 
 ## Unreleased - 2026-12-21 (streaming plans & capabilities, clips, engagement, moderation, product analytics, session resilience)

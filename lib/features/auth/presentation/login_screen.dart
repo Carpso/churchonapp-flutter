@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import '../../../core/providers/auth_provider.dart';
+import '../../../core/routes/auth_redirect.dart';
 import '../../../core/widgets/app_feedback.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/responsive.dart';
@@ -75,16 +76,18 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           status: AppStatus.error,
         );
       } else if (mounted && authState.requires2FA) {
-        context.go('/two-factor-verify');
+        context.go(withAuthRedirect(context, '/two-factor-verify'));
       } else if (mounted && authState.requiresMfaSetup) {
-        context.go('/two-factor-setup');
+        context.go(withAuthRedirect(context, '/two-factor-setup'));
       } else if (mounted && authState.user != null) {
         showAppSnackBar(
           context,
           "Signed in successfully!",
           status: AppStatus.success,
         );
-        context.go('/');
+        // Honour ?redirect= (e.g. a visitor who was registering a church),
+        // never a blind '/' that drops them into a church home or the picker.
+        context.go(authRedirectTarget(context));
       }
     } catch (e) {
       if (mounted) {

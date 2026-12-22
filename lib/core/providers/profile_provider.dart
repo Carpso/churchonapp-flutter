@@ -379,18 +379,31 @@ class ProfileNotifier extends Notifier<AsyncValue<UserProfile?>> {
             }
           }
         } else if (selectedTenant != null && dbTenantId != selectedTenant.id) {
-          try {
-            await _client
-                .from('profiles')
-                .update({
-                  'tenant_id': selectedTenant.id,
-                  'organization_id': selectedTenant.organizationId,
-                })
-                .eq('id', userId);
-            profileData['tenant_id'] = selectedTenant.id;
-            profileData['organization_id'] = selectedTenant.organizationId;
-          } catch (e) {
-            debugPrint('Error updating profile tenant_id in sync: $e');
+          // The profile belongs to NO church while this device has a stored
+          // selection. That selection was RESTORED by loadTenant(), not made
+          // by this user - writing it into the profile silently dropped a
+          // brand-new member into a church they never chose (and hid the
+          // "choose your church" step). Only an explicit, in-session choice
+          // may be persisted; otherwise the stale restore is cleared.
+          final isExplicit =
+              ref.read(currentTenantProvider.notifier).isExplicitSwitchFresh;
+          if (!isExplicit) {
+            await ref.read(currentTenantProvider.notifier).setTenant(null);
+            profileData['tenant_id'] = null;
+          } else {
+            try {
+              await _client
+                  .from('profiles')
+                  .update({
+                    'tenant_id': selectedTenant.id,
+                    'organization_id': selectedTenant.organizationId,
+                  })
+                  .eq('id', userId);
+              profileData['tenant_id'] = selectedTenant.id;
+              profileData['organization_id'] = selectedTenant.organizationId;
+            } catch (e) {
+              debugPrint('Error updating profile tenant_id in sync: $e');
+            }
           }
         }
 

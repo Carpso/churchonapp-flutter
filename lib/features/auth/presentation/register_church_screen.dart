@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'dart:convert';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:go_router/go_router.dart';
 import 'package:geolocator/geolocator.dart';
@@ -42,9 +44,13 @@ class RegisterChurchScreen extends ConsumerStatefulWidget {
 ///
 /// The website lets anyone open the registration form, but a church is created
 /// under an ACCOUNT. When an anonymous visitor submits, we send them to
-/// /login or /signup with `redirect=/register-church`; this in-memory draft
-/// restores their entries when the route is rebuilt afterwards.
+/// /login or /signup with `redirect=/register-church`; the draft restores their
+/// entries when the route is rebuilt afterwards.
+///
+/// PERSISTED, not just in-memory: an OAuth sign-in (Google) does a full page
+/// reload on web, which wipes static fields and lost the whole form.
 class _RegisterDraft {
+  static const _key = 'church_register_draft';
   static String? name;
   static String? address;
   static String? treasurerPhone;
@@ -56,7 +62,68 @@ class _RegisterDraft {
   static bool get hasData =>
       (name != null && name!.isNotEmpty) || (address != null && address!.isNotEmpty);
 
-  static void clear() {
+  static Map<String, dynamic> get _asMap => {
+        'name': name,
+        'address': address,
+        'treasurerPhone': treasurerPhone,
+        'role': role,
+        'country': country,
+        'lat': lat,
+        'lng': lng,
+      };
+
+  static void capture({
+    required String name,
+    required String address,
+    required String treasurerPhone,
+    required String role,
+    required String country,
+    double? lat,
+    double? lng,
+  }) {
+    _RegisterDraft.name = name;
+    _RegisterDraft.address = address;
+    _RegisterDraft.treasurerPhone = treasurerPhone;
+    _RegisterDraft.role = role;
+    _RegisterDraft.country = country;
+    _RegisterDraft.lat = lat;
+    _RegisterDraft.lng = lng;
+  }
+
+  /// Survives a web reload (OAuth round trip).
+  static Future<void> persist() async {
+    if (!hasData) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_key, jsonEncode(_asMap));
+    } catch (_) {
+      // Best effort - the in-memory draft still works on mobile.
+    }
+  }
+
+  /// Restores a persisted draft into the static fields (once).
+  static Future<bool> restore() async {
+    if (hasData) return true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_key);
+      if (raw == null || raw.isEmpty) return false;
+      final map = jsonDecode(raw);
+      if (map is! Map) return false;
+      name = map['name']?.toString();
+      address = map['address']?.toString();
+      treasurerPhone = map['treasurerPhone']?.toString();
+      role = map['role']?.toString();
+      country = map['country']?.toString();
+      lat = (map['lat'] as num?)?.toDouble();
+      lng = (map['lng'] as num?)?.toDouble();
+      return hasData;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<void> clear() async {
     name = null;
     address = null;
     treasurerPhone = null;
@@ -64,6 +131,12 @@ class _RegisterDraft {
     country = null;
     lat = null;
     lng = null;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_key);
+    } catch (_) {
+      // nothing to clean up
+    }
   }
 }
 
@@ -92,19 +165,34 @@ class _RegisterChurchScreenState extends ConsumerState<RegisterChurchScreen> {
     }
     _lat = widget.initialLat;
     _lng = widget.initialLng;
-    // Restore a draft saved before the sign-in redirect (website visitors).
-    if (_RegisterDraft.hasData) {
-      if (_nameController.text.isEmpty) _nameController.text = _RegisterDraft.name ?? '';
-      if (_locationController.text.isEmpty) {
-        _locationController.text = _RegisterDraft.address ?? '';
-      }
-      _treasurerPhoneController.text = _RegisterDraft.treasurerPhone ?? '';
-      _selectedRole = _RegisterDraft.role ?? _selectedRole;
-      _detectedCountry = _RegisterDraft.country ?? _detectedCountry;
-      _lat ??= _RegisterDraft.lat;
-      _lng ??= _RegisterDraft.lng;
+    _restoreDraftThenDetect();
+  }
+
+  /// Restores the draft (in-memory, or the PERSISTED one after a web OAuth
+  /// reload) before detecting the location, so a restored pin is never
+  /// overwritten by the device position.
+  Future<void> _restoreDraftThenDetect() async {
+    if (!_RegisterDraft.hasData) {
+      await _RegisterDraft.restore();
     }
-    _detectLocation();
+    if (mounted && _RegisterDraft.hasData) {
+      setState(() {
+        if (_nameController.text.isEmpty) {
+          _nameController.text = _RegisterDraft.name ?? '';
+        }
+        if (_locationController.text.isEmpty) {
+          _locationController.text = _RegisterDraft.address ?? '';
+        }
+        if ((_RegisterDraft.treasurerPhone ?? '').isNotEmpty) {
+          _treasurerPhoneController.text = _RegisterDraft.treasurerPhone!;
+        }
+        _selectedRole = _RegisterDraft.role ?? _selectedRole;
+        _detectedCountry = _RegisterDraft.country ?? _detectedCountry;
+        _lat ??= _RegisterDraft.lat;
+        _lng ??= _RegisterDraft.lng;
+      });
+    }
+    await _detectLocation();
   }
 
   Future<void> _detectLocation() async {
@@ -202,13 +290,17 @@ class _RegisterChurchScreenState extends ConsumerState<RegisterChurchScreen> {
     // registration was never created. Ask for auth FIRST and come back here.
     final signedInUser = ref.read(authProvider).user;
     if (signedInUser == null) {
-      _RegisterDraft.name = _nameController.text.trim();
-      _RegisterDraft.address = _locationController.text.trim();
-      _RegisterDraft.treasurerPhone = _treasurerPhoneController.text.trim();
-      _RegisterDraft.role = _selectedRole;
-      _RegisterDraft.country = _detectedCountry;
-      _RegisterDraft.lat = _lat;
-      _RegisterDraft.lng = _lng;
+      _RegisterDraft.capture(
+        name: _nameController.text.trim(),
+        address: _locationController.text.trim(),
+        treasurerPhone: _treasurerPhoneController.text.trim(),
+        role: _selectedRole,
+        country: _detectedCountry,
+        lat: _lat,
+        lng: _lng,
+      );
+      // Also persist: a Google sign-in reloads the page on web.
+      await _RegisterDraft.persist();
       await _showSignInRequiredDialog();
       return;
     }
@@ -216,95 +308,26 @@ class _RegisterChurchScreenState extends ConsumerState<RegisterChurchScreen> {
     setState(() => _loading = true);
     try {
       final user = signedInUser;
-      final slug = _nameController.text.toLowerCase().replaceAll(' ', '-').replaceAll(RegExp(r'[^a-z0-9-]'), '');
       final client = Supabase.instance.client;
 
-      // Check for duplicate church name. `.limit(1)` (not maybeSingle): a name
-      // shared by several churches made maybeSingle THROW, which surfaced as
-      // the generic "Something went wrong" instead of the real dialog.
-      final existing = await client
-          .from('tenants')
-          .select('id')
-          .ilike('name', _nameController.text.trim())
-          .limit(1);
-      if ((existing as List).isNotEmpty) {
-        if (mounted) {
-          showDialog(
-            context: context,
-            barrierDismissible: false,
-            builder: (ctx) => AlertDialog(
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-              title: const Icon(Icons.warning, color: Colors.orange, size: 40),
-              content: const Text("This church is already registered"),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.of(ctx).pop(),
-                  child: const Text("Cancel"),
-                ),
-                ElevatedButton(
-                  onPressed: () {
-                    Navigator.of(ctx).pop();
-                    // Sign in to the existing church instead of blocking.
-                    // (This used to push a NAMED route that does not exist.)
-                    if (mounted) {
-                      context.push('/login?redirect=${Uri.encodeComponent('/register-church')}');
-                    }
-                  },
-                  child: const Text("Login"),
-                ),
-              ],
-            ),
-          );
-        }
-        return;
-      }
-
-      final tenantRes = await client.from('tenants').insert({
-        'name': _nameController.text.trim(),
-        'type': 'church',
-        'country': _detectedCountry,
-      }).select('id').single();
-      final tenantId = tenantRes['id'] as String;
-
-      await client.from('churches').insert({
-        'id': tenantId,
-        'name': _nameController.text.trim(),
-        'address': _locationController.text.trim(),
-        'country': _detectedCountry,
-        'latitude': _lat,
-        'longitude': _lng,
-        'contact_phone': _treasurerPhoneController.text.trim(),
-        'treasurer_phone': _treasurerPhoneController.text.trim(),
-        'slug': slug,
-        'tenant_id': tenantId,
-        'is_verified': false,
-        'subscription_ends_at': DateTime.now()
-            .add(Duration(days: widgetRemoteConfig(ref).trialDurationDays))
-            .toIso8601String(),
+      // ONE server transaction: tenant + church + creator role + the approved
+      // role assignment (and an organisation for a bishop). The old client
+      // sequence wrote the profile role, which the server's per-tenant role
+      // derivation then reset to 'member' because its role_assignments insert
+      // was RLS-denied for a brand-new account.
+      final res = await client.rpc('register_church', params: {
+        'p_name': _nameController.text.trim(),
+        'p_address': _locationController.text.trim(),
+        'p_country': _detectedCountry,
+        'p_lat': _lat,
+        'p_lng': _lng,
+        'p_phone': _treasurerPhoneController.text.trim(),
+        'p_role': _selectedRole,
       });
-
-      await client.from('profiles').update({
-        'tenant_id': tenantId,
-        'role': _selectedRole,
-      }).eq('id', user.id);
-
-      // Record the role assignment BEFORE the tenant is activated: setTenant()
-      // re-derives the profile role from role_assignments (pastor in Tenant A
-      // is not automatically pastor in Tenant B), so an approved assignment
-      // must exist first — otherwise the fresh pastor/bishop role would be
-      // wiped back to 'member' and the role_assignments insert (RLS-gated on
-      // the caller already being a pastor/bishop) would fail afterwards.
-      try {
-        await client.from('role_assignments').insert({
-          'user_id': user.id,
-          'role_name': _selectedRole,
-          'tenant_id': tenantId,
-          'assigned_by': user.id,
-          'status': 'approved',
-          'created_at': DateTime.now().toIso8601String(),
-        });
-      } catch (e) {
-        debugPrint('Role assignment audit insert failed: $e');
+      final data = res is Map ? Map<String, dynamic>.from(res) : <String, dynamic>{};
+      final tenantId = data['tenant_id']?.toString();
+      if (tenantId == null || tenantId.isEmpty) {
+        throw Exception('Registration could not be completed. Please try again.');
       }
 
       // Make the new church the user's active tenant so the app switches
@@ -336,8 +359,22 @@ class _RegisterChurchScreenState extends ConsumerState<RegisterChurchScreen> {
       }
 
       if (mounted) {
-        _RegisterDraft.clear();
+        await _RegisterDraft.clear();
         _showSuccessDialog(inviteCode: inviteCode);
+      }
+    } on PostgrestException catch (e) {
+      if (!mounted) return;
+      final msg = e.message.toLowerCase();
+      if (msg.contains('church_name_taken')) {
+        await _showNameTakenDialog();
+      } else if (msg.contains('sign_in_required')) {
+        await _showSignInRequiredDialog();
+      } else if (msg.contains('church_name_too_short')) {
+        showAppSnackBar(context, 'Please enter the full church name.',
+            status: AppStatus.warning);
+      } else {
+        showAppSnackBar(context, AppErrorView.friendlyMessage(e),
+            status: AppStatus.error);
       }
     } catch (e) {
       if (mounted) {
@@ -349,6 +386,48 @@ class _RegisterChurchScreenState extends ConsumerState<RegisterChurchScreen> {
       }
     } finally {
       if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  /// The name is already in the directory: never pretend it registered, and
+  /// never send the visitor to "log in to that church" (you cannot log in to a
+  /// church - you choose one).
+  Future<void> _showNameTakenDialog() async {
+    final signedIn = ref.read(authProvider).user != null;
+    final action = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Icon(Icons.info_outline, color: Colors.orange, size: 40),
+        content: const Text(
+            'A church with this name is already on Church On App.\n\n'
+            'Use a different name, or open it from the church list if it is yours.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop('rename'),
+            child: const Text('USE ANOTHER NAME'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop('open'),
+            child: Text(signedIn ? 'MY CHURCHES' : 'SIGN IN'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || action == null) return;
+    if (action == 'rename') {
+      _nameController.selection = TextSelection(
+        baseOffset: 0,
+        extentOffset: _nameController.text.length,
+      );
+      return;
+    }
+    // The tenant picker is the one place that decides which church you are in.
+    const target = '/select-church';
+    if (signedIn) {
+      context.go(target);
+    } else {
+      context.push('/login?redirect=${Uri.encodeComponent(target)}');
     }
   }
 

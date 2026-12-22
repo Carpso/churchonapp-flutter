@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:go_router/go_router.dart';
 import '../../../core/providers/auth_provider.dart';
+import '../../../core/routes/auth_redirect.dart';
 
 class TwoFactorVerifyScreen extends ConsumerStatefulWidget {
   const TwoFactorVerifyScreen({super.key});
@@ -51,7 +52,8 @@ class _TwoFactorVerifyScreenState extends ConsumerState<TwoFactorVerifyScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text("Verification successful!"), backgroundColor: Colors.green),
       );
-      context.go('/');
+      // Return to whatever the visitor was doing before signing in.
+      context.go(authRedirectTarget(context));
     } else {
       final authState = ref.read(authProvider);
       setState(() {
