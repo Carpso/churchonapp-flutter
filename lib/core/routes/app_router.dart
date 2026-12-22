@@ -19,6 +19,7 @@ import 'package:church_on_app/features/auth/presentation/splash_screen.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:church_on_app/features/home/presentation/home_screen.dart';
 import 'package:church_on_app/features/home/presentation/sermon_library_screen.dart';
+import 'package:church_on_app/features/home/presentation/post_sermon_screen.dart';
 import 'package:church_on_app/features/home/presentation/sermon_by_id_screen.dart';
 import 'package:church_on_app/features/transport/presentation/map_navigation_screen.dart';
 import 'package:church_on_app/features/transport/presentation/ride_request_screen.dart';
@@ -843,6 +844,11 @@ final routerProvider = Provider<GoRouter>((ref) {
         // Bible quiz operations console (COA team only; the RPC re-checks).
         if (route == '/quiz-monitor') {
           return user.isEmployee;
+        }
+
+        // Posting a sermon (church leadership).
+        if (route == '/post-sermon') {
+          return user.isLeadershipTeam;
         }
 
         // Church staff scanning (Usher / Admin / Leader)
@@ -1784,6 +1790,10 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/quiz-monitor',
         builder: (context, state) => const QuizOpsMonitorScreen(),
+      ),
+      GoRoute(
+        path: '/post-sermon',
+        builder: (context, state) => const PostSermonScreen(),
       ),
       // Watch a match live as text (no video, no streaming bill). The RPC
       // decides who may watch, so the route itself stays member-level.

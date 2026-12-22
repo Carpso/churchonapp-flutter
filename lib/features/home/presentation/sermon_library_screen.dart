@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:church_on_app/core/widgets/branded_stream_poster.dart';
 import 'package:church_on_app/core/widgets/shimmer_loader.dart';
@@ -14,6 +15,7 @@ import 'package:church_on_app/features/home/data/live_streaming_service.dart';
 import 'package:church_on_app/features/bible/presentation/deep_study_suite_screen.dart';
 import 'package:church_on_app/core/widgets/kael_explain_sheet.dart';
 import 'package:church_on_app/core/providers/tab_selection_provider.dart';
+import 'package:church_on_app/core/providers/profile_provider.dart';
 import 'package:church_on_app/features/media/presentation/transcript_status_chip.dart';
 import 'package:church_on_app/features/modules/live_streaming/data/service_recording_upload.dart';
 
@@ -171,7 +173,23 @@ class _SermonLibraryScreenState extends ConsumerState<SermonLibraryScreen>
           "Sermons",
           style: TextStyle(fontWeight: FontWeight.bold),
         ),
-        actions: const [KaelTabHelpButton(tabIndex: 1)],
+        actions: [
+          // Leaders publish here instead of the Media Manager: the preacher is
+          // taken from their own profile.
+          if (ref.watch(profileProvider).value?.isLeadershipTeam == true)
+            IconButton(
+              tooltip: 'Post a sermon',
+              icon: const Icon(LucideIcons.upload),
+              onPressed: () async {
+                final posted = await context.push('/post-sermon');
+                if (posted == true && mounted) {
+                  _loadSermons();
+                  _loadCategories();
+                }
+              },
+            ),
+          const KaelTabHelpButton(tabIndex: 1),
+        ],
       ),
       body: RefreshIndicator(
         onRefresh: _refresh,
