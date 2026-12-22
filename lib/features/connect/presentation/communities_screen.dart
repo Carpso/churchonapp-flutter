@@ -4,6 +4,8 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons/lucide_icons.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:church_on_app/core/widgets/app_feedback.dart';
 import 'package:church_on_app/core/widgets/app_image.dart';
 import 'package:church_on_app/core/providers/profile_provider.dart';
 import '../data/chat_service.dart';
@@ -24,6 +26,8 @@ class CommunitiesScreen extends ConsumerStatefulWidget {
 class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
   List<Map<String, dynamic>> _churchMembers = [];
   bool _loadingMembers = true;
+  /// Total members of the church (the list above is capped for the DM rail).
+  int _churchMemberTotal = 0;
   Set<String> _onlineIds = {};
   StreamSubscription<Set<String>>? _presenceSub;
 
@@ -43,12 +47,29 @@ class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
   Future<void> _loadMembers() async {
     setState(() => _loadingMembers = true);
     final profile = ref.read(profileProvider).value;
+    final tenantId = profile?.tenantId;
     final members = await ref
         .read(chatServiceProvider)
-        .fetchChurchMembers(limit: 30, tenantId: profile?.tenantId);
+        .fetchChurchMembers(limit: 30, tenantId: tenantId);
+    // The DM rail is capped at 30, so the header stat must come from a real
+    // count query instead of `members.length`.
+    var total = members.length;
+    if (tenantId != null && tenantId.isNotEmpty) {
+      try {
+        final res = await Supabase.instance.client
+            .from('profiles')
+            .select('id')
+            .eq('tenant_id', tenantId)
+            .count(CountOption.exact);
+        total = res.count;
+      } catch (e) {
+        debugPrint('[Communities] member count failed: $e');
+      }
+    }
     if (mounted) {
       setState(() {
         _churchMembers = members;
+        _churchMemberTotal = total;
         _loadingMembers = false;
       });
     }
@@ -368,14 +389,24 @@ class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
       );
       if (ok == true) {
         try {
-          await ref
+          final done = await ref
               .read(communityServiceProvider)
               .deleteCommunity(c['id'].toString());
-        } catch (e) {
-          if (context.mounted) {
-            ScaffoldMessenger.of(
+          if (!done && context.mounted) {
+            showAppSnackBar(
               context,
-            ).showSnackBar(SnackBar(content: Text('Delete failed: $e')));
+              'Could not delete this community. It may already be gone, or you may not have permission.',
+              status: AppStatus.warning,
+            );
+          }
+        } catch (e) {
+          debugPrint('[Communities] delete community failed: $e');
+          if (context.mounted) {
+            showAppSnackBar(
+              context,
+              'Could not delete this community. Please try again.',
+              status: AppStatus.error,
+            );
           }
         }
       }
@@ -412,14 +443,24 @@ class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
       );
       if (ok == true) {
         try {
-          await ref
+          final done = await ref
               .read(communityServiceProvider)
               .deleteGroup(g['id'].toString());
-        } catch (e) {
-          if (context.mounted) {
-            ScaffoldMessenger.of(
+          if (!done && context.mounted) {
+            showAppSnackBar(
               context,
-            ).showSnackBar(SnackBar(content: Text('Delete failed: $e')));
+              'Could not delete this group. It may already be gone, or you may not have permission.',
+              status: AppStatus.warning,
+            );
+          }
+        } catch (e) {
+          debugPrint('[Communities] delete group failed: $e');
+          if (context.mounted) {
+            showAppSnackBar(
+              context,
+              'Could not delete this group. Please try again.',
+              status: AppStatus.error,
+            );
           }
         }
       }
@@ -478,7 +519,7 @@ class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
           const SizedBox(width: 8),
           Expanded(
             child: PremiumHeroStat(
-              value: _churchMembers.length.toString(),
+              value: _churchMemberTotal.toString(),
               label: 'Members',
               icon: LucideIcons.user,
             ),
@@ -870,18 +911,24 @@ class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
     );
   }
 
+  /// Humanises ANY role (`department_leader` → "Department Leader") instead of
+  /// dumping every unknown role as "Church Member".
   String _formatRole(String role) {
-    switch (role) {
-      case 'pastor':
-        return 'Pastor';
-      case 'admin':
-        return 'Admin';
-      case 'leader':
-        return 'Leader';
-      case 'worship':
-        return 'Worship Team';
-      default:
-        return 'Church Member';
-    }
+    final raw = role.trim();
+    if (raw.isEmpty) return 'Church Member';
+    const special = {
+      'worship': 'Worship Team',
+      'praise_team_member': 'Praise Team',
+      'praise_team_leader': 'Praise Team Leader',
+      'coa_employee': 'COA Staff',
+      'super_admin': 'Super Admin',
+    };
+    final known = special[raw.toLowerCase()];
+    if (known != null) return known;
+    return raw
+        .split(RegExp(r'[_\s-]+'))
+        .where((w) => w.isNotEmpty)
+        .map((w) => w[0].toUpperCase() + w.substring(1).toLowerCase())
+        .join(' ');
   }
 }

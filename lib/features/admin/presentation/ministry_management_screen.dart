@@ -3,28 +3,9 @@ import 'package:lucide_icons/lucide_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:church_on_app/core/services/tenant_service.dart';
+import 'package:church_on_app/core/widgets/app_feedback.dart';
 import 'package:church_on_app/core/widgets/kael_explain_sheet.dart';
-
-final ministriesStreamProvider = StreamProvider<List<Map<String, dynamic>>>((ref) {
-  final tenant = ref.watch(currentTenantProvider);
-  if (tenant == null) return const Stream.empty();
-  final client = Supabase.instance.client;
-  return client
-      .from('ministries')
-      .stream(primaryKey: ['id'])
-      .eq('tenant_id', tenant.id)
-      .order('name')
-      .map((data) => List<Map<String, dynamic>>.from(data));
-});
-
-final ministryMembersCountProvider = FutureProvider.family<int, String>((ref, ministryId) async {
-  final client = Supabase.instance.client;
-  final res = await client
-      .from('ministry_members')
-      .select('id')
-      .eq('ministry_id', ministryId);
-  return (res as List).length;
-});
+import 'package:church_on_app/features/connect/data/ministry_providers.dart';
 
 class MinistryManagementScreen extends ConsumerStatefulWidget {
   const MinistryManagementScreen({super.key});
@@ -74,7 +55,11 @@ class _MinistryManagementScreenState extends ConsumerState<MinistryManagementScr
             );
           },
           loading: () => const Center(child: CircularProgressIndicator()),
-          error: (err, _) => Center(child: Text('Error: $err')),
+          error: (err, _) => AppErrorView(
+            message: 'Could not load ministries.',
+            technicalDetail: err.toString(),
+            onRetry: () => ref.invalidate(ministriesStreamProvider),
+          ),
         ),
       ),
       floatingActionButton: FloatingActionButton(
@@ -106,92 +91,142 @@ class _MinistryManagementScreenState extends ConsumerState<MinistryManagementScr
 
   Widget _buildMinistryCard(Map<String, dynamic> ministry, String tenantId) {
     final isActive = ministry['is_active'] != false;
-    final leaderId = ministry['leader_id'] as String?;
+    final leaderId = ministry['leader_id']?.toString();
     final ministryId = ministry['id'].toString();
     final memberCount = ref.watch(ministryMembersCountProvider(ministryId));
+    final leaderAsync = (leaderId == null || leaderId.isEmpty)
+        ? null
+        : ref.watch(ministryLeaderProvider(leaderId));
+    final leaderName = leaderAsync?.value?['full_name']?.toString() ?? 'No leader';
 
-    return FutureBuilder<Map<String, dynamic>?>(
-      future: leaderId != null
-          ? _client.from('profiles').select('full_name').eq('id', leaderId).maybeSingle()
-          : Future.value(null),
-      builder: (context, leaderSnapshot) {
-        final leaderName = leaderSnapshot.data?['full_name']?.toString() ?? 'No leader';
-        return GestureDetector(
-          onTap: () => _showMinistryForm(context, tenantId, ministry),
-          child: Container(
-            margin: const EdgeInsets.only(bottom: 12),
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(20),
-              boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.02), blurRadius: 10)],
+    return GestureDetector(
+      onTap: () => _showMinistryForm(context, tenantId, ministry),
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 12),
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(20),
+          boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.02), blurRadius: 10)],
+        ),
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: isActive ? Colors.amber.withValues(alpha: 0.1) : Colors.grey.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(15),
+              ),
+              child: Icon(LucideIcons.church, color: isActive ? Colors.amber : Colors.grey, size: 24),
             ),
-            child: Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: isActive ? Colors.amber.withValues(alpha: 0.1) : Colors.grey.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(15),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    ministry['name']?.toString() ?? 'Unnamed Ministry',
+                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
                   ),
-                  child: Icon(LucideIcons.church, color: isActive ? Colors.amber : Colors.grey, size: 24),
-                ),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  const SizedBox(height: 4),
+                  Row(
                     children: [
-                      Text(
-                        ministry['name']?.toString() ?? 'Unnamed Ministry',
-                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                      Icon(LucideIcons.user, size: 12, color: Colors.grey[500]),
+                      const SizedBox(width: 4),
+                      Flexible(
+                        child: Text(
+                          leaderName,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: Colors.grey[600], fontSize: 12),
+                        ),
                       ),
-                      const SizedBox(height: 4),
-                      Row(
-                        children: [
-                          Icon(LucideIcons.user, size: 12, color: Colors.grey[500]),
-                          const SizedBox(width: 4),
-                          Text(leaderName, style: TextStyle(color: Colors.grey[600], fontSize: 12)),
-                          const SizedBox(width: 12),
-                          memberCount.when(
-                            data: (count) => Row(
-                              children: [
-                                Icon(LucideIcons.users, size: 12, color: Colors.grey[500]),
-                                const SizedBox(width: 4),
-                                Text('$count', style: TextStyle(color: Colors.grey[600], fontSize: 12)),
-                              ],
-                            ),
-                            loading: () => const SizedBox(width: 16, height: 12),
-                            error: (_, __) => const SizedBox.shrink(),
-                          ),
-                        ],
+                      const SizedBox(width: 12),
+                      memberCount.when(
+                        data: (count) => Row(
+                          children: [
+                            Icon(LucideIcons.users, size: 12, color: Colors.grey[500]),
+                            const SizedBox(width: 4),
+                            Text('$count', style: TextStyle(color: Colors.grey[600], fontSize: 12)),
+                          ],
+                        ),
+                        loading: () => const SizedBox(width: 16, height: 12),
+                        error: (_, __) => const SizedBox.shrink(),
                       ),
                     ],
                   ),
-                ),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                  decoration: BoxDecoration(
-                    color: isActive ? Colors.green.withValues(alpha: 0.1) : Colors.grey.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: Text(
-                    isActive ? 'ACTIVE' : 'INACTIVE',
-                    style: TextStyle(
-                      color: isActive ? Colors.green : Colors.grey,
-                      fontSize: 11,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
-        );
-      },
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              decoration: BoxDecoration(
+                color: isActive ? Colors.green.withValues(alpha: 0.1) : Colors.grey.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: Text(
+                isActive ? 'ACTIVE' : 'INACTIVE',
+                style: TextStyle(
+                  color: isActive ? Colors.green : Colors.grey,
+                  fontSize: 11,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+            IconButton(
+              tooltip: 'Delete ministry',
+              icon: Icon(LucideIcons.trash2, size: 18, color: Colors.red[300]),
+              onPressed: () => _confirmDeleteMinistry(ministry),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
-  void _showMinistryForm(BuildContext context, String tenantId, Map<String, dynamic>? ministry) {
+  Future<void> _confirmDeleteMinistry(Map<String, dynamic> ministry) async {
+    final name = ministry['name']?.toString() ?? 'this ministry';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Delete "$name"?'),
+        content: const Text(
+          'The ministry and its roster links are removed. This cannot be undone.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Delete', style: TextStyle(color: Colors.red)),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      final rows = await _client
+          .from('ministries')
+          .delete()
+          .eq('id', ministry['id'].toString())
+          .select('id');
+      ref.invalidate(ministriesStreamProvider);
+      if (!mounted) return;
+      if ((rows as List).isEmpty) {
+        showAppSnackBar(context,
+            'Could not delete the ministry (not found or not permitted).',
+            status: AppStatus.warning);
+      } else {
+        showAppSnackBar(context, 'Ministry deleted', status: AppStatus.success);
+      }
+    } catch (e) {
+      debugPrint('[MinistryManagement] delete failed: $e');
+      if (mounted) {
+        showAppSnackBar(context, 'Could not delete the ministry. Please try again.',
+            status: AppStatus.error);
+      }
+    }
+  }
+
+  Future<void> _showMinistryForm(BuildContext context, String tenantId, Map<String, dynamic>? ministry) async {
     final isEditing = ministry != null;
     final nameController = TextEditingController(text: ministry?['name']?.toString() ?? '');
     final descController = TextEditingController(text: ministry?['description']?.toString() ?? '');
@@ -199,10 +234,28 @@ class _MinistryManagementScreenState extends ConsumerState<MinistryManagementScr
     final meetingTimeController = TextEditingController(text: ministry?['meeting_time']?.toString() ?? '');
     final meetingLocationController = TextEditingController(text: ministry?['meeting_location']?.toString() ?? '');
     final selectedLeaderId = ValueNotifier<String?>(ministry?['leader_id']?.toString());
-    final selectedLeaderName = ValueNotifier<String?>(ministry?['leader_name']?.toString());
+    final selectedLeaderName = ValueNotifier<String?>(null);
     final isActive = ValueNotifier<bool>(ministry?['is_active'] != false);
 
-    showModalBottomSheet(
+    // `ministries` has no leader_name column — resolve the display name from
+    // leader_id so editing shows who is currently the leader.
+    final initialLeaderId = ministry?['leader_id']?.toString();
+    if (initialLeaderId != null && initialLeaderId.isNotEmpty) {
+      try {
+        final p = await _client
+            .from('profiles')
+            .select('full_name')
+            .eq('id', initialLeaderId)
+            .maybeSingle();
+        selectedLeaderName.value = p?['full_name']?.toString();
+      } catch (e) {
+        debugPrint('[MinistryManagement] leader name lookup failed: $e');
+      }
+    }
+
+    if (!context.mounted) return;
+
+    await showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -288,9 +341,22 @@ class _MinistryManagementScreenState extends ConsumerState<MinistryManagementScr
                             height: 50,
                             child: ElevatedButton(
                               onPressed: () async {
+                                final name = nameController.text.trim();
+                                if (name.isEmpty) {
+                                  showAppSnackBar(context,
+                                      'Please enter a ministry name.',
+                                      status: AppStatus.warning);
+                                  return;
+                                }
+                                if (name.length > 80) {
+                                  showAppSnackBar(context,
+                                      'Ministry name is too long (max 80 characters).',
+                                      status: AppStatus.warning);
+                                  return;
+                                }
                                 final data = {
                                   'tenant_id': tenantId,
-                                  'name': nameController.text.trim(),
+                                  'name': name,
                                   'description': descController.text.trim(),
                                   'leader_id': selectedLeaderId.value,
                                   'meeting_day': meetingDayController.text.trim(),
@@ -300,15 +366,27 @@ class _MinistryManagementScreenState extends ConsumerState<MinistryManagementScr
                                 };
                                 try {
                                   if (isEditing) {
-                                    await _client.from('ministries').update(data).eq('id', ministry['id']);
+                                    final rows = await _client
+                                        .from('ministries')
+                                        .update(data)
+                                        .eq('id', ministry['id'])
+                                        .select('id');
+                                    if ((rows as List).isEmpty) {
+                                      throw Exception('not updated');
+                                    }
                                   } else {
                                     await _client.from('ministries').insert(data);
                                   }
                                   ref.invalidate(ministriesStreamProvider);
                                   if (ctx.mounted) Navigator.pop(ctx);
                                 } catch (e) {
+                                  debugPrint('[MinistryManagement] save failed: $e');
                                   if (ctx.mounted) {
-                                    ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text('Error: $e')));
+                                    showAppSnackBar(
+                                      ctx,
+                                      'Could not save the ministry. Please try again.',
+                                      status: AppStatus.error,
+                                    );
                                   }
                                 }
                               },
@@ -333,6 +411,14 @@ class _MinistryManagementScreenState extends ConsumerState<MinistryManagementScr
         );
       },
     );
+    nameController.dispose();
+    descController.dispose();
+    meetingDayController.dispose();
+    meetingTimeController.dispose();
+    meetingLocationController.dispose();
+    selectedLeaderId.dispose();
+    selectedLeaderName.dispose();
+    isActive.dispose();
   }
 
   Widget _buildSheetField(String label, TextEditingController controller, IconData icon, {int maxLines = 1}) {
@@ -369,11 +455,21 @@ class _MinistryManagementScreenState extends ConsumerState<MinistryManagementScr
         const SizedBox(height: 6),
         GestureDetector(
           onTap: () async {
-            final profiles = await _client
-                .from('profiles')
-                .select('id, full_name')
-                .eq('tenant_id', tenantId)
-                .order('full_name');
+            List<dynamic> profiles;
+            try {
+              profiles = await _client
+                  .from('profiles')
+                  .select('id, full_name')
+                  .eq('tenant_id', tenantId)
+                  .order('full_name');
+            } catch (e) {
+              debugPrint('[MinistryManagement] leader query failed: $e');
+              if (mounted) {
+                showAppSnackBar(context, 'Could not load the church members.',
+                    status: AppStatus.error);
+              }
+              return;
+            }
             if (!mounted) return;
             showDialog(
               context: context,
@@ -383,7 +479,7 @@ class _MinistryManagementScreenState extends ConsumerState<MinistryManagementScr
                   width: double.maxFinite,
                   height: 300,
                   child: ListView.builder(
-                    itemCount: (profiles as List).length,
+                    itemCount: profiles.length,
                     itemBuilder: (context, index) {
                       final p = profiles[index];
                       final isSelected = selectedId.value == p['id'].toString();
@@ -415,9 +511,17 @@ class _MinistryManagementScreenState extends ConsumerState<MinistryManagementScr
                 const Icon(LucideIcons.user, size: 18, color: Colors.grey),
                 const SizedBox(width: 12),
                 Expanded(
-                  child: Text(
-                    selectedName.value ?? 'Tap to select a leader',
-                    style: TextStyle(color: selectedName.value != null ? Colors.black87 : Colors.grey, fontSize: 14),
+                  // Rebuilds when the async leader-name lookup resolves or the
+                  // picker changes the value (the sheet is not rebuilt for it).
+                  child: ValueListenableBuilder<String?>(
+                    valueListenable: selectedName,
+                    builder: (context, name, _) => Text(
+                      name ?? 'Tap to select a leader',
+                      style: TextStyle(
+                        color: name != null ? Colors.black87 : Colors.grey,
+                        fontSize: 14,
+                      ),
+                    ),
                   ),
                 ),
                 const Icon(LucideIcons.chevronDown, size: 18, color: Colors.grey),

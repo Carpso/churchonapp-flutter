@@ -441,7 +441,8 @@ $migrations = @(
   "20261304_lower_thirds.sql",
   "20261305_retention_samples.sql",
   "20261306_chat_reports.sql",
-  "20261307_stream_saves.sql"
+  "20261307_stream_saves.sql",
+  "20261308_communities_ministries_marketplace_hardening.sql"
 )
 
 

@@ -114,19 +114,22 @@ class CommunityService {
 
   // ── Create / edit ─────────────────────────────────────────────────────────
 
-  Future<String?> _myTenantId() async {
+  Future<({String? tenantId, String? churchId})> _myIdentity() async {
     final user = _client.auth.currentUser;
-    if (user == null) return null;
+    if (user == null) return (tenantId: null, churchId: null);
     try {
       final p = await _client
           .from('profiles')
-          .select('tenant_id')
+          .select('tenant_id, church_id')
           .eq('id', user.id)
           .maybeSingle();
-      return p?['tenant_id']?.toString();
+      return (
+        tenantId: p?['tenant_id']?.toString(),
+        churchId: p?['church_id']?.toString(),
+      );
     } catch (e) {
       debugPrint('[CommunityService] tenant lookup failed: $e');
-      return null;
+      return (tenantId: null, churchId: null);
     }
   }
 
@@ -137,15 +140,19 @@ class CommunityService {
     bool isPublic = true,
   }) async {
     final user = _client.auth.currentUser;
-    final tenantId = await _myTenantId();
-    if (user == null || tenantId == null) return null;
+    if (user == null) return null;
+    final me = await _myIdentity();
+    if (me.tenantId == null) return null;
     final res = await _client
         .from('community_communities')
         .insert({
           'name': name,
           'description': description,
           'is_public': isPublic,
-          'tenant_id': tenantId,
+          'tenant_id': me.tenantId,
+          // Only stamped when the profile actually carries it; the column is
+          // nullable and RLS scopes on tenant_id.
+          if (me.churchId != null) 'church_id': me.churchId,
           'created_by': user.id,
           'sort_order': 99,
         })
@@ -154,7 +161,8 @@ class CommunityService {
     return res?['id']?.toString();
   }
 
-  Future<void> updateCommunity(
+  /// Returns false when nothing was updated (row missing / not permitted).
+  Future<bool> updateCommunity(
     String id, {
     String? name,
     String? description,
@@ -164,12 +172,23 @@ class CommunityService {
     if (name != null) patch['name'] = name;
     if (description != null) patch['description'] = description;
     if (isPublic != null) patch['is_public'] = isPublic;
-    if (patch.isEmpty) return;
-    await _client.from('community_communities').update(patch).eq('id', id);
+    if (patch.isEmpty) return true;
+    final rows = await _client
+        .from('community_communities')
+        .update(patch)
+        .eq('id', id)
+        .select('id');
+    return (rows as List).isNotEmpty;
   }
 
-  Future<void> deleteCommunity(String id) async {
-    await _client.from('community_communities').delete().eq('id', id);
+  /// Returns false when nothing was deleted (row missing / not permitted).
+  Future<bool> deleteCommunity(String id) async {
+    final rows = await _client
+        .from('community_communities')
+        .delete()
+        .eq('id', id)
+        .select('id');
+    return (rows as List).isNotEmpty;
   }
 
   /// Create a group inside a community. Uses the community's tenant so the
@@ -179,18 +198,20 @@ class CommunityService {
     required String title,
     String? subtitle,
     bool isAnnouncement = false,
+    bool isPublic = true,
   }) async {
     final user = _client.auth.currentUser;
     if (user == null) return null;
-    String? tenantId = await _myTenantId();
-    try {
-      final c = await _client
-          .from('community_communities')
-          .select('tenant_id')
-          .eq('id', communityId)
-          .maybeSingle();
-      tenantId = c?['tenant_id']?.toString() ?? tenantId;
-    } catch (_) {}
+    final me = await _myIdentity();
+    // The community's tenancy is authoritative; a lookup failure must surface
+    // instead of silently writing a null tenant.
+    final c = await _client
+        .from('community_communities')
+        .select('tenant_id')
+        .eq('id', communityId)
+        .maybeSingle();
+    final tenantId = c?['tenant_id']?.toString() ?? me.tenantId;
+    if (tenantId == null) return null;
     final res = await _client
         .from('community_groups')
         .insert({
@@ -200,8 +221,9 @@ class CommunityService {
           'group_identifier':
               'grp-${DateTime.now().millisecondsSinceEpoch.toRadixString(36)}',
           'is_announcement': isAnnouncement,
-          'is_public': true,
+          'is_public': isPublic,
           'tenant_id': tenantId,
+          if (me.churchId != null) 'church_id': me.churchId,
           'created_by': user.id,
           'sort_order': 99,
         })
@@ -210,22 +232,36 @@ class CommunityService {
     return res?['id']?.toString();
   }
 
-  Future<void> updateGroup(
+  /// Returns false when nothing was updated (row missing / not permitted).
+  Future<bool> updateGroup(
     String id, {
     String? title,
     String? subtitle,
     bool? isAnnouncement,
+    bool? isPublic,
   }) async {
     final patch = <String, dynamic>{};
     if (title != null) patch['title'] = title;
     if (subtitle != null) patch['subtitle'] = subtitle;
     if (isAnnouncement != null) patch['is_announcement'] = isAnnouncement;
-    if (patch.isEmpty) return;
-    await _client.from('community_groups').update(patch).eq('id', id);
+    if (isPublic != null) patch['is_public'] = isPublic;
+    if (patch.isEmpty) return true;
+    final rows = await _client
+        .from('community_groups')
+        .update(patch)
+        .eq('id', id)
+        .select('id');
+    return (rows as List).isNotEmpty;
   }
 
-  Future<void> deleteGroup(String id) async {
-    await _client.from('community_groups').delete().eq('id', id);
+  /// Returns false when nothing was deleted (row missing / not permitted).
+  Future<bool> deleteGroup(String id) async {
+    final rows = await _client
+        .from('community_groups')
+        .delete()
+        .eq('id', id)
+        .select('id');
+    return (rows as List).isNotEmpty;
   }
 
   /// Check if the current user has joined a group
@@ -260,8 +296,14 @@ class CommunityService {
         'group_id': groupId,
         'user_id': user.id,
       });
-      await _bumpMemberCount(groupId, 1);
+      // `member_count` is maintained by the DB trigger
+      // (sync_community_group_member_count) — never bump it from the client.
       return true;
+    } on PostgrestException catch (e) {
+      // Already a member (concurrent join) is a success, not a failure.
+      if (e.code == '23505') return true;
+      debugPrint('[CommunityService] joinGroup error: $e');
+      return false;
     } catch (e) {
       debugPrint('[CommunityService] joinGroup error: $e');
       return false;
@@ -272,27 +314,18 @@ class CommunityService {
     final user = _client.auth.currentUser;
     if (user == null) return false;
     try {
-      await _client
+      final rows = await _client
           .from('community_group_members')
           .delete()
           .eq('group_id', groupId)
-          .eq('user_id', user.id);
-      await _bumpMemberCount(groupId, -1);
-      return true;
+          .eq('user_id', user.id)
+          .select('id');
+      // Nothing deleted means the caller was not a member (or RLS refused) —
+      // report it instead of pretending the leave succeeded.
+      return (rows as List).isNotEmpty;
     } catch (e) {
       debugPrint('[CommunityService] leaveGroup error: $e');
       return false;
-    }
-  }
-
-  Future<void> _bumpMemberCount(String groupId, int delta) async {
-    try {
-      await _client.rpc(
-        'bump_group_member_count',
-        params: {'p_group_id': groupId, 'p_delta': delta},
-      );
-    } catch (e) {
-      debugPrint('[CommunityService] member count bump failed: $e');
     }
   }
 }
@@ -305,13 +338,9 @@ final communitiesStreamProvider = FutureProvider<List<Map<String, dynamic>>>((
   ref,
 ) async {
   final service = ref.read(communityServiceProvider);
-  String? tenantId;
-  try {
-    final profile = ref.read(profileProvider).value;
-    tenantId = profile?.tenantId;
-  } catch (e) {
-    debugPrint('Error reading profile for communities: $e');
-  }
+  // Watch (not read) so switching church re-fetches instead of serving the
+  // previous tenant's communities from the cached provider value.
+  final tenantId = ref.watch(profileProvider.select((p) => p.value?.tenantId));
   return service.fetchCommunities(tenantId: tenantId);
 });
 
@@ -319,12 +348,6 @@ final communityGroupsProvider = FutureProvider<List<Map<String, dynamic>>>((
   ref,
 ) async {
   final service = ref.read(communityServiceProvider);
-  String? tenantId;
-  try {
-    final profile = ref.read(profileProvider).value;
-    tenantId = profile?.tenantId;
-  } catch (e) {
-    debugPrint('Error reading profile for groups: $e');
-  }
+  final tenantId = ref.watch(profileProvider.select((p) => p.value?.tenantId));
   return service.fetchGroups(tenantId: tenantId);
 });

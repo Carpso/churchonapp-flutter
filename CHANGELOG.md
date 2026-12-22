@@ -1,5 +1,55 @@
 # Changelog
 
+## Unreleased - 2026-12-22 (communities/groups, ministries and marketplace hardening; quiz leaderboard, invites and Kael review fixes)
+
+**Server (migration `20261308_communities_ministries_marketplace_hardening.sql`, applied live)**
+- `anon` lost every grant on the community/ministry/marketplace tables; `authenticated` lost TRUNCATE/REFERENCES/TRIGGER.
+- Null-tenant seed rows deleted, tenancy backfilled on members/roster rows, `community_groups.member_count` recomputed.
+- `community_group_members` / `ministry_members` stamp `tenant_id` + `church_id` in a BEFORE INSERT trigger.
+- `sync_community_group_member_count` + `auto_join_community_group` rewritten; the client-callable `bump_group_member_count` is revoked (the trigger owns the count now).
+- Tenant-scoped RLS for communities, groups, memberships, ministries and ministry schedules; marketplace staff-manage plus review policies (`marketplace_reviews`: authenticated read, owner insert/update).
+
+**Communities & groups (client)**
+- `joinGroup`/`leaveGroup` no longer call the revoked count RPC; a duplicate join (`23505`) counts as success and a leave that deleted nothing is reported instead of pretending to succeed.
+- Create/update/delete verify the affected row (`select('id')`) so a silent RLS denial is surfaced instead of a fake success; communities/groups are written with the caller's tenancy (and `church_id` when the profile has it).
+- `createGroup`/`updateGroup` accept `isPublic` (the group form gained an "Open to my church" switch; create used to hardcode `true`), and the community lookup is no longer swallowed by `catch (_) {}`.
+- `communitiesStreamProvider`/`communityGroupsProvider` watch the profile's tenant (switching church re-fetches) instead of reading it once.
+- `canManageCommunity` no longer treats a null-tenant row as "mine" for any leader.
+- Forms validate empty/oversized names and show friendly messages; raw `Could not save: $e` removed.
+- Communities header shows the real church member count (the DM list is capped at 30), role labels are humanised for every role, and delete failures are friendly.
+
+**Group details**
+- Member list limit 50 -> 500, profile lookup no longer swallows errors (real error state + RETRY), member subtitle shows the member's role instead of a constant "Active in chat", and join/leave now report failure instead of failing silently.
+
+**Ministries**
+- One definition of the shared providers (`ministry_providers.dart`) instead of two divergent copies; the admin copy had `.order()` on a realtime stream (refresh loop).
+- `treasurer` can manage ministries (matches the RLS role list).
+- Per-card N+1 `FutureBuilder`s replaced with providers; details sheet shows the MEMBERSHIP role (it was showing `profiles.role`) and the member count matches the resolved list.
+- Join/leave: try/catch with friendly feedback, verified delete, duplicate join tolerated, and membership state is a reactive provider (it was loaded once in `initState` and went stale).
+- Ministry management gained delete, name validation, a pre-filled leader name on edit, leader-query error handling, and disposed controllers.
+
+**Ministry schedule**
+- A failed month query is rethrown (it returned `[]`, so the error/retry state was unreachable); the family key is a value-equal record instead of a `|`-split string that could throw on `int.parse`.
+- Calendar cells of adjacent months keep their width (they were `SizedBox(0, 0)`, shifting every date onto the wrong weekday).
+- `update`/`delete` report whether a row changed; `end_time`/`notes` can be cleared; the form gained end time, notes and recurrence; delete and save are guarded with friendly errors; controllers are disposed.
+
+**Marketplace**
+- `MarketProduct.fromMap` no longer blind-casts (`category`, `image`, `description`, `vendorName`, `vendorId`, `condition`, `marketType`, `is_curated`, `stock`) - one int where a String was expected crashed the whole list.
+- `postProduct` verifies the insert (`select('id')`, throws when nothing was written) and the member push fan-out is contained and batched instead of 200 floating requests inside a `.then`.
+- `_loadMore` can no longer leave the footer spinner stuck when a newer request supersedes it; the List Item FAB asks signed-out visitors to sign in.
+- Listing form: raw `Error: $e` / red-green snackbars replaced with `showAppSnackBar`; dead `_imageFile`/`_uploadImage`/`Image.file` preview and the `universal_io` import removed; `updateProduct`'s false result is no longer ignored.
+- Product details: friendly delete/review errors, sign-in feedback when reviewing signed out, `rating` parsed as a num, `created_at` parsed with `tryParse`, and the reviews section is a refreshable provider with a real error branch.
+
+**Bible quiz**
+- Leaderboard: `quizLeaderboardProvider`/`myQuizRankProvider` swallowed every error into `[]`/"N/A", so a broken leaderboard looked exactly like an empty one. Errors now surface with a RETRY, and the rank lookup normalises the user id.
+- Invites: `createInvite` sent a DUPLICATE push with flat `type`/`referenceId` fields the router ignores (the hub already sends an enriched `data` payload); the inviter is now told when their challenge is declined or expires.
+- Friend picker: a failed member query shows an error with RETRY instead of "No members found".
+- Results: option indices are accessed safely (an out-of-range `correctAnswer` threw and killed the review card, taking the Kael explain button with it), and the dead "See all N questions" button now opens a full review sheet.
+
+**Verification**
+- `flutter analyze lib`: 0 issues. Full suite: 603 pass / 1 skipped / 0 fail.
+- No APK/AAB built; web not redeployed (no release requested).
+
 ## Unreleased - 2026-12-21 (streaming plans & capabilities, clips, engagement, moderation, product analytics, session resilience)
 
 **Streaming: plans now gate capabilities, not just minutes (migrations `20261295`-`20261307`)**

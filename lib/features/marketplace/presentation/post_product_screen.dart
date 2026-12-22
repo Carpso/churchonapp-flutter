@@ -6,12 +6,11 @@ import '../data/marketplace_service.dart';
 import '../../../core/providers/auth_provider.dart';
 import '../../../core/providers/profile_provider.dart';
 import '../../../core/services/tenant_service.dart';
-import '../../../core/services/r2_service.dart';
 import '../../../core/widgets/media_source_picker.dart';
+import '../../../core/widgets/app_feedback.dart';
 import '../../../core/widgets/kael_explain_sheet.dart';
 import '../../../core/config/fee_config.dart';
 import '../../admin/data/writer_approval_service.dart';
-import 'package:universal_io/io.dart';
 
 class PostProductScreen extends ConsumerStatefulWidget {
 final String? initialCategory;
@@ -42,9 +41,6 @@ class _PostProductScreenState extends ConsumerState<PostProductScreen> {
   // Book format (only meaningful when category == 'book'). Digital books carry
   // a download_url; physical books carry stock. No extra column is invented.
   bool _isDigitalBook = false;
-  File? _imageFile;
-  // ignore: unused_field
-  String? _uploadedImageUrl;
 
   final List<String> _categories = ["book", "bookshop", "apparel", "worship", "tickets", "media", "electronics", "home"];
 
@@ -104,20 +100,12 @@ class _PostProductScreenState extends ConsumerState<PostProductScreen> {
     );
     if (url == null || !mounted) return;
     setState(() {
-      _imageFile = null;
       _imageCtrl.text = url;
     });
   }
 
-  Future<String?> _uploadImage() async {
-    if (_imageFile == null) return null;
-    final r2Service = ref.read(r2ServiceProvider);
-    final fileName = "product_${DateTime.now().millisecondsSinceEpoch}.jpg";
-    return await r2Service.uploadFile(_imageFile!, "products/$fileName");
-  }
-
   Future<void> _submit() async {
-    if (!_formKey.currentState!.validate()) return;
+    if (!(_formKey.currentState?.validate() ?? false)) return;
 
     setState(() => _isSubmitting = true);
     
@@ -125,20 +113,14 @@ class _PostProductScreenState extends ConsumerState<PostProductScreen> {
     final profile = ref.read(profileProvider).value;
 
     if (user == null) {
-       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Please login to post")));
+       showAppSnackBar(context, 'Please sign in to list an item.',
+           status: AppStatus.warning);
        setState(() => _isSubmitting = false);
        return;
     }
 
     try {
-      String? imageUrl = _imageCtrl.text.trim().isEmpty ? null : _imageCtrl.text.trim();
-      
-      if (_imageFile != null) {
-        imageUrl = await _uploadImage();
-        if (imageUrl == null) {
-          throw Exception("Failed to upload image to R2");
-        }
-      }
+      final imageUrl = _imageCtrl.text.trim().isEmpty ? null : _imageCtrl.text.trim();
 
       final rawStock = int.tryParse(_stockCtrl.text.trim()) ?? 0;
       // A digital/eBook has no stock; a physical book is stock-counted.
@@ -164,10 +146,13 @@ class _PostProductScreenState extends ConsumerState<PostProductScreen> {
       };
 
       if (_isEditing) {
-        await ref.read(marketplaceServiceProvider).updateProduct(
+        final done = await ref.read(marketplaceServiceProvider).updateProduct(
           widget.product!['id'].toString(),
           productData,
         );
+        if (!done) {
+          throw Exception('not updated');
+        }
       } else {
         await ref.read(marketplaceServiceProvider).postProduct(
           productData,
@@ -177,20 +162,24 @@ class _PostProductScreenState extends ConsumerState<PostProductScreen> {
       ref.invalidate(productsProvider);
 
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(_isEditing
-                ? "Item updated successfully!"
-                : "Item posted successfully! It's now live."),
-            backgroundColor: Colors.green,
-          ),
+        showAppSnackBar(
+          context,
+          _isEditing
+              ? 'Item updated successfully!'
+              : "Item posted successfully! It's now live.",
+          status: AppStatus.success,
         );
         Navigator.pop(context);
       }
     } catch (e) {
+      debugPrint('[PostProduct] submit failed: $e');
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text("Error: ${e.toString()}"), backgroundColor: Colors.red),
+        showAppSnackBar(
+          context,
+          _isEditing
+              ? 'Could not update this item. Please try again.'
+              : 'Could not post this item. Please try again.',
+          status: AppStatus.error,
         );
       }
     } finally {
@@ -385,21 +374,7 @@ class _PostProductScreenState extends ConsumerState<PostProductScreen> {
                     borderRadius: BorderRadius.circular(15),
                     border: Border.all(color: Colors.grey.withValues(alpha: 0.1)),
                   ),
-                  child: _imageFile != null
-                      ? ClipRRect(
-                          borderRadius: BorderRadius.circular(15),
-                          // Downsample at decode time — camera photos are 12MP+;
-                          // decoding full size is what Google Play flags as
-                          // "improve your app's performance with bitmap downsampling".
-                          child: Image.file(
-                            _imageFile!,
-                            fit: BoxFit.cover,
-                            cacheWidth: (MediaQuery.sizeOf(context).width *
-                                    MediaQuery.devicePixelRatioOf(context))
-                                .round(),
-                          ),
-                        )
-                      : ValueListenableBuilder<TextEditingValue>(
+                  child: ValueListenableBuilder<TextEditingValue>(
                           valueListenable: _imageCtrl,
                           builder: (context, value, _) {
                             final u = value.text.trim();

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -50,20 +52,28 @@ class MarketProduct {
       category == 'book' && (downloadUrl?.isNotEmpty ?? false);
 
   factory MarketProduct.fromMap(Map<String, dynamic> map) {
+    final rawCurated = map['is_curated'] ?? map['isCurated'];
     return MarketProduct(
       id: map['id']?.toString() ?? '',
-      name: map['name'] ?? '',
-      price: (map['price'] as num?)?.toDouble() ?? 0.0,
-      category: map['category'],
-      image: map['image'],
-      description: map['description'],
-      vendorName: map['vendorName'] ?? map['vendor_name'],
-      vendorId: map['vendorId'] ?? map['vendor_id'],
+      name: map['name']?.toString() ?? '',
+      price: (map['price'] as num?)?.toDouble() ??
+          double.tryParse(map['price']?.toString() ?? '') ??
+          0.0,
+      // These columns are free-form in the DB, so never blind-cast: one int
+      // where a String was expected used to crash the whole marketplace list.
+      category: map['category']?.toString(),
+      image: map['image']?.toString(),
+      description: map['description']?.toString(),
+      vendorName: (map['vendorName'] ?? map['vendor_name'])?.toString(),
+      vendorId: (map['vendorId'] ?? map['vendor_id'])?.toString(),
       tenantId: map['tenant_id']?.toString(),
-      condition: map['condition'],
-      marketType: map['marketType'] ?? map['market_type'] ?? 'general',
-      isCurated: map['is_curated'] ?? false,
-      stock: (map['stock'] as num?)?.toInt() ?? 0,
+      condition: map['condition']?.toString(),
+      marketType:
+          (map['marketType'] ?? map['market_type'] ?? 'general').toString(),
+      isCurated: rawCurated == true || rawCurated?.toString() == 'true',
+      stock: (map['stock'] as num?)?.toInt() ??
+          int.tryParse(map['stock']?.toString() ?? '') ??
+          0,
       downloadUrl: map['download_url']?.toString(),
       isbn: map['isbn']?.toString(),
       author: map['author']?.toString(),
@@ -146,40 +156,77 @@ class MarketplaceService {
     return (data as List).map((m) => MarketProduct.fromMap(m)).toList();
   }
 
-  Future<void> postProduct(Map<String, dynamic> productData, {String? tenantId}) async {
+  /// Publish a listing. Returns the new listing id.
+  ///
+  /// Throws when the insert wrote nothing, so the UI can never report
+  /// "posted successfully" for a listing that does not exist.
+  Future<String?> postProduct(Map<String, dynamic> productData, {String? tenantId}) async {
     final user = _client.auth.currentUser;
-    await _client.from('marketplace_items').insert({
-      ...productData,
-      if (tenantId != null) 'tenant_id': tenantId,
-      'status': 'active',
-      'created_at': DateTime.now().toIso8601String(),
-    });
+    final rows = await _client
+        .from('marketplace_items')
+        .insert({
+          ...productData,
+          if (tenantId != null) 'tenant_id': tenantId,
+          'status': 'active',
+          'created_at': DateTime.now().toIso8601String(),
+        })
+        .select('id');
+    final list = rows as List;
+    if (list.isEmpty) {
+      throw Exception('The listing could not be published. Please try again.');
+    }
+    final newId = list.first['id']?.toString();
 
-    // Notify church members of new listing (fire-and-forget)
+    // Notify church members of the new listing, best-effort and WITHOUT
+    // blocking the publish (it can involve hundreds of pushes).
     if (tenantId != null && tenantId.isNotEmpty && user != null) {
-      try {
-        final name = productData['name']?.toString() ?? 'New item';
-        _client
-            .from('profiles')
-            .select('id')
-            .eq('tenant_id', tenantId)
-            .neq('id', user.id)
-            .limit(200)
-            .then((members) {
-          for (final m in (members as List)) {
-            final uid = m['id']?.toString();
-            if (uid == null) continue;
-            try {
-              _client.functions.invoke('push-notifications', body: {
-                'userId': uid,
-                'title': 'New Listing',
-                'body': 'New item "$name" posted in the marketplace.',
-                'type': 'marketplace',
-              });
-            } catch (_) {}
-          }
-        });
-      } catch (_) {}
+      unawaited(_notifyMembers(
+        tenantId: tenantId,
+        excludeUserId: user.id,
+        name: productData['name']?.toString() ?? 'New item',
+      ));
+    }
+    return newId;
+  }
+
+  /// Best-effort "new listing" push fan-out. Every failure is contained: a
+  /// notification problem must never fail the listing itself.
+  Future<void> _notifyMembers({
+    required String tenantId,
+    required String excludeUserId,
+    required String name,
+  }) async {
+    List<String> ids;
+    try {
+      final members = await _client
+          .from('profiles')
+          .select('id')
+          .eq('tenant_id', tenantId)
+          .neq('id', excludeUserId)
+          .limit(200);
+      ids = (members as List)
+          .map((m) => m['id']?.toString())
+          .whereType<String>()
+          .toList();
+    } catch (e) {
+      debugPrint('[Marketplace] member lookup for notifications failed: $e');
+      return;
+    }
+    // Bounded batches instead of firing 200 floating requests at once.
+    for (var i = 0; i < ids.length; i += 25) {
+      final batch = ids.skip(i).take(25);
+      await Future.wait(batch.map((uid) async {
+        try {
+          await _client.functions.invoke('push-notifications', body: {
+            'userId': uid,
+            'title': 'New Listing',
+            'body': 'New item "$name" posted in the marketplace.',
+            'type': 'marketplace',
+          });
+        } catch (e) {
+          debugPrint('[Marketplace] notification for $uid failed: $e');
+        }
+      }));
     }
   }
 

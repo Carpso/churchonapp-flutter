@@ -32,9 +32,19 @@ class _GroupDetailsScreenState extends ConsumerState<GroupDetailsScreen> {
       if (mounted) setState(() => _loading = false);
       return;
     }
-    final service = ref.read(communityServiceProvider);
-    final member = await service.isMember(groupId);
-    if (mounted) setState(() { _isMember = member; _loading = false; });
+    final user = Supabase.instance.client.auth.currentUser;
+    if (user == null) {
+      if (mounted) setState(() => _loading = false);
+      return;
+    }
+    try {
+      final service = ref.read(communityServiceProvider);
+      final member = await service.isMember(groupId);
+      if (mounted) setState(() { _isMember = member; _loading = false; });
+    } catch (e) {
+      debugPrint('[GroupDetails] membership check failed: $e');
+      if (mounted) setState(() => _loading = false);
+    }
   }
 
   Future<void> _toggleMembership() async {
@@ -58,21 +68,33 @@ class _GroupDetailsScreenState extends ConsumerState<GroupDetailsScreen> {
         ),
       );
       if (confirmed != true) return;
+      if (!mounted) return;
       final ok = await service.leaveGroup(groupId);
-      if (ok && mounted) {
+      if (!mounted) return;
+      if (ok) {
         setState(() => _isMember = false);
         // Refresh the member list/count — it was cached and stayed stale
         // after joining or leaving until the screen was reopened.
         ref.invalidate(_groupMembersProvider(groupId));
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('You left the group'), backgroundColor: Colors.orange),
+          const SnackBar(content: Text('You left the group')),
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not leave the group. Please try again.')),
         );
       }
     } else {
+      if (!mounted) return;
       final ok = await service.joinGroup(groupId);
-      if (ok && mounted) {
+      if (!mounted) return;
+      if (ok) {
         setState(() => _isMember = true);
         ref.invalidate(_groupMembersProvider(groupId));
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not join the group. Please try again.')),
+        );
       }
     }
   }
@@ -102,6 +124,9 @@ class _GroupDetailsScreenState extends ConsumerState<GroupDetailsScreen> {
     final groupSubtitle = widget.group['subtitle'] as String? ?? '';
     final groupImage = widget.group['image'] as String? ?? '';
     final membersAsync = ref.watch(_groupMembersProvider(groupId));
+    // While loading, fall back to the cached count carried on the group row;
+    // once resolved, the list is the single source of truth for both places
+    // so the header and the list can never disagree.
     final memberCount =
         membersAsync.value?.length ?? (widget.group['count'] as int? ?? 0);
 
@@ -246,6 +271,7 @@ class _MembersList extends ConsumerWidget {
               final profile = m['profiles'] as Map<String, dynamic>?;
               final avatarUrl = profile?['avatar_url'] as String? ?? '';
               final name = profile?['full_name'] as String? ?? 'User';
+              final role = _formatMemberRole(profile?['role']?.toString());
               return ListTile(
                 leading: CircleAvatar(
                   backgroundColor: const Color(0xFF1A1A1A),
@@ -257,7 +283,7 @@ class _MembersList extends ConsumerWidget {
                         ),
                 ),
                 title: Text(name, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-                subtitle: Text("Active in chat", style: TextStyle(color: Colors.grey, fontSize: 12)),
+                subtitle: Text(role, style: TextStyle(color: Colors.grey, fontSize: 12)),
                 trailing: IconButton(
                   icon: const Icon(LucideIcons.messageCircle, color: Color(0xFF1A1A1A), size: 18),
                   onPressed: () {
@@ -289,50 +315,70 @@ class _MembersList extends ConsumerWidget {
           childCount: 4,
         ),
       ),
-      error: (e, _) => const SliverToBoxAdapter(
+      error: (e, _) => SliverToBoxAdapter(
         child: Padding(
-          padding: EdgeInsets.all(20),
-          child: Center(child: Text("Failed to load members", style: TextStyle(color: Colors.grey))),
+          padding: const EdgeInsets.all(20),
+          child: Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text("Failed to load members", style: TextStyle(color: Colors.grey)),
+                const SizedBox(height: 8),
+                TextButton(
+                  onPressed: () => ref.invalidate(_groupMembersProvider(groupId)),
+                  child: const Text('RETRY'),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );
   }
 }
 
+/// Humanises a profile role for the member list (`department_leader` →
+/// "Department Leader"); unknown/empty roles read "Church Member".
+String _formatMemberRole(String? role) {
+  final raw = (role ?? '').trim();
+  if (raw.isEmpty) return 'Church Member';
+  return raw
+      .split(RegExp(r'[_\s-]+'))
+      .where((w) => w.isNotEmpty)
+      .map((w) => w[0].toUpperCase() + w.substring(1).toLowerCase())
+      .join(' ');
+}
+
 final _groupMembersProvider = FutureProvider.family<List<Map<String, dynamic>>, String>((ref, groupId) async {
   final client = Supabase.instance.client;
-  try {
-    // community_group_members.user_id FKs to auth.users (not profiles.id), so
-    // PostgREST cannot embed profiles directly. Fetch memberships, then a
-    // separate profiles query, and shape as {user_id, profiles: {...}} to keep
-    // the UI unchanged.
-    final memberships = List<Map<String, dynamic>>.from(await client
-        .from('community_group_members')
-        .select('user_id')
-        .eq('group_id', groupId)
-        .limit(50));
-    final userIds = memberships.map((m) => m['user_id']?.toString()).whereType<String>().toSet().toList();
-    Map<String, Map<String, dynamic>> profileMap = {};
-    if (userIds.isNotEmpty) {
-      try {
-        final res = await client
-            .from('profiles')
-            .select('id, full_name, avatar_url')
-            .inFilter('id', userIds);
-        for (final row in (res as List)) {
-          profileMap[row['id']?.toString() ?? ''] = Map<String, dynamic>.from(row);
-        }
-      } catch (_) {}
+  // community_group_members.user_id FKs to auth.users (not profiles.id), so
+  // PostgREST cannot embed profiles directly. Fetch memberships, then a
+  // separate profiles query, and shape as {user_id, profiles: {...}} to keep
+  // the UI unchanged.
+  final memberships = List<Map<String, dynamic>>.from(await client
+      .from('community_group_members')
+      .select('user_id')
+      .eq('group_id', groupId)
+      // A church group can be larger than 50; the list scrolls.
+      .limit(500));
+  final userIds = memberships.map((m) => m['user_id']?.toString()).whereType<String>().toSet().toList();
+  final profileMap = <String, Map<String, dynamic>>{};
+  if (userIds.isNotEmpty) {
+    // A failed profile lookup must NOT be swallowed: it would render every
+    // member as "User" with no error. Let it surface as the error state.
+    final res = await client
+        .from('profiles')
+        .select('id, full_name, avatar_url, role')
+        .inFilter('id', userIds);
+    for (final row in (res as List)) {
+      profileMap[row['id']?.toString() ?? ''] = Map<String, dynamic>.from(row);
     }
-    return memberships.map((m) {
-      final uid = m['user_id']?.toString() ?? '';
-      return {
-        'user_id': uid,
-        'profiles': profileMap[uid],
-      };
-    }).toList();
-  } catch (e) {
-    debugPrint('Failed to load group members: $e');
-    return [];
   }
+  return memberships.map((m) {
+    final uid = m['user_id']?.toString() ?? '';
+    return {
+      'user_id': uid,
+      'profiles': profileMap[uid],
+    };
+  }).toList();
 });

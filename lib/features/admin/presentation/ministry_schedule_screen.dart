@@ -51,7 +51,12 @@ class _MinistryScheduleScreenState extends ConsumerState<MinistryScheduleScreen>
             Text('Loading ministry schedule...', style: TextStyle(color: Colors.grey[600])),
           ]),
         ),
-        error: (e, st) => AppErrorView(error: e.toString(), onRetry: () => ref.invalidate(ministryScheduleMonthProvider)),
+        error: (e, st) => AppErrorView(
+          error: e,
+          onRetry: () => ref.invalidate(
+            ministryScheduleMonthProvider(ministryMonthKey(tenant.id, _currentMonth)),
+          ),
+        ),
       ),
       floatingActionButton: FloatingActionButton(
         onPressed: () => _showScheduleForm(tenant.id, null),
@@ -154,60 +159,68 @@ class _MinistryScheduleScreenState extends ConsumerState<MinistryScheduleScreen>
                 .toList(),
           ),
           const SizedBox(height: 4),
-          Wrap(
-            children: List.generate(42, (index) {
-              final day = index - firstWeekday + 1;
-              if (day < 1 || day > daysInMonth) {
-                return const SizedBox(width: 0, height: 0);
-              }
+          LayoutBuilder(
+            builder: (context, constraints) {
+              // Real cell width so empty leading/trailing cells keep the
+              // weekday columns aligned (they used to be SizedBox(0, 0),
+              // which shifted every date onto the wrong weekday).
+              final cellWidth = constraints.maxWidth / 7;
+              return Wrap(
+                children: List.generate(42, (index) {
+                  final day = index - firstWeekday + 1;
+                  if (day < 1 || day > daysInMonth) {
+                    return SizedBox(width: cellWidth, height: 44);
+                  }
 
-              final isSelected = _selectedDay != null &&
-                  _selectedDay!.day == day &&
-                  _selectedDay!.month == _currentMonth.month;
-              final isToday = today.year == _currentMonth.year &&
-                  today.month == _currentMonth.month &&
-                  today.day == day;
-              final hasSchedule = scheduledDates.contains(day);
+                  final isSelected = _selectedDay != null &&
+                      _selectedDay!.day == day &&
+                      _selectedDay!.month == _currentMonth.month;
+                  final isToday = today.year == _currentMonth.year &&
+                      today.month == _currentMonth.month &&
+                      today.day == day;
+                  final hasSchedule = scheduledDates.contains(day);
 
-              return SizedBox(
-                width: (MediaQuery.of(context).size.width - 64) / 7,
-                height: 44,
-                child: GestureDetector(
-                  onTap: () => setState(() {
-                    _selectedDay = DateTime(_currentMonth.year, _currentMonth.month, day);
-                  }),
-                  child: Container(
-                    margin: const EdgeInsets.all(2),
-                    decoration: BoxDecoration(
-                      color: isSelected ? Colors.amber : null,
-                      shape: BoxShape.circle,
-                    ),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Text(
-                          '$day',
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: isSelected || isToday ? FontWeight.bold : FontWeight.normal,
-                            color: isSelected ? Colors.white : (isToday ? Colors.amber : Colors.black87),
-                          ),
+                  return SizedBox(
+                    width: cellWidth,
+                    height: 44,
+                    child: GestureDetector(
+                      onTap: () => setState(() {
+                        _selectedDay = DateTime(_currentMonth.year, _currentMonth.month, day);
+                      }),
+                      child: Container(
+                        margin: const EdgeInsets.all(2),
+                        decoration: BoxDecoration(
+                          color: isSelected ? Colors.amber : null,
+                          shape: BoxShape.circle,
                         ),
-                        if (hasSchedule)
-                          Container(
-                            width: 5,
-                            height: 5,
-                            decoration: const BoxDecoration(
-                              color: Colors.amber,
-                              shape: BoxShape.circle,
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Text(
+                              '$day',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: isSelected || isToday ? FontWeight.bold : FontWeight.normal,
+                                color: isSelected ? Colors.white : (isToday ? Colors.amber : Colors.black87),
+                              ),
                             ),
-                          ),
-                      ],
+                            if (hasSchedule)
+                              Container(
+                                width: 5,
+                                height: 5,
+                                decoration: const BoxDecoration(
+                                  color: Colors.amber,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
                     ),
-                  ),
-                ),
+                  );
+                }),
               );
-            }),
+            },
           ),
         ],
       ),
@@ -365,11 +378,23 @@ class _MinistryScheduleScreenState extends ConsumerState<MinistryScheduleScreen>
           ElevatedButton(
             onPressed: () async {
               final service = ref.read(ministryScheduleServiceProvider);
-              await service.delete(entry.id);
-              if (!ctx.mounted) return;
-              ref.invalidate(ministryScheduleMonthProvider(ministryMonthKey(tenantId, _currentMonth)));
-              if (!ctx.mounted) return;
-              Navigator.pop(ctx);
+              try {
+                final done = await service.delete(entry.id);
+                if (!mounted) return;
+                ref.invalidate(ministryScheduleMonthProvider(ministryMonthKey(tenantId, _currentMonth)));
+                if (ctx.mounted) Navigator.pop(ctx);
+                if (!done) {
+                  showAppSnackBar(context, 'That schedule entry was already removed.',
+                      status: AppStatus.warning);
+                }
+              } catch (e) {
+                debugPrint('[MinistrySchedule] delete failed: $e');
+                if (ctx.mounted) Navigator.pop(ctx);
+                if (mounted) {
+                  showAppSnackBar(context, 'Could not remove the schedule entry. Please try again.',
+                      status: AppStatus.error);
+                }
+              }
             },
             style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
             child: const Text('Remove', style: TextStyle(color: Colors.white)),
@@ -379,15 +404,18 @@ class _MinistryScheduleScreenState extends ConsumerState<MinistryScheduleScreen>
     );
   }
 
-  void _showScheduleForm(String tenantId, MinistryScheduleEntry? existing) {
+  Future<void> _showScheduleForm(String tenantId, MinistryScheduleEntry? existing) async {
     final isEditing = existing != null;
     final ministryNameController = TextEditingController(text: existing?.ministryName ?? '');
     final locationController = TextEditingController(text: existing?.location ?? '');
     final leaderController = TextEditingController(text: existing?.leader ?? '');
+    final notesController = TextEditingController(text: existing?.notes ?? '');
     final selectedDate = ValueNotifier<DateTime>(existing?.date ?? DateTime.now());
     final selectedTime = ValueNotifier<TimeOfDay>(existing?.time ?? const TimeOfDay(hour: 9, minute: 0));
+    final selectedEndTime = ValueNotifier<TimeOfDay?>(existing?.endTime);
+    var recurrence = existing?.recurrence ?? 'none';
 
-    showModalBottomSheet(
+    await showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -443,9 +471,38 @@ class _MinistryScheduleScreenState extends ConsumerState<MinistryScheduleScreen>
                             builder: (context, time, _) => _buildTimePicker(time, (t) => selectedTime.value = t),
                           ),
                           const SizedBox(height: 16),
+                          ValueListenableBuilder<TimeOfDay?>(
+                            valueListenable: selectedEndTime,
+                            builder: (context, endTime, _) => _buildTimePicker(
+                              endTime ?? const TimeOfDay(hour: 11, minute: 0),
+                              (t) => selectedEndTime.value = t,
+                              label: 'End time (optional)',
+                              icon: LucideIcons.clock,
+                              onClear: endTime == null ? null : () => selectedEndTime.value = null,
+                            ),
+                          ),
+                          const SizedBox(height: 16),
                           _buildFormField('Location', locationController, LucideIcons.mapPin),
                           const SizedBox(height: 16),
                           _buildFormField('Leader', leaderController, LucideIcons.user),
+                          const SizedBox(height: 16),
+                          _buildFormField('Notes (optional)', notesController, LucideIcons.fileText),
+                          const SizedBox(height: 16),
+                          Row(
+                            children: [
+                              const Text('Repeats', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Colors.black87)),
+                              const Spacer(),
+                              DropdownButton<String>(
+                                value: recurrence,
+                                items: const [
+                                  DropdownMenuItem(value: 'none', child: Text('Does not repeat')),
+                                  DropdownMenuItem(value: 'weekly', child: Text('Weekly')),
+                                  DropdownMenuItem(value: 'monthly', child: Text('Monthly')),
+                                ],
+                                onChanged: (v) => setSheetState(() => recurrence = v ?? 'none'),
+                              ),
+                            ],
+                          ),
                           const SizedBox(height: 30),
                           SizedBox(
                             width: double.infinity,
@@ -454,40 +511,51 @@ class _MinistryScheduleScreenState extends ConsumerState<MinistryScheduleScreen>
             onPressed: () async {
                                  final name = ministryNameController.text.trim();
                                  if (name.isEmpty) {
-                                   ScaffoldMessenger.of(context).showSnackBar(
-                                     const SnackBar(content: Text('Please enter a ministry name'), backgroundColor: Colors.red),
-                                   );
+                                   showAppSnackBar(context, 'Please enter a ministry name.',
+                                       status: AppStatus.warning);
                                    return;
                                  }
                                  final service = ref.read(ministryScheduleServiceProvider);
-                                 final messenger = ScaffoldMessenger.of(context);
+                                 final notes = notesController.text.trim();
                                  try {
                                    if (existing != null) {
-                                     await service.update(
+                                     final ok = await service.update(
                                        existing.id,
                                        ministryName: name,
                                        date: selectedDate.value,
                                        time: selectedTime.value,
+                                       endTime: selectedEndTime.value,
+                                       clearEndTime: selectedEndTime.value == null,
                                        location: locationController.text.trim(),
                                        leader: leaderController.text.trim(),
-                                       notes: existing.notes,
+                                       notes: notes,
+                                       clearNotes: notes.isEmpty,
+                                       recurrence: recurrence,
                                      );
+                                     if (!ok) {
+                                       throw Exception('not updated');
+                                     }
                                    } else {
                                      await service.create(
                                        tenantId: tenantId,
                                        ministryName: name,
                                        date: selectedDate.value,
                                        time: selectedTime.value,
+                                       endTime: selectedEndTime.value,
                                        location: locationController.text.trim(),
                                        leader: leaderController.text.trim(),
+                                       notes: notes.isEmpty ? null : notes,
+                                       recurrence: recurrence,
                                      );
                                    }
                                     ref.invalidate(ministryScheduleMonthProvider(ministryMonthKey(tenantId, _currentMonth)));
                                     if (!ctx.mounted) return;
                                     Navigator.pop(ctx);
                                  } catch (e) {
-                                   if (!mounted) return;
-                                   messenger.showSnackBar(SnackBar(content: Text('Could not save schedule: $e'), backgroundColor: Colors.red));
+                                   debugPrint('[MinistrySchedule] save failed: $e');
+                                   if (!ctx.mounted) return;
+                                   showAppSnackBar(ctx, 'Could not save the schedule entry. Please try again.',
+                                       status: AppStatus.error);
                                  }
                                },
                               style: ElevatedButton.styleFrom(
@@ -511,6 +579,13 @@ class _MinistryScheduleScreenState extends ConsumerState<MinistryScheduleScreen>
         );
       },
     );
+    ministryNameController.dispose();
+    locationController.dispose();
+    leaderController.dispose();
+    notesController.dispose();
+    selectedDate.dispose();
+    selectedTime.dispose();
+    selectedEndTime.dispose();
   }
 
   Widget _buildFormField(String label, TextEditingController controller, IconData icon) {
@@ -578,11 +653,17 @@ class _MinistryScheduleScreenState extends ConsumerState<MinistryScheduleScreen>
     );
   }
 
-  Widget _buildTimePicker(TimeOfDay time, ValueChanged<TimeOfDay> onChanged) {
+  Widget _buildTimePicker(
+    TimeOfDay time,
+    ValueChanged<TimeOfDay> onChanged, {
+    String label = 'Time',
+    IconData icon = LucideIcons.clock,
+    VoidCallback? onClear,
+  }) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text('Time', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Colors.black87)),
+        Text(label, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Colors.black87)),
         const SizedBox(height: 6),
         GestureDetector(
           onTap: () async {
@@ -599,12 +680,19 @@ class _MinistryScheduleScreenState extends ConsumerState<MinistryScheduleScreen>
             ),
             child: Row(
               children: [
-                const Icon(LucideIcons.clock, size: 18, color: Colors.grey),
+                Icon(icon, size: 18, color: Colors.grey),
                 const SizedBox(width: 12),
-                Text(
-                  time.format(context),
-                  style: const TextStyle(fontSize: 14),
+                Expanded(
+                  child: Text(
+                    time.format(context),
+                    style: const TextStyle(fontSize: 14),
+                  ),
                 ),
+                if (onClear != null)
+                  GestureDetector(
+                    onTap: onClear,
+                    child: const Icon(LucideIcons.x, size: 16, color: Colors.grey),
+                  ),
               ],
             ),
           ),

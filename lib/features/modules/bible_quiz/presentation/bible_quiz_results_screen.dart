@@ -638,75 +638,10 @@ class BibleQuizResultsScreen extends ConsumerWidget {
             ],
           ),
           const SizedBox(height: 12),
-          ...wrong.take(5).map((q) {
-            return Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: Colors.redAccent.withAlpha(12),
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: Colors.redAccent.withAlpha(40)),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      q.question,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      'Answer: ${q.isMultipleAnswer ? q.correctAnswers.map((a) => q.options[a]).join(', ') : q.options[q.correctAnswer]}',
-                      style: const TextStyle(
-                        color: Colors.greenAccent,
-                        fontSize: 13,
-                      ),
-                    ),
-                    if (q.scriptureReference != null) ...[
-                      Text(
-                        q.scriptureReference!,
-                        style: TextStyle(
-                          color: theme.primaryColor.withAlpha(150),
-                          fontSize: 12,
-                          fontStyle: FontStyle.italic,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      LiveScriptureText(
-                        reference: q.scriptureReference!,
-                        textAlign: TextAlign.left,
-                        style: const TextStyle(
-                          color: Colors.white70,
-                          fontSize: 12,
-                          height: 1.4,
-                        ),
-                      ),
-                    ],
-                    const SizedBox(height: 10),
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: TextButton.icon(
-                        onPressed: () => _showKaelExplain(context, q),
-                        icon: const Icon(LucideIcons.sparkles, size: 14, color: Colors.amber),
-                        label: const Text('Ask Kael to explain', style: TextStyle(color: Colors.amber, fontSize: 12, fontWeight: FontWeight.bold)),
-                        style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4)),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            );
-          }),
+          ...wrong.take(5).map((q) => _buildWrongQuestionTile(context, q, theme)),
           if (wrong.length > 5)
             TextButton(
-              onPressed: () {
-                // Could push a full review screen
-              },
+              onPressed: () => _showAllWrongQuestions(context, wrong),
               child: Text(
                 'See all ${wrong.length} questions',
                 style: TextStyle(color: theme.primaryColor),
@@ -717,9 +652,148 @@ class BibleQuizResultsScreen extends ConsumerWidget {
     );
   }
 
+  /// Safe option label: question data comes from several sources (seed bank,
+  /// AI batch, DB) and an out-of-range index used to throw a RangeError that
+  /// killed the whole review card (and the Kael explain button with it).
+  String _optionLabel(QuizQuestion q, int index) {
+    if (index < 0 || index >= q.options.length) return '?';
+    return q.options[index];
+  }
+
+  String _correctAnswerLabel(QuizQuestion q) {
+    if (q.isMultipleAnswer) {
+      final labels = q.correctAnswers.map((a) => _optionLabel(q, a)).where((s) => s != '?');
+      return labels.isEmpty ? '?' : labels.join(', ');
+    }
+    return _optionLabel(q, q.correctAnswer);
+  }
+
+  Widget _buildWrongQuestionTile(
+    BuildContext context,
+    QuizQuestion q,
+    ThemeData theme,
+  ) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: Colors.redAccent.withAlpha(12),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: Colors.redAccent.withAlpha(40)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              q.question,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 14,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Answer: ${_correctAnswerLabel(q)}',
+              style: const TextStyle(
+                color: Colors.greenAccent,
+                fontSize: 13,
+              ),
+            ),
+            if (q.scriptureReference != null) ...[
+              Text(
+                q.scriptureReference!,
+                style: TextStyle(
+                  color: theme.primaryColor.withAlpha(150),
+                  fontSize: 12,
+                  fontStyle: FontStyle.italic,
+                ),
+              ),
+              const SizedBox(height: 4),
+              LiveScriptureText(
+                reference: q.scriptureReference!,
+                textAlign: TextAlign.left,
+                style: const TextStyle(
+                  color: Colors.white70,
+                  fontSize: 12,
+                  height: 1.4,
+                ),
+              ),
+            ],
+            const SizedBox(height: 10),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: () => _showKaelExplain(context, q),
+                icon: const Icon(LucideIcons.sparkles, size: 14, color: Colors.amber),
+                label: const Text('Ask Kael to explain', style: TextStyle(color: Colors.amber, fontSize: 12, fontWeight: FontWeight.bold)),
+                style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4)),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Full review of every missed question (the "See all" button used to do
+  /// nothing at all).
+  void _showAllWrongQuestions(BuildContext context, List<QuizQuestion> wrong) {
+    final theme = Theme.of(context);
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF151A2E),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.85,
+        maxChildSize: 0.95,
+        minChildSize: 0.5,
+        builder: (ctx, controller) => Padding(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'All missed questions',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 17,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(LucideIcons.x, color: Colors.white54),
+                    onPressed: () => Navigator.pop(ctx),
+                  ),
+                ],
+              ),
+              Expanded(
+                child: ListView.builder(
+                  controller: controller,
+                  itemCount: wrong.length,
+                  itemBuilder: (_, i) =>
+                      _buildWrongQuestionTile(ctx, wrong[i], theme),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   void _showKaelExplain(BuildContext context, QuizQuestion q) {
     final prompt =
-        'Explain in 2-3 warm, pastoral sentences why the correct answer for this Bible quiz question is "${q.isMultipleAnswer ? q.correctAnswers.map((a) => q.options[a]).join(", ") : q.options[q.correctAnswer]}". Question: "${q.question}" Reference: ${q.scriptureReference ?? "n/a"}. Do not just state the answer — teach the passage context briefly.';
+        'Explain in 2-3 warm, pastoral sentences why the correct answer for this Bible quiz question is "${_correctAnswerLabel(q)}". Question: "${q.question}" Reference: ${q.scriptureReference ?? "n/a"}. Do not just state the answer — teach the passage context briefly.';
 
     // Shared non-dismissing sheet: stays open while reading/scrolling and has
     // COPY / COPY ALL / REGENERATE (was a duplicate inline sheet that reset).

@@ -10,6 +10,7 @@ import 'package:church_on_app/core/widgets/app_image.dart';
 import 'package:church_on_app/core/widgets/app_error_view.dart';
 
 import 'package:church_on_app/core/services/tenant_service.dart';
+import 'package:church_on_app/core/providers/auth_provider.dart';
 import 'package:church_on_app/core/widgets/shimmer_loader.dart';
 import 'package:church_on_app/features/admin/data/writer_approval_service.dart';
 import 'package:church_on_app/features/auth/presentation/select_church_screen.dart'
@@ -105,7 +106,12 @@ class _MarketplaceScreenState extends ConsumerState<MarketplaceScreen> {
         offset: _offset + _limit,
         limit: _limit,
       );
-      if (!mounted || token != _requestToken) return;
+      // A newer request (category/tab change or refresh) superseded this one:
+      // clear the spinner flag or the "Load More" footer stays stuck.
+      if (!mounted || token != _requestToken) {
+        if (mounted) setState(() => _isLoadingMore = false);
+        return;
+      }
       setState(() {
         _offset += _limit;
         _products = [..._products, ...more];
@@ -113,7 +119,10 @@ class _MarketplaceScreenState extends ConsumerState<MarketplaceScreen> {
         _isLoadingMore = false;
       });
     } catch (e) {
-      if (mounted && token == _requestToken) setState(() => _isLoadingMore = false);
+      debugPrint('[Marketplace] load more failed: $e');
+      if (mounted && token == _requestToken) {
+        setState(() => _isLoadingMore = false);
+      }
     }
   }
 
@@ -248,6 +257,14 @@ class _MarketplaceScreenState extends ConsumerState<MarketplaceScreen> {
             ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () {
+          // `marketplace_items` INSERT requires auth.uid() = vendor_id, so a
+          // signed-out visitor would only reach a failing form.
+          final user = ref.read(authProvider).user;
+          if (user == null) {
+            showAppSnackBar(context, 'Sign in to list an item.',
+                status: AppStatus.warning);
+            return;
+          }
           // Verified writers get a dedicated "Sell a Book" action pre-set to
           // the BOOK category (physical book or digital/eBook).
           final bookPreset =

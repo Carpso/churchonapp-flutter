@@ -434,18 +434,11 @@ class PvPService {
       timePerQuestion: timePerQuestion,
       wagerAmount: wagerCoins,
     );
-    // Send push notification to opponent
-    try {
-      await _client.functions.invoke('push-notifications', body: {
-        'userId': opponentId,
-        'title': 'Bible Quiz Challenge!',
-        'body': wagerCoins > 0
-            ? 'You\'ve been challenged to a $wagerCoins CC wager quiz!'
-            : 'You\'ve been challenged to a Bible quiz!',
-        'type': 'pvp_invite',
-        'referenceId': match.id,
-      });
-    } catch (_) {}
+    // NOTE: the push notification is sent by the caller (the quiz hub sends an
+    // enriched one with the challenger's name and a `data` payload the
+    // notification router understands). Sending another here duplicated the
+    // notification and used flat `type`/`referenceId` fields that
+    // push-notifications ignores.
     return match;
   }
 

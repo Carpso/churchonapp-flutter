@@ -3,11 +3,26 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:church_on_app/core/widgets/app_image.dart';
+import 'package:church_on_app/core/widgets/app_feedback.dart';
 import 'package:church_on_app/core/providers/auth_provider.dart';
 import '../data/marketplace_service.dart';
 import 'post_product_screen.dart';
 import 'vendor_dashboard_screen.dart' show vendorProductsProvider;
 import 'package:church_on_app/features/admin/data/writer_approval_service.dart';
+
+/// Latest reviews for a listing. A provider (not an inline FutureBuilder) so
+/// the section can be refreshed right after a review is submitted, and so it
+/// has a real error branch.
+final productReviewsProvider =
+    FutureProvider.family<List<Map<String, dynamic>>, String>((ref, productId) async {
+  final data = await Supabase.instance.client
+      .from('marketplace_reviews')
+      .select()
+      .eq('product_id', productId)
+      .order('created_at', ascending: false)
+      .limit(5);
+  return List<Map<String, dynamic>>.from(data as List);
+});
 
 class ProductDetailsScreen extends ConsumerWidget {
   final MarketProduct product;
@@ -66,17 +81,19 @@ class ProductDetailsScreen extends ConsumerWidget {
       ref.invalidate(productsProvider);
       ref.invalidate(vendorProductsProvider);
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(done
+      showAppSnackBar(
+        context,
+        done
             ? 'Listing deleted'
-            : 'Could not delete this listing (not found or not yours).'),
-        backgroundColor: done ? Colors.green : Colors.redAccent,
-      ));
+            : 'Could not delete this listing (not found or not yours).',
+        status: done ? AppStatus.success : AppStatus.warning,
+      );
       if (done) Navigator.of(context).pop();
     } catch (e) {
+      debugPrint('[ProductDetails] delete failed: $e');
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('Delete failed: $e')));
+      showAppSnackBar(context, 'Could not delete this listing. Please try again.',
+          status: AppStatus.error);
     }
   }
 
@@ -259,7 +276,7 @@ class ProductDetailsScreen extends ConsumerWidget {
                     ),
                     const SizedBox(height: 20),
                   ],
-                  _buildReviewsSection(context),
+                  _buildReviewsSection(context, ref),
                   const SizedBox(height: 30),
                   const Text("Delivery Options", style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
                   const SizedBox(height: 10),
@@ -348,7 +365,8 @@ class ProductDetailsScreen extends ConsumerWidget {
     );
   }
 
-  Widget _buildReviewsSection(BuildContext context) {
+  Widget _buildReviewsSection(BuildContext context, WidgetRef ref) {
+    final reviewsAsync = ref.watch(productReviewsProvider(product.id));
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -357,26 +375,37 @@ class ProductDetailsScreen extends ConsumerWidget {
           children: [
             const Text("Reviews & Ratings", style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
             TextButton.icon(
-              onPressed: () => _showReviewDialog(context),
+              onPressed: () => _showReviewDialog(context, ref),
               icon: const Icon(LucideIcons.star, size: 16),
               label: const Text("Write Review"),
             ),
           ],
         ),
         const SizedBox(height: 10),
-        FutureBuilder<List<Map<String, dynamic>>>(
-          future: Supabase.instance.client
-              .from('marketplace_reviews')
-              .select()
-              .eq('product_id', product.id)
-              .order('created_at', ascending: false)
-              .limit(5)
-              .then((data) => List<Map<String, dynamic>>.from(data)),
-          builder: (context, snapshot) {
-            if (snapshot.connectionState == ConnectionState.waiting) {
-              return const Center(child: CircularProgressIndicator());
-            }
-            final reviews = snapshot.data ?? [];
+        reviewsAsync.when(
+          loading: () => const Center(child: CircularProgressIndicator()),
+          error: (e, _) => Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: Colors.grey.withValues(alpha: 0.05),
+              borderRadius: BorderRadius.circular(15),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Could not load reviews.',
+                    style: TextStyle(color: Colors.grey.shade600),
+                  ),
+                ),
+                TextButton(
+                  onPressed: () => ref.invalidate(productReviewsProvider(product.id)),
+                  child: const Text('RETRY'),
+                ),
+              ],
+            ),
+          ),
+          data: (reviews) {
             if (reviews.isEmpty) {
               return Container(
                 padding: const EdgeInsets.all(20),
@@ -402,9 +431,12 @@ class ProductDetailsScreen extends ConsumerWidget {
   }
 
   Widget _buildReviewTile(BuildContext context, Map<String, dynamic> review) {
-    final rating = (review['rating'] ?? 0) as int;
-    final reviewText = review['review'] as String? ?? '';
-    final createdAt = review['created_at'] as String? ?? '';
+    final rating = (review['rating'] as num?)?.toInt() ??
+        int.tryParse(review['rating']?.toString() ?? '') ??
+        0;
+    final reviewText = review['review']?.toString() ?? '';
+    final createdAt = review['created_at']?.toString() ?? '';
+    final parsedDate = createdAt.isEmpty ? null : DateTime.tryParse(createdAt);
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(15),
@@ -425,8 +457,8 @@ class ProductDetailsScreen extends ConsumerWidget {
               )),
               const SizedBox(width: 8),
               Text(
-                createdAt.isNotEmpty
-                    ? DateTime.parse(createdAt).toString().substring(0, 10)
+                parsedDate != null
+                    ? parsedDate.toString().substring(0, 10)
                     : '',
                 style: TextStyle(color: Colors.grey.shade400, fontSize: 11),
               ),
@@ -441,10 +473,10 @@ class ProductDetailsScreen extends ConsumerWidget {
     );
   }
 
-  void _showReviewDialog(BuildContext context) {
+  Future<void> _showReviewDialog(BuildContext context, WidgetRef ref) async {
     int rating = 5;
     final reviewCtrl = TextEditingController();
-    showModalBottomSheet(
+    await showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -489,7 +521,11 @@ class ProductDetailsScreen extends ConsumerWidget {
                   child: ElevatedButton(
                     onPressed: () async {
                       final user = Supabase.instance.client.auth.currentUser;
-                      if (user == null) return;
+                      if (user == null) {
+                        showAppSnackBar(ctx, 'Please sign in to review this product.',
+                            status: AppStatus.warning);
+                        return;
+                      }
                       try {
                         await Supabase.instance.client.from('marketplace_reviews').upsert({
                           'reviewer_id': user.id,
@@ -497,13 +533,17 @@ class ProductDetailsScreen extends ConsumerWidget {
                           'rating': rating,
                           'review': reviewCtrl.text.trim().isNotEmpty ? reviewCtrl.text.trim() : null,
                         }, onConflict: 'reviewer_id,product_id');
+                        ref.invalidate(productReviewsProvider(product.id));
                         if (ctx.mounted) {
-                          ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(content: Text("Review submitted!"), backgroundColor: Colors.green));
+                          showAppSnackBar(ctx, 'Review submitted!',
+                              status: AppStatus.success);
                           Navigator.pop(ctx);
                         }
                       } catch (e) {
+                        debugPrint('[ProductDetails] review submit failed: $e');
                         if (ctx.mounted) {
-                          ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text("Error: $e"), backgroundColor: Colors.red));
+                          showAppSnackBar(ctx, 'Could not submit your review. Please try again.',
+                              status: AppStatus.error);
                         }
                       }
                     },
@@ -517,6 +557,7 @@ class ProductDetailsScreen extends ConsumerWidget {
         ),
       ),
     );
+    reviewCtrl.dispose();
   }
 }
 

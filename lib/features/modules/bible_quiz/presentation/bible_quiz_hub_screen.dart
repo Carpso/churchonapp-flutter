@@ -90,8 +90,18 @@ class _BibleQuizHubScreenState extends ConsumerState<BibleQuizHubScreen> {
           ),
         );
       } else if (status == 'declined' || status == 'expired' || status == 'completed') {
-        // Terminal state — stop watching.
+        // Terminal state — stop watching and tell the inviter, who otherwise
+        // waited silently forever for a match that will never start.
         _inviteWatchers.remove(matchId)?.cancel();
+        if (status == 'declined' || status == 'expired') {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(status == 'declined'
+                  ? 'Your quiz challenge was declined.'
+                  : 'Your quiz challenge expired.'),
+            ),
+          );
+        }
       }
     });
     _inviteWatchers[matchId] = sub;
@@ -2482,10 +2492,31 @@ class _BibleQuizHubScreenState extends ConsumerState<BibleQuizHubScreen> {
                         ),
                       ),
                     ),
-                    error: (_, __) => const Center(
-                      child: Text(
-                        "Error loading leaderboard",
-                        style: TextStyle(color: Colors.red),
+                    error: (_, __) => Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(LucideIcons.alertTriangle,
+                              color: Colors.white24, size: 44),
+                          const SizedBox(height: 10),
+                          const Text(
+                            "Could not load the leaderboard",
+                            style: TextStyle(color: Colors.white70, fontWeight: FontWeight.bold),
+                          ),
+                          const SizedBox(height: 10),
+                          TextButton(
+                            onPressed: () {
+                              ref.invalidate(quizLeaderboardProvider);
+                              ref.invalidate(myQuizRankProvider);
+                            },
+                            child: Text(
+                              'RETRY',
+                              style: TextStyle(
+                                  color: AppTheme.platformPrimary,
+                                  fontWeight: FontWeight.bold),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
@@ -2619,6 +2650,7 @@ class _FriendPickerSheetState extends ConsumerState<_FriendPickerSheet> {
   List<Map<String, dynamic>> _members = [];
   List<Map<String, dynamic>> _filtered = [];
   bool _loading = true;
+  Object? _error;
   final _searchCtrl = TextEditingController();
 
   @override
@@ -2634,6 +2666,12 @@ class _FriendPickerSheetState extends ConsumerState<_FriendPickerSheet> {
   }
 
   Future<void> _loadMembers() async {
+    if (mounted) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
     try {
       final uid = Supabase.instance.client.auth.currentUser?.id;
       final res = await Supabase.instance.client
@@ -2652,7 +2690,13 @@ class _FriendPickerSheetState extends ConsumerState<_FriendPickerSheet> {
       }
     } catch (e) {
       debugPrint('Friend picker load error: $e');
-      if (mounted) setState(() => _loading = false);
+      // Never show "No members found" for a failed query.
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _error = e;
+        });
+      }
     }
   }
 
@@ -2723,12 +2767,31 @@ class _FriendPickerSheetState extends ConsumerState<_FriendPickerSheet> {
             child: _loading
                 ? const Center(
                     child: CircularProgressIndicator(color: Colors.white))
-                : _filtered.isEmpty
-                    ? const Center(
-                        child: Text('No members found',
-                            style: TextStyle(color: Colors.white54)),
+                : _error != null
+                    ? Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(LucideIcons.alertTriangle,
+                                color: Colors.white38, size: 40),
+                            const SizedBox(height: 10),
+                            const Text('Could not load church members',
+                                style: TextStyle(color: Colors.white70)),
+                            const SizedBox(height: 8),
+                            TextButton(
+                              onPressed: _loadMembers,
+                              child: const Text('RETRY',
+                                  style: TextStyle(color: Colors.amber)),
+                            ),
+                          ],
+                        ),
                       )
-                    : ListView.builder(
+                    : _filtered.isEmpty
+                        ? const Center(
+                            child: Text('No members found',
+                                style: TextStyle(color: Colors.white54)),
+                          )
+                        : ListView.builder(
                         itemCount: _filtered.length,
                         itemBuilder: (context, i) {
                           final m = _filtered[i];

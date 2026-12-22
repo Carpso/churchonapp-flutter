@@ -5,43 +5,10 @@ import 'package:lucide_icons/lucide_icons.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:church_on_app/core/services/tenant_service.dart';
 import 'package:church_on_app/core/providers/profile_provider.dart';
+import 'package:church_on_app/core/widgets/app_feedback.dart';
 import 'package:church_on_app/core/widgets/app_image.dart';
 import 'package:church_on_app/features/admin/presentation/ministry_management_screen.dart';
-
-final ministriesStreamProvider = StreamProvider<List<Map<String, dynamic>>>((ref) {
-  final tenant = ref.watch(currentTenantProvider);
-  if (tenant == null) return const Stream.empty();
-  final client = Supabase.instance.client;
-    return client
-      .from('ministries')
-      .stream(primaryKey: ['id'])
-      .eq('tenant_id', tenant.id)
-      .map((data) {
-        final list = List<Map<String, dynamic>>.from(data);
-        // Realtime streams must NOT use server-side .order() — sort client-side
-        // to avoid refresh loops / disappearing content.
-        list.sort((a, b) => (a['name']?.toString() ?? '').compareTo(b['name']?.toString() ?? ''));
-        return list;
-      });
-});
-
-final userMinistryMembershipsProvider = FutureProvider.autoDispose((ref) async {
-  final profile = ref.watch(profileProvider).value;
-  if (profile == null) return <String>[];
-  final res = await Supabase.instance.client
-      .from('ministry_members')
-      .select('ministry_id')
-      .eq('profile_id', profile.id);
-  return (res as List).map((r) => r['ministry_id'].toString()).toList();
-});
-
-final ministryMembersCountProvider = FutureProvider.family.autoDispose<int, String>((ref, ministryId) async {
-  final res = await Supabase.instance.client
-      .from('ministry_members')
-      .select('id')
-      .eq('ministry_id', ministryId);
-  return (res as List).length;
-});
+import '../data/ministry_providers.dart';
 
 class MinistriesScreen extends ConsumerStatefulWidget {
   /// When [embedded] is true the screen renders body-only (no Scaffold/AppBar)
@@ -56,10 +23,10 @@ class MinistriesScreen extends ConsumerStatefulWidget {
 
 class _MinistriesScreenState extends ConsumerState<MinistriesScreen> {
   final _client = Supabase.instance.client;
-  late Future<Set<String>> _joinedFuture;
 
   /// Who may create/edit ministries: platform staff + tenant leadership
-  /// (admin, pastor, bishop, APOSTLE, prophet, general secretary, leaders).
+  /// (admin, pastor, bishop, APOSTLE, prophet, general secretary, leaders,
+  /// treasurer). Must stay in sync with the ministry management RLS roles.
   static bool _canManageMinistries(String? role) {
     if (role == null) return false;
     return const {
@@ -75,38 +42,28 @@ class _MinistriesScreenState extends ConsumerState<MinistriesScreen> {
       'prophet',
       'general_secretary',
       'general_treasurer',
+      'treasurer',
       'leader',
       'department_leader',
     }.contains(role);
   }
 
-  @override
-  void initState() {
-    super.initState();
-    _joinedFuture = _loadJoinedMinistries();
-  }
-
-  Future<Set<String>> _loadJoinedMinistries() async {
-    final profile = ref.read(profileProvider).value;
-    if (profile == null) return <String>{};
-    final res = await _client
-        .from('ministry_members')
-        .select('ministry_id')
-        .eq('profile_id', profile.id);
-    return (res as List).map((r) => r['ministry_id'].toString()).toSet();
-  }
-
   Future<void> _toggleJoin(Map<String, dynamic> ministry) async {
     final profile = ref.read(profileProvider).value;
-    if (profile == null) return;
+    if (profile == null) {
+      showAppSnackBar(context, 'Please sign in to join a ministry.',
+          status: AppStatus.warning);
+      return;
+    }
     final ministryId = ministry['id'].toString();
-    final joined = await _joinedFuture;
+    final ministryName = ministry['name'] ?? 'ministry';
+    final joined = await ref.read(myMinistryMembershipsProvider.future);
     if (!mounted) return;
     if (joined.contains(ministryId)) {
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: Text('Leave ${ministry['name'] ?? 'ministry'}?'),
+          title: Text('Leave $ministryName?'),
           content: const Text('Are you sure you want to leave this ministry? You will no longer receive ministry updates.'),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
@@ -118,35 +75,67 @@ class _MinistriesScreenState extends ConsumerState<MinistriesScreen> {
           ],
         ),
       );
-      if (confirmed != true) return;
-      await _client
-          .from('ministry_members')
-          .delete()
-          .eq('ministry_id', ministryId)
-          .eq('profile_id', profile.id);
-      setState(() {
-        _joinedFuture = _loadJoinedMinistries();
-      });
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Left ${ministry['name'] ?? 'ministry'}'), backgroundColor: Colors.orange),
-        );
+      if (confirmed != true || !mounted) return;
+      try {
+        final rows = await _client
+            .from('ministry_members')
+            .delete()
+            .eq('ministry_id', ministryId)
+            .eq('profile_id', profile.id)
+            .select('id');
+        ref.invalidate(myMinistryMembershipsProvider);
+        ref.invalidate(ministryMembersCountProvider(ministryId));
+        if (!mounted) return;
+        if ((rows as List).isEmpty) {
+          showAppSnackBar(context, 'You were not a member of $ministryName.',
+              status: AppStatus.warning);
+        } else {
+          showAppSnackBar(context, 'Left $ministryName',
+              status: AppStatus.success);
+        }
+      } catch (e) {
+        debugPrint('[Ministries] leave failed: $e');
+        if (mounted) {
+          showAppSnackBar(context, 'Could not leave this ministry. Please try again.',
+              status: AppStatus.error);
+        }
       }
     } else {
-      await _client.from('ministry_members').insert({
-        'ministry_id': ministryId,
-        'profile_id': profile.id,
-        'tenant_id': profile.tenantId,
-        'role': 'member',
-        'joined_at': DateTime.now().toIso8601String(),
-      });
-      setState(() {
-        _joinedFuture = _loadJoinedMinistries();
-      });
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Joined ${ministry['name'] ?? 'ministry'}!'), backgroundColor: Colors.green),
-        );
+      try {
+        await _client.from('ministry_members').insert({
+          'ministry_id': ministryId,
+          'profile_id': profile.id,
+          'tenant_id': profile.tenantId,
+          'role': 'member',
+          'joined_at': DateTime.now().toIso8601String(),
+        });
+        ref.invalidate(myMinistryMembershipsProvider);
+        ref.invalidate(ministryMembersCountProvider(ministryId));
+        if (mounted) {
+          showAppSnackBar(context, 'Joined $ministryName!',
+              status: AppStatus.success);
+        }
+      } on PostgrestException catch (e) {
+        // Already a member (concurrent join) is not a failure.
+        if (e.code == '23505') {
+          ref.invalidate(myMinistryMembershipsProvider);
+          if (mounted) {
+            showAppSnackBar(context, 'You are already a member of $ministryName.',
+                status: AppStatus.info);
+          }
+          return;
+        }
+        debugPrint('[Ministries] join failed: $e');
+        if (mounted) {
+          showAppSnackBar(context, 'Could not join this ministry. Please try again.',
+              status: AppStatus.error);
+        }
+      } catch (e) {
+        debugPrint('[Ministries] join failed: $e');
+        if (mounted) {
+          showAppSnackBar(context, 'Could not join this ministry. Please try again.',
+              status: AppStatus.error);
+        }
       }
     }
   }
@@ -164,29 +153,28 @@ class _MinistriesScreenState extends ConsumerState<MinistriesScreen> {
     final body = RefreshIndicator(
       onRefresh: () async {
         ref.invalidate(ministriesStreamProvider);
-        setState(() {
-          _joinedFuture = _loadJoinedMinistries();
-        });
+        ref.invalidate(myMinistryMembershipsProvider);
       },
       child: ref.watch(ministriesStreamProvider).when(
         data: (ministries) {
           if (ministries.isEmpty) {
             return _buildEmptyState(context);
           }
-          return FutureBuilder<Set<String>>(
-            future: _joinedFuture,
-            builder: (context, snapshot) {
-              final joined = snapshot.data ?? <String>{};
-              return ListView.builder(
-                padding: EdgeInsets.fromLTRB(20, 10, 20, widget.embedded ? 40 : 100),
-                itemCount: ministries.length,
-                itemBuilder: (context, index) => _buildMinistryCard(ministries[index], joined, isAdmin),
-              );
-            },
+          final joinedAsync = ref.watch(myMinistryMembershipsProvider);
+          final joined = joinedAsync.value ?? <String>{};
+          return ListView.builder(
+            padding: EdgeInsets.fromLTRB(20, 10, 20, widget.embedded ? 40 : 100),
+            itemCount: ministries.length,
+            itemBuilder: (context, index) =>
+                _buildMinistryCard(ministries[index], joined, isAdmin),
           );
         },
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (err, _) => Center(child: Text('Error: $err')),
+        error: (err, _) => AppErrorView(
+          message: 'Could not load ministries.',
+          technicalDetail: err.toString(),
+          onRetry: () => ref.invalidate(ministriesStreamProvider),
+        ),
       ),
     );
 
@@ -223,20 +211,31 @@ class _MinistriesScreenState extends ConsumerState<MinistriesScreen> {
     String? leaderAvatar;
 
     try {
+      // Membership ROLE lives on ministry_members (profiles.role is the
+      // church-wide role) — fetch both and merge per member.
       final rows = await _client
           .from('ministry_members')
-          .select('profile_id')
+          .select('profile_id, role')
           .eq('ministry_id', ministryId);
-      final ids = (rows as List)
-          .map((r) => r['profile_id']?.toString() ?? '')
-          .where((s) => s.isNotEmpty)
-          .toList();
+      final roleById = <String, String>{};
+      final ids = <String>[];
+      for (final r in (rows as List)) {
+        final id = r['profile_id']?.toString() ?? '';
+        if (id.isEmpty) continue;
+        ids.add(id);
+        roleById[id] = r['role']?.toString() ?? 'member';
+      }
       if (ids.isNotEmpty) {
         final profs = await _client
             .from('profiles')
-            .select('id, full_name, avatar_url, role')
-            .inFilter('id', ids);
-        members = List<Map<String, dynamic>>.from(profs as List);
+            .select('id, full_name, avatar_url')
+            .inFilter('id', ids.toSet().toList());
+        members = List<Map<String, dynamic>>.from(profs as List)
+            .map((p) => {
+                  ...p,
+                  'role': roleById[p['id']?.toString()] ?? 'member',
+                })
+            .toList();
       }
       if (leaderId != null && leaderId.isNotEmpty) {
         final leader = await _client
@@ -249,6 +248,10 @@ class _MinistriesScreenState extends ConsumerState<MinistriesScreen> {
       }
     } catch (e) {
       debugPrint('Ministry details load failed: $e');
+      if (mounted) {
+        showAppSnackBar(context, 'Could not load the full ministry details.',
+            status: AppStatus.warning);
+      }
     }
 
     if (!mounted) return;
@@ -366,168 +369,160 @@ class _MinistriesScreenState extends ConsumerState<MinistriesScreen> {
     final isActive = ministry['is_active'] != false;
     final leaderId = ministry['leader_id'] as String?;
 
-    return FutureBuilder<Map<String, dynamic>?>(
-      future: leaderId != null
-          ? _client.from('profiles').select('full_name,avatar_url').eq('id', leaderId).maybeSingle()
-          : Future.value(null),
-      builder: (context, leaderSnapshot) {
-        final leaderName = leaderSnapshot.data?['full_name']?.toString() ?? 'No leader';
-        final leaderAvatar = leaderSnapshot.data?['avatar_url']?.toString();
-        return FutureBuilder(
-          future: _client.from('ministry_members').select('id').eq('ministry_id', ministryId),
-          builder: (context, countSnapshot) {
-            final count = (countSnapshot.data as List?)?.length ?? 0;
-            final theme = Theme.of(context);
-            return PremiumCard(
-              margin: const EdgeInsets.only(bottom: 12),
-              padding: const EdgeInsets.all(14),
-              onTap: () => _showMinistryDetails(ministry),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Container(
-                        width: 46,
-                        height: 46,
-                        decoration: BoxDecoration(
-                          color: (isActive ? theme.colorScheme.primary : theme.colorScheme.onSurfaceVariant)
-                              .withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        child: Icon(
-                          LucideIcons.church,
-                          color: isActive ? theme.colorScheme.primary : theme.colorScheme.onSurfaceVariant,
-                          size: 22,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              ministry['name']?.toString() ?? 'Unnamed Ministry',
-                              style: theme.textTheme.bodyMedium?.copyWith(
-                                fontWeight: FontWeight.w800,
-                                color: theme.colorScheme.onSurface,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            const SizedBox(height: 3),
-                            Row(
-                              children: [
-                                if (leaderAvatar != null && leaderAvatar.isNotEmpty)
-                                  AppImage(
-                                    leaderAvatar,
-                                    width: 16,
-                                    height: 16,
-                                    fit: BoxFit.cover,
-                                    borderRadius: BorderRadius.circular(8),
-                                  )
-                                else
-                                  Icon(LucideIcons.user, size: 13, color: theme.colorScheme.onSurfaceVariant),
-                                const SizedBox(width: 5),
-                                Expanded(
-                                  child: Text(
-                                    leaderName,
-                                    style: theme.textTheme.bodySmall?.copyWith(
-                                      color: theme.colorScheme.onSurfaceVariant,
-                                      fontSize: 11.5,
-                                    ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                      if (isAdmin)
-                        IconButton(
-                          tooltip: 'Manage ministries',
-                          visualDensity: VisualDensity.compact,
-                          icon: Icon(LucideIcons.settings2, size: 17, color: theme.colorScheme.onSurfaceVariant),
-                          onPressed: () => _navigateToManagement(context),
-                        ),
-                    ],
-                  ),
-                  if ((ministry['description'] as String?)?.isNotEmpty ?? false) ...[
-                    const SizedBox(height: 10),
+    // Providers (not FutureBuilders) so a rebuild never re-fires the queries.
+    final leaderAsync = leaderId == null ? null : ref.watch(ministryLeaderProvider(leaderId));
+    final countAsync = ref.watch(ministryMembersCountProvider(ministryId));
+    final leaderName = leaderAsync?.value?['full_name']?.toString() ?? 'No leader';
+    final leaderAvatar = leaderAsync?.value?['avatar_url']?.toString();
+    final count = countAsync.value ?? 0;
+    final theme = Theme.of(context);
+
+    return PremiumCard(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(14),
+      onTap: () => _showMinistryDetails(ministry),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 46,
+                height: 46,
+                decoration: BoxDecoration(
+                  color: (isActive ? theme.colorScheme.primary : theme.colorScheme.onSurfaceVariant)
+                      .withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Icon(
+                  LucideIcons.church,
+                  color: isActive ? theme.colorScheme.primary : theme.colorScheme.onSurfaceVariant,
+                  size: 22,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
                     Text(
-                      ministry['description'] as String,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                        height: 1.35,
+                      ministry['name']?.toString() ?? 'Unnamed Ministry',
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w800,
+                        color: theme.colorScheme.onSurface,
                       ),
-                      maxLines: 2,
+                      maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
-                  ],
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Flexible(
-                        child: Wrap(
-                          spacing: 6,
-                          runSpacing: 6,
-                          children: [
-                            PremiumPill(
-                              label: ministry['meeting_day'] != null
-                                  ? '${ministry['meeting_day']} \u00b7 ${ministry['meeting_time'] ?? ''}'
-                                  : 'No schedule',
-                              icon: LucideIcons.clock,
-                              color: theme.colorScheme.primary,
-                              dense: true,
+                    const SizedBox(height: 3),
+                    Row(
+                      children: [
+                        if (leaderAvatar != null && leaderAvatar.isNotEmpty)
+                          AppImage(
+                            leaderAvatar,
+                            width: 16,
+                            height: 16,
+                            fit: BoxFit.cover,
+                            borderRadius: BorderRadius.circular(8),
+                          )
+                        else
+                          Icon(LucideIcons.user, size: 13, color: theme.colorScheme.onSurfaceVariant),
+                        const SizedBox(width: 5),
+                        Expanded(
+                          child: Text(
+                            leaderName,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                              fontSize: 11.5,
                             ),
-                            PremiumPill(
-                              label: '$count members',
-                              icon: LucideIcons.users,
-                              color: const Color(0xFF2563EB),
-                              dense: true,
-                            ),
-                            if (isJoined)
-                              PremiumPill(
-                                label: 'Joined',
-                                icon: LucideIcons.checkCircle,
-                                color: const Color(0xFF059669),
-                                dense: true,
-                              ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      SizedBox(
-                        height: 34,
-                        child: FilledButton(
-                          onPressed: () => _toggleJoin(ministry),
-                          style: FilledButton.styleFrom(
-                            backgroundColor: isJoined
-                                ? theme.colorScheme.surfaceContainerHighest
-                                : theme.colorScheme.primary,
-                            foregroundColor:
-                                isJoined ? theme.colorScheme.onSurface : Colors.black,
-                            padding: const EdgeInsets.symmetric(horizontal: 14),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            textStyle:
-                                const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                           ),
-                          child: Text(isJoined ? 'Joined' : 'Join'),
                         ),
-                      ),
-                    ],
-                  ),
-                ],
+                      ],
+                    ),
+                  ],
+                ),
               ),
-            );
-          },
-        );
-      },
+              if (isAdmin)
+                IconButton(
+                  tooltip: 'Manage ministries',
+                  visualDensity: VisualDensity.compact,
+                  icon: Icon(LucideIcons.settings2, size: 17, color: theme.colorScheme.onSurfaceVariant),
+                  onPressed: () => _navigateToManagement(context),
+                ),
+            ],
+          ),
+          if ((ministry['description'] as String?)?.isNotEmpty ?? false) ...[
+            const SizedBox(height: 10),
+            Text(
+              ministry['description'] as String,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+                height: 1.35,
+              ),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ],
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Flexible(
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    PremiumPill(
+                      label: ministry['meeting_day'] != null
+                          ? '${ministry['meeting_day']} \u00b7 ${ministry['meeting_time'] ?? ''}'
+                          : 'No schedule',
+                      icon: LucideIcons.clock,
+                      color: theme.colorScheme.primary,
+                      dense: true,
+                    ),
+                    PremiumPill(
+                      label: '$count members',
+                      icon: LucideIcons.users,
+                      color: const Color(0xFF2563EB),
+                      dense: true,
+                    ),
+                    if (isJoined)
+                      PremiumPill(
+                        label: 'Joined',
+                        icon: LucideIcons.checkCircle,
+                        color: const Color(0xFF059669),
+                        dense: true,
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              SizedBox(
+                height: 34,
+                child: FilledButton(
+                  onPressed: () => _toggleJoin(ministry),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: isJoined
+                        ? theme.colorScheme.surfaceContainerHighest
+                        : theme.colorScheme.primary,
+                    foregroundColor:
+                        isJoined ? theme.colorScheme.onSurface : Colors.black,
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    textStyle:
+                        const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+                  ),
+                  child: Text(isJoined ? 'Joined' : 'Join'),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 

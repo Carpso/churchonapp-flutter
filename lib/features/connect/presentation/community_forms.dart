@@ -3,11 +3,19 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 
 import 'package:church_on_app/core/providers/profile_provider.dart';
+import 'package:church_on_app/core/widgets/app_feedback.dart';
 import 'package:church_on_app/core/widgets/kael_explain_sheet.dart';
 import '../data/community_service.dart';
 
+/// Max lengths accepted by the forms (mirrors the DB text columns' intent).
+const int kCommunityNameMax = 80;
+const int kCommunityDescriptionMax = 500;
+
 /// Can the signed-in user manage (edit/delete) this community/group?
-/// True for the creator, and for church leadership of the same tenant.
+/// True for the creator, and for church leadership of the SAME tenant.
+///
+/// A row with no tenant is never manageable by leadership: the old
+/// `rowTenant == null || ...` check let any leader edit every un-tenanted row.
 bool canManageCommunity(WidgetRef ref, Map<String, dynamic> row) {
   final profile = ref.read(profileProvider).value;
   if (profile == null) return false;
@@ -15,7 +23,10 @@ bool canManageCommunity(WidgetRef ref, Map<String, dynamic> row) {
   if (uid != null && uid.isNotEmpty && uid == profile.id) return true;
   if (!profile.isLeadershipTeam) return false;
   final rowTenant = row['tenantId']?.toString();
-  return rowTenant == null || rowTenant == profile.tenantId;
+  final myTenant = profile.tenantId;
+  if (rowTenant == null || rowTenant.isEmpty) return false;
+  if (myTenant == null || myTenant.isEmpty) return false;
+  return rowTenant == myTenant;
 }
 
 /// Create / edit a community.
@@ -98,35 +109,64 @@ Future<bool> showCommunityForm(
                       ? null
                       : () async {
                           final name = nameCtrl.text.trim();
-                          if (name.isEmpty) return;
+                          if (name.isEmpty) {
+                            showAppSnackBar(context,
+                                'Please enter a community name.',
+                                status: AppStatus.warning);
+                            return;
+                          }
+                          if (name.length > kCommunityNameMax) {
+                            showAppSnackBar(context,
+                                'Name is too long (max $kCommunityNameMax characters).',
+                                status: AppStatus.warning);
+                            return;
+                          }
+                          final description = descCtrl.text.trim();
+                          if (description.length > kCommunityDescriptionMax) {
+                            showAppSnackBar(context,
+                                'Description is too long (max $kCommunityDescriptionMax characters).',
+                                status: AppStatus.warning);
+                            return;
+                          }
                           setLocal(() => busy = true);
                           try {
                             final service =
                                 ref.read(communityServiceProvider);
                             if (isEdit) {
-                              await service.updateCommunity(
+                              final ok = await service.updateCommunity(
                                 existing['id'].toString(),
                                 name: name,
-                                description: descCtrl.text.trim(),
+                                description: description,
                                 isPublic: isPublic,
                               );
+                              if (!ok) {
+                                throw Exception(
+                                    'This community could not be updated. '
+                                    'It may have been removed, or you may not have permission.');
+                              }
                             } else {
-                              await service.createCommunity(
+                              final id = await service.createCommunity(
                                 name: name,
-                                description: descCtrl.text.trim().isEmpty
-                                    ? null
-                                    : descCtrl.text.trim(),
+                                description:
+                                    description.isEmpty ? null : description,
                                 isPublic: isPublic,
                               );
+                              if (id == null) {
+                                throw Exception(
+                                    'Could not create the community. '
+                                    'Select a church and try again.');
+                              }
                             }
                             if (ctx.mounted) Navigator.pop(ctx, true);
                           } catch (e) {
+                            debugPrint('[CommunityForm] save failed: $e');
                             setLocal(() => busy = false);
                             if (ctx.mounted) {
-                              ScaffoldMessenger.of(ctx).showSnackBar(
-                                  SnackBar(
-                                      content:
-                                          Text('Could not save: $e')));
+                              showAppSnackBar(
+                                ctx,
+                                'Could not save the community. Please try again.',
+                                status: AppStatus.error,
+                              );
                             }
                           }
                         },
@@ -164,6 +204,7 @@ Future<bool> showGroupForm(
   final subCtrl =
       TextEditingController(text: existing?['subtitle']?.toString() ?? '');
   var isAnnouncement = existing?['isAnnouncement'] as bool? ?? false;
+  var isPublic = existing?['isPublic'] as bool? ?? true;
   String? communityId = existing?['communityId']?.toString() ??
       (communities.isNotEmpty ? communities.first['id']?.toString() : null);
   var busy = false;
@@ -247,6 +288,18 @@ Future<bool> showGroupForm(
                 subtitle: const Text('Only admins post; everyone reads',
                     style: TextStyle(fontSize: 11)),
               ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                value: isPublic,
+                onChanged: (v) => setLocal(() => isPublic = v),
+                title: const Text('Open to my church',
+                    style: TextStyle(fontSize: 13)),
+                subtitle: Text(
+                    isPublic
+                        ? 'Anyone in the church can find and join'
+                        : 'Invite only group',
+                    style: const TextStyle(fontSize: 11)),
+              ),
               const SizedBox(height: 12),
               SizedBox(
                 width: double.infinity,
@@ -255,38 +308,73 @@ Future<bool> showGroupForm(
                       ? null
                       : () async {
                           final title = titleCtrl.text.trim();
-                          if (title.isEmpty) return;
+                          if (title.isEmpty) {
+                            showAppSnackBar(context,
+                                'Please enter a group name.',
+                                status: AppStatus.warning);
+                            return;
+                          }
+                          if (title.length > kCommunityNameMax) {
+                            showAppSnackBar(context,
+                                'Name is too long (max $kCommunityNameMax characters).',
+                                status: AppStatus.warning);
+                            return;
+                          }
+                          final subtitle = subCtrl.text.trim();
+                          if (subtitle.length > kCommunityDescriptionMax) {
+                            showAppSnackBar(context,
+                                'Description is too long (max $kCommunityDescriptionMax characters).',
+                                status: AppStatus.warning);
+                            return;
+                          }
+                          if (!isEdit && communityId == null) {
+                            showAppSnackBar(context,
+                                'Create a community first, then add groups inside it.',
+                                status: AppStatus.warning);
+                            return;
+                          }
                           setLocal(() => busy = true);
                           try {
                             final service =
                                 ref.read(communityServiceProvider);
                             if (isEdit) {
-                              await service.updateGroup(
+                              final ok = await service.updateGroup(
                                 existing['id'].toString(),
                                 title: title,
-                                subtitle: subCtrl.text.trim(),
+                                subtitle: subtitle,
                                 isAnnouncement: isAnnouncement,
+                                isPublic: isPublic,
                               );
-                            } else {
-                              if (communityId == null) {
-                                throw Exception('Pick a community');
+                              if (!ok) {
+                                throw Exception(
+                                    'This group could not be updated. '
+                                    'It may have been removed, or you may not have permission.');
                               }
-                              await service.createGroup(
+                            } else {
+                              final id = await service.createGroup(
                                 communityId: communityId!,
                                 title: title,
-                                subtitle: subCtrl.text.trim().isEmpty
-                                    ? null
-                                    : subCtrl.text.trim(),
+                                subtitle:
+                                    subtitle.isEmpty ? null : subtitle,
                                 isAnnouncement: isAnnouncement,
+                                isPublic: isPublic,
                               );
+                              if (id == null) {
+                                throw Exception(
+                                    'Could not create the group. '
+                                    'Select a church and try again.');
+                              }
                             }
                             if (ctx.mounted) Navigator.pop(ctx, true);
                           } catch (e) {
+                            debugPrint('[GroupForm] save failed: $e');
                             setLocal(() => busy = false);
                             if (ctx.mounted) {
-                              ScaffoldMessenger.of(ctx).showSnackBar(
-                                  SnackBar(
-                                      content: Text('Could not save: $e')));
+                              showAppSnackBar(
+                                ctx,
+                                'Could not save the group. Please try again.',
+                                status: AppStatus.error,
+                              );
                             }
                           }
                         },

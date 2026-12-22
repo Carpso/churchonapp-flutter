@@ -54,6 +54,10 @@ class FakeFilterBuilder extends Mock
   @override
   PostgrestFilterBuilder<List<Map<String, dynamic>>> or(String filters, {String? referencedTable}) => this;
 
+  /// `postProduct` re-selects the inserted id to verify the write happened.
+  @override
+  PostgrestTransformBuilder<List<Map<String, dynamic>>> select([String columns = '*']) => this;
+
   @override
   Future<R> then<R>(FutureOr<R> Function(List<Map<String, dynamic>>) onValue,
       {Function? onError}) {
@@ -74,7 +78,10 @@ void main() {
     service = MarketplaceService(mockClient);
 
     when(() => mockQuery.select(any())).thenAnswer((_) => defaultFilter);
-    when(() => mockQuery.insert(any())).thenAnswer((_) => defaultFilter);
+    when(() => mockQuery.insert(any())).thenAnswer(
+        (_) => FakeFilterBuilder([
+              {'id': 'new-id'}
+            ]));
   });
 
   group('fetchProducts', () {

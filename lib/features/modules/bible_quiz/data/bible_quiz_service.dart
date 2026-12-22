@@ -639,36 +639,34 @@ final bibleQuizServiceProvider = Provider((ref) => BibleQuizService());
 /// Global Church Coin leaderboard: ALL tenants, ranked by CC balance.
 /// "Public" players = registered church members who haven't opted out
 /// (profiles.hide_from_leaderboard).
+///
+/// Errors are RETHROWN (previously swallowed into `[]`): an empty list made a
+/// failed RPC look exactly like "no ranked players yet", so a broken
+/// leaderboard was indistinguishable from an empty one.
 final quizLeaderboardProvider =
     FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) async {
   final client = Supabase.instance.client;
-  try {
-    final res = await client.rpc('get_quiz_cc_leaderboard', params: {
-      'p_limit': 50,
-      'p_min_coins': 0,
-    });
-    return List<Map<String, dynamic>>.from(res as List);
-  } catch (_) {
-    return [];
-  }
+  final res = await client.rpc('get_quiz_cc_leaderboard', params: {
+    'p_limit': 50,
+    'p_min_coins': 0,
+  });
+  return List<Map<String, dynamic>>.from(res as List);
 });
 
+/// The signed-in user's rank on the CC leaderboard ("#12"), or "N/A" when they
+/// are not ranked / not signed in.
 final myQuizRankProvider = FutureProvider<String>((ref) async {
   final client = Supabase.instance.client;
   final user = client.auth.currentUser;
   if (user == null) return "N/A";
 
-  try {
-    final res = await client.rpc('get_quiz_cc_leaderboard', params: {
-      'p_limit': 1000,
-      'p_min_coins': 0,
-    });
-    final list = List<Map<String, dynamic>>.from(res as List);
-    int rank = list.indexWhere((p) => p['user_id'] == user.id) + 1;
-    return rank > 0 ? "#$rank" : "N/A";
-  } catch (_) {
-    return "N/A";
-  }
+  final res = await client.rpc('get_quiz_cc_leaderboard', params: {
+    'p_limit': 1000,
+    'p_min_coins': 0,
+  });
+  final list = List<Map<String, dynamic>>.from(res as List);
+  final index = list.indexWhere((p) => p['user_id']?.toString() == user.id);
+  return index >= 0 ? "#${index + 1}" : "N/A";
 });
 
 /// Whether the current user may manage quiz content (superadmin / coa_employee

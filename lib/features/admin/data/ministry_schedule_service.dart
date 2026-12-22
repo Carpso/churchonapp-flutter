@@ -41,14 +41,15 @@ class MinistryScheduleEntry {
 
   factory MinistryScheduleEntry.fromJson(Map<String, dynamic> json) => MinistryScheduleEntry(
         id: (json['id'] ?? '').toString(),
-        ministryName: (json['ministry_name'] ?? '') as String,
-        date: DateTime.parse((json['scheduled_for'] ?? DateTime.now().toIso8601String().substring(0, 10)) as String),
+        ministryName: (json['ministry_name'] ?? '').toString(),
+        // Unguarded DateTime.parse crashed the whole month view on one bad row.
+        date: DateTime.tryParse((json['scheduled_for'] ?? '').toString()) ?? DateTime.now(),
         time: _parseTime(json['start_time']),
         endTime: json['end_time'] != null ? _parseTime(json['end_time']) : null,
-        location: (json['location'] ?? '') as String? ?? '',
-        leader: (json['leader'] ?? '') as String? ?? '',
-        notes: json['notes'] as String?,
-        recurrence: (json['recurrence'] ?? 'none') as String,
+        location: (json['location'] ?? '').toString(),
+        leader: (json['leader'] ?? '').toString(),
+        notes: json['notes']?.toString(),
+        recurrence: (json['recurrence'] ?? 'none').toString(),
       );
 }
 
@@ -71,28 +72,29 @@ class MinistryScheduleService {
 
   String get _userId {
     final user = _client.auth.currentUser;
-    if (user == null) throw Exception('Not authenticated');
+    if (user == null) {
+      throw Exception('Please sign in again to save the schedule.');
+    }
     return user.id;
   }
 
   /// Fetch all ministry schedules for the given tenant within [month] (bounded).
+  ///
+  /// Errors are RETHROWN: returning `[]` made a failed query look like
+  /// "no schedules this month" and the screen's error/retry state was dead.
   Future<List<MinistryScheduleEntry>> fetchForMonth(String tenantId, DateTime month) async {
-    try {
-      final start = DateTime(month.year, month.month, 1);
-      final end = DateTime(month.year, month.month + 1, 1);
-      final res = await _client
-          .from('ministry_schedules')
-          .select()
-          .eq('tenant_id', tenantId)
-          .gte('scheduled_for', start.toIso8601String().substring(0, 10))
-          .lt('scheduled_for', end.toIso8601String().substring(0, 10))
-          .order('scheduled_for', ascending: false);
-      return (res as List).map((e) => MinistryScheduleEntry.fromJson(Map<String, dynamic>.from(e))).toList();
-    } catch (e, s) {
-      debugPrint('fetchForMonth error: $e');
-      debugPrint(s.toString());
-      return [];
-    }
+    final start = DateTime(month.year, month.month, 1);
+    final end = DateTime(month.year, month.month + 1, 1);
+    final res = await _client
+        .from('ministry_schedules')
+        .select()
+        .eq('tenant_id', tenantId)
+        .gte('scheduled_for', start.toIso8601String().substring(0, 10))
+        .lt('scheduled_for', end.toIso8601String().substring(0, 10))
+        .order('scheduled_for', ascending: false);
+    return (res as List)
+        .map((e) => MinistryScheduleEntry.fromJson(Map<String, dynamic>.from(e)))
+        .toList();
   }
 
   Future<MinistryScheduleEntry?> create({
@@ -124,14 +126,19 @@ class MinistryScheduleService {
     return res != null ? MinistryScheduleEntry.fromJson(Map<String, dynamic>.from(res)) : null;
   }
 
-  Future<void> update(String id, {
+  /// Update an entry. Returns false when no row was written (missing row or
+  /// RLS denial). `clearEndTime` / `clearNotes` explicitly null those columns,
+  /// since a `null` argument means "leave unchanged".
+  Future<bool> update(String id, {
     String? ministryName,
     DateTime? date,
     TimeOfDay? time,
     TimeOfDay? endTime,
+    bool clearEndTime = false,
     String? location,
     String? leader,
     String? notes,
+    bool clearNotes = false,
     String? recurrence,
   }) async {
     final payload = <String, dynamic>{'updated_at': DateTime.now().toIso8601String()};
@@ -139,15 +146,28 @@ class MinistryScheduleService {
     if (date != null) payload['scheduled_for'] = date.toIso8601String().substring(0, 10);
     if (time != null) payload['start_time'] = _timeToString(time);
     if (endTime != null) payload['end_time'] = _timeToString(endTime);
+    if (clearEndTime) payload['end_time'] = null;
     if (location != null) payload['location'] = location;
     if (leader != null) payload['leader'] = leader;
     if (notes != null) payload['notes'] = notes;
+    if (clearNotes) payload['notes'] = null;
     if (recurrence != null) payload['recurrence'] = recurrence;
-    await _client.from('ministry_schedules').update(payload).eq('id', id);
+    final rows = await _client
+        .from('ministry_schedules')
+        .update(payload)
+        .eq('id', id)
+        .select('id');
+    return (rows as List).isNotEmpty;
   }
 
-  Future<void> delete(String id) async {
-    await _client.from('ministry_schedules').delete().eq('id', id);
+  /// Returns false when nothing was deleted (missing row or RLS denial).
+  Future<bool> delete(String id) async {
+    final rows = await _client
+        .from('ministry_schedules')
+        .delete()
+        .eq('id', id)
+        .select('id');
+    return (rows as List).isNotEmpty;
   }
 }
 
@@ -156,16 +176,23 @@ final ministryScheduleServiceProvider = Provider<MinistryScheduleService>((ref) 
   return MinistryScheduleService(client);
 });
 
-/// Month-scoped, tenant-scoped provider. Bounded to one month for mega-church scale.
-final ministryScheduleMonthProvider = FutureProvider.autoDispose.family<List<MinistryScheduleEntry>, String>((ref, key) async {
-  final parts = key.split('|');
-  if (parts.length != 3) return [];
-  final tenantId = parts[0];
-  final year = int.parse(parts[1]);
-  final month = int.parse(parts[2]);
+/// Month-scoped, tenant-scoped provider. Bounded to one month for
+/// mega-church scale.
+///
+/// The family key is a Dart RECORD (value equality). The old `'tenant|year|month'`
+/// string was split and `int.parse`d, which threw on any malformed key.
+typedef MinistryMonthKey = ({String tenantId, int year, int month});
+
+final ministryScheduleMonthProvider =
+    FutureProvider.autoDispose.family<List<MinistryScheduleEntry>, MinistryMonthKey>(
+        (ref, key) async {
   final service = ref.watch(ministryScheduleServiceProvider);
-  return service.fetchForMonth(tenantId, DateTime(year, month, 1));
+  return service.fetchForMonth(
+    key.tenantId,
+    DateTime(key.year, key.month, 1),
+  );
 });
 
 /// Convenience key builder.
-String ministryMonthKey(String tenantId, DateTime month) => '$tenantId|${month.year}|${month.month}';
+MinistryMonthKey ministryMonthKey(String tenantId, DateTime month) =>
+    (tenantId: tenantId, year: month.year, month: month.month);

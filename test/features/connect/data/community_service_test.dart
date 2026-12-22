@@ -148,9 +148,16 @@ void main() {
           .thenAnswer((_) => communityFilter);
       when(() => communityFilter.eq('id', 'c1'))
           .thenAnswer((_) => communityFilter);
+      when(() => communityFilter.select('id'))
+          .thenAnswer((_) => communityFilter);
+      communityFilter.mockResult = [
+        {'id': 'c1'}
+      ];
 
-      await service.updateCommunity('c1', name: 'Renamed', isPublic: false);
+      final ok =
+          await service.updateCommunity('c1', name: 'Renamed', isPublic: false);
 
+      expect(ok, isTrue);
       verify(() => communityQuery.update(
           any(that: allOf(containsPair('name', 'Renamed'), containsPair('is_public', false)))))
           .called(1);
@@ -159,14 +166,30 @@ void main() {
   });
 
   group('deleteCommunity', () {
-    test('deletes by id', () async {
+    test('deletes by id and reports whether a row went', () async {
       when(() => communityQuery.delete()).thenAnswer((_) => communityFilter);
       when(() => communityFilter.eq('id', 'c1'))
           .thenAnswer((_) => communityFilter);
+      when(() => communityFilter.select('id'))
+          .thenAnswer((_) => communityFilter);
+      communityFilter.mockResult = [
+        {'id': 'c1'}
+      ];
 
-      await service.deleteCommunity('c1');
+      expect(await service.deleteCommunity('c1'), isTrue);
 
       verify(() => communityFilter.eq('id', 'c1')).called(1);
+    });
+
+    test('returns false when RLS deleted nothing', () async {
+      when(() => communityQuery.delete()).thenAnswer((_) => communityFilter);
+      when(() => communityFilter.eq('id', 'c1'))
+          .thenAnswer((_) => communityFilter);
+      when(() => communityFilter.select('id'))
+          .thenAnswer((_) => communityFilter);
+      communityFilter.mockResult = [];
+
+      expect(await service.deleteCommunity('c1'), isFalse);
     });
   });
 
@@ -236,7 +259,8 @@ void main() {
       expect(await service.isMember('g1'), isFalse);
     });
 
-    test('joinGroup inserts a membership and bumps the count', () async {
+    test('joinGroup inserts a membership (the DB trigger owns the count)',
+        () async {
       when(() => memberQuery.select('id')).thenAnswer((_) => memberFilter);
       when(() => memberFilter.eq('group_id', 'g1'))
           .thenAnswer((_) => memberFilter);
@@ -247,33 +271,46 @@ void main() {
       memberMaybeSingle.result = null;
 
       when(() => memberQuery.insert(any())).thenAnswer((_) => memberFilter);
-      when(() => mockClient.rpc('bump_group_member_count',
-          params: any(named: 'params'))).thenAnswer((_) => memberFilter);
 
       final ok = await service.joinGroup('g1');
 
       expect(ok, isTrue);
       verify(() => memberQuery.insert(any(that: containsPair('group_id', 'g1'))))
           .called(1);
-      verify(() => mockClient.rpc('bump_group_member_count',
-          params: {'p_group_id': 'g1', 'p_delta': 1})).called(1);
+      // The member-count RPC is revoked for clients: the trigger maintains it.
+      verifyNever(() => mockClient.rpc('bump_group_member_count',
+          params: any(named: 'params')));
     });
 
-    test('leaveGroup deletes the membership and decrements the count',
+    test('leaveGroup deletes the membership and reports the deleted row',
         () async {
       when(() => memberFilter.eq('group_id', 'g1'))
           .thenAnswer((_) => memberFilter);
       when(() => memberFilter.eq('user_id', 'user_1'))
           .thenAnswer((_) => memberFilter);
       when(() => memberQuery.delete()).thenAnswer((_) => memberFilter);
-      when(() => mockClient.rpc('bump_group_member_count',
-          params: any(named: 'params'))).thenAnswer((_) => memberFilter);
+      when(() => memberFilter.select('id')).thenAnswer((_) => memberFilter);
+      memberFilter.mockResult = [
+        {'id': 'm1'}
+      ];
 
       final ok = await service.leaveGroup('g1');
 
       expect(ok, isTrue);
-      verify(() => mockClient.rpc('bump_group_member_count',
-          params: {'p_group_id': 'g1', 'p_delta': -1})).called(1);
+      verifyNever(() => mockClient.rpc('bump_group_member_count',
+          params: any(named: 'params')));
+    });
+
+    test('leaveGroup returns false when nothing was deleted', () async {
+      when(() => memberFilter.eq('group_id', 'g1'))
+          .thenAnswer((_) => memberFilter);
+      when(() => memberFilter.eq('user_id', 'user_1'))
+          .thenAnswer((_) => memberFilter);
+      when(() => memberQuery.delete()).thenAnswer((_) => memberFilter);
+      when(() => memberFilter.select('id')).thenAnswer((_) => memberFilter);
+      memberFilter.mockResult = [];
+
+      expect(await service.leaveGroup('g1'), isFalse);
     });
   });
 }
