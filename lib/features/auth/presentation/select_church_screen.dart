@@ -1741,6 +1741,11 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
   }
 
   Future<void> _selectTenant(Map<String, dynamic> tenant) async {
+    // Ignore double taps and show immediate feedback: the switch involves a
+    // server round trip, and the old code gave no sign of life.
+    if (_loading) return;
+    setState(() => _loading = true);
+
     // Capture providers/notifiers BEFORE any `await`. Reading `ref` after the
     // widget has been unmounted (the user navigates away while the tenant
     // switch/notify calls are in flight) throws
@@ -1768,39 +1773,10 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
       if (!mounted) return;
       ref.invalidate(profileProvider);
 
-      final user = Supabase.instance.client.auth.currentUser;
-      if (user != null) {
-        try {
-          String newUserName = 'A new member';
-          final meta = user.userMetadata;
-          if (meta is Map<String, dynamic>) {
-            final fullName = meta['full_name'];
-            if (fullName != null && fullName.toString().trim().isNotEmpty) {
-              newUserName = fullName.toString().trim();
-            } else if (user.email != null && user.email!.isNotEmpty) {
-              newUserName = user.email!;
-            }
-          } else if (user.email != null && user.email!.isNotEmpty) {
-            newUserName = user.email!;
-          }
-
-          final token = Supabase.instance.client.auth.currentSession?.accessToken;
-          if (token != null) {
-            await Supabase.instance.client.functions.invoke(
-              'new-member-notify',
-              body: {
-                'newUserId': user.id,
-                'newUserName': newUserName,
-                'churchId': tenantObj.id,
-                'churchName': tenantObj.name,
-              },
-              headers: {'Authorization': 'Bearer $token'},
-            );
-          }
-        } catch (e) {
-          debugPrint('notify join error: $e');
-        }
-      }
+      // Courtesy notification only: it used to be awaited (an Edge Function
+      // round trip) BEFORE navigating, which is what made the screen look
+      // frozen. Fire and forget.
+      _notifyNewMember(tenantObj);
 
       if (mounted) {
         navBarNotifier.show();
@@ -1829,7 +1805,55 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
           "This church has reached its plan's member limit. Ask its leadership to upgrade, or choose another church.",
           backgroundColor: Colors.orange,
         );
+      } else if (mounted) {
+        _toast('Could not switch church. Please try again.',
+            backgroundColor: Colors.orange);
       }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  /// Best-effort "a new member joined" push. Never blocks the UI and never
+  /// fails the selection.
+  void _notifyNewMember(Tenant tenantObj) {
+    final user = Supabase.instance.client.auth.currentUser;
+    if (user == null) return;
+    String newUserName = 'A new member';
+    final meta = user.userMetadata;
+    if (meta is Map<String, dynamic>) {
+      final fullName = meta['full_name'];
+      if (fullName != null && fullName.toString().trim().isNotEmpty) {
+        newUserName = fullName.toString().trim();
+      } else if (user.email != null && user.email!.isNotEmpty) {
+        newUserName = user.email!;
+      }
+    } else if (user.email != null && user.email!.isNotEmpty) {
+      newUserName = user.email!;
+    }
+    // Intentionally not awaited.
+    _sendNewMemberNotify(user.id, newUserName, tenantObj);
+  }
+
+  Future<void> _sendNewMemberNotify(
+      String userId, String userName, Tenant tenantObj) async {
+    try {
+      final token = Supabase.instance.client.auth.currentSession?.accessToken;
+      if (token == null) return;
+      await Supabase.instance.client.functions
+          .invoke(
+            'new-member-notify',
+            body: {
+              'newUserId': userId,
+              'newUserName': userName,
+              'churchId': tenantObj.id,
+              'churchName': tenantObj.name,
+            },
+            headers: {'Authorization': 'Bearer $token'},
+          )
+          .timeout(const Duration(seconds: 15));
+    } catch (e) {
+      debugPrint('notify join error: $e');
     }
   }
 }

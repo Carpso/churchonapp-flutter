@@ -619,10 +619,12 @@ class CurrentTenantNotifier extends Notifier<Tenant?> {
             r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
           ).hasMatch(tenant.id);
           if (isUuid) {
-            final res = await Supabase.instance.client.rpc(
-              'set_active_tenant',
-              params: {'p_tenant_id': tenant.id},
-            );
+            // Bounded: a slow/unreachable RPC must never freeze the selection
+            // screen. The choice is already stored locally, and the profile
+            // sync can finish on a later call.
+            final res = await Supabase.instance.client
+                .rpc('set_active_tenant', params: {'p_tenant_id': tenant.id})
+                .timeout(const Duration(seconds: 10));
             debugPrint('[Tenant] active tenant switched: $res');
           } else {
             // Legacy non-UUID tenant ids (seed data): role scoping is not
