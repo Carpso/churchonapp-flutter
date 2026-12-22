@@ -36,6 +36,7 @@ import 'church_directory_edit_screen.dart';
 import 'whatsapp_config_screen.dart';
 import 'subscription_pricing_screen.dart';
 import 'product_analytics_screen.dart';
+import 'ai_health_screen.dart';
 import 'church_payout_screen.dart';
 import 'platform_fee_ledger_screen.dart';
 import 'meeting_revenue_screen.dart';
@@ -1140,6 +1141,9 @@ class _SuperadminHubScreenState extends ConsumerState<SuperadminHubScreen> {
             }),
             _buildGlobalAction(LucideIcons.activity, "Product Analytics", "Feature & screen usage, DAU/WAU/MAU, retention cohorts", Colors.teal, () {
               Navigator.push(context, MaterialPageRoute(builder: (_) => const ProductAnalyticsScreen()));
+            }),
+            _buildGlobalAction(LucideIcons.cpu, "AI Health", "Kael provider probes (Workers AI / HuggingFace) + alerts", Colors.deepOrange, () {
+              Navigator.push(context, MaterialPageRoute(builder: (_) => const AiHealthScreen()));
             }),
             _buildGlobalAction(LucideIcons.userPlus, "Expansion Leads", "New-church expansion pipeline", Colors.green, () {
               Navigator.push(context, MaterialPageRoute(builder: (_) => const ExpansionLeadsScreen()));

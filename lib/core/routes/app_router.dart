@@ -177,6 +177,7 @@ import 'package:church_on_app/features/admin/presentation/feature_toggles_screen
 import 'package:church_on_app/features/admin/presentation/platform_analytics_screen.dart';
 import 'package:church_on_app/features/admin/presentation/webview_analytics_screen.dart';
 import 'package:church_on_app/features/admin/presentation/product_analytics_screen.dart';
+import 'package:church_on_app/features/admin/presentation/ai_health_screen.dart';
 import 'package:church_on_app/features/admin/presentation/tenant_owners_screen.dart';
 import 'package:church_on_app/features/modules/kids/presentation/kids_zone_screen.dart';
 import 'package:church_on_app/features/finance/presentation/giving_history_screen.dart';
@@ -670,6 +671,8 @@ final routerProvider = Provider<GoRouter>((ref) {
             route == '/church-directory-edit' ||
             route == '/feature-toggles' ||
             route == '/platform-analytics' ||
+            route == '/product-analytics' ||
+            route == '/ai-health' ||
             route == '/admin/radio-mgmt' ||
             route == '/radio-stations' ||
             route == '/role-quick-actions') {
@@ -2174,6 +2177,10 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/product-analytics',
         builder: (context, state) => const ProductAnalyticsScreen(),
+      ),
+      GoRoute(
+        path: '/ai-health',
+        builder: (context, state) => const AiHealthScreen(),
       ),
       GoRoute(
         path: '/church-owners',

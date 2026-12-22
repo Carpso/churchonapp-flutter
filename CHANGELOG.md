@@ -46,8 +46,28 @@
 - Friend picker: a failed member query shows an error with RETRY instead of "No members found".
 - Results: option indices are accessed safely (an out-of-range `correctAnswer` threw and killed the review card, taking the Kael explain button with it), and the dead "See all N questions" button now opens a full review sheet.
 
+**AI health monitoring (Kael)**
+- `_shared/ai.ts` gained `probeProvider()`: a minimal real-inference probe for ONE provider (no fallback), so a dead fallback is visible even while the primary is healthy.
+- New Edge Function `ai-health-check`: `?health=ai` (config snapshot, no inference), `?probe=1` (staff JWT, "Run probe now" in the COA console) and `POST {action:"probe"}` (pg_cron only, `x-cron-secret`).
+- New `ai_health_checks` table + staff-only `get_ai_health_latest()` / `get_ai_health_history(days)`; pg_cron `ai-health-probe` runs every 5 minutes. Staff get an in-app notification + push on the first failure and every 6th consecutive failure (the DropOff uptime-monitor cadence). Workers AI is probed every run; the HuggingFace fallback every 12th run (hourly) or immediately when Workers AI fails, to avoid burning free-tier inference.
+- COA console: `/ai-health` (`AiHealthScreen`, Superadmin Hub → Platform Tools) shows the latest state per provider, the last on-demand probe result and a 24h/7d/30d status strip.
+- Verified live: the cron has recorded `workers-ai:ok` every 5 minutes (181–511 ms), and the anonymous probe endpoint correctly returns 401.
+
+**Member tenancy sync (migration `20261309`, applied live)**
+- `profiles.tenant_id` (text → tenants) and `profiles.church_id` (uuid → churches) had drifted in production (3 mismatched rows). A BEFORE INSERT/UPDATE trigger `trg_sync_profile_tenancy` now keeps them consistent (tenant_id is authoritative, church_id derived from it; tenant_id derived when only church_id is set), with a backfill. Verified: 0 mismatches, 0 tenant-without-church.
+- Member Directory is now REALTIME: it watches `membersRowsStreamProvider` (a `profiles` stream for the selected tenant) instead of a one-shot query on `initState`, has a real error state with retry, search matches email too, and the role filter chips are derived from the roles actually present.
+
+**Payments: Lenco is the canonical entrypoint**
+- New `lenco-settle` (identical engine to `lipila-settle`, which stays deployed for older app builds) and the `lps-settle` cron now calls it. `_shared/settlement.ts` already routes disbursements to Lenco whenever it is configured. All client collection/payout calls were already `lenco-collect`/`lenco-payout`; the remaining Lipila names are legacy-only.
+
+**Klips UI/UX**
+- Stable feed order (a score tie used to reshuffle on every page because `List.sort` is not stable), safe `klip_id` parsing, and the action rail is `mainAxisSize.min` with tighter gaps (it overflowed on short screens).
+- Audio-only / not-ready video sources no longer lay a zero-size child inside `FittedBox` (layout assertion) — they render the audio stage.
+- Share is awaited and guarded; save and comment failures now tell the user instead of failing silently.
+
 **Verification**
 - `flutter analyze lib`: 0 issues. Full suite: 603 pass / 1 skipped / 0 fail.
+- `ai-health-probe` cron observed writing `workers-ai:ok` rows every 5 minutes; `?health=ai` returns the provider snapshot and an anonymous `?probe=1` returns 401 as designed.
 - No APK/AAB built; web not redeployed (no release requested).
 
 ## Unreleased - 2026-12-21 (streaming plans & capabilities, clips, engagement, moderation, product analytics, session resilience)

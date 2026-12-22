@@ -11,63 +11,62 @@ class AdminService {
   AdminService(this._client);
 
   /// Fetch members for a tenant — uses one-shot query for reliability
-  /// Fetch members for a tenant — enforces strict tenant isolation
+  /// Fetch members for a tenant — enforces strict tenant isolation.
+  ///
+  /// Errors are RETHROWN: returning `[]` made a failed query look exactly like
+  /// an empty church, so leaders could not tell "nobody here" from "sync broke".
   Future<List<UserProfile>> getMembers({String? tenantId}) async {
-    try {
-      final currentUser = _client.auth.currentUser;
-      String? effectiveTenantId = tenantId;
+    final currentUser = _client.auth.currentUser;
+    String? effectiveTenantId = tenantId;
 
-      if (currentUser != null) {
-        final callerProfile = await _client
-            .from('profiles')
-            .select('role, tenant_id')
-            .eq('id', currentUser.id)
-            .maybeSingle();
+    if (currentUser != null) {
+      final callerProfile = await _client
+          .from('profiles')
+          .select('role, tenant_id')
+          .eq('id', currentUser.id)
+          .maybeSingle();
 
-        final role = callerProfile?['role'] as String? ?? 'member';
-        final isSuper = role == 'superadmin' || role == 'coa_employee';
+      final role = callerProfile?['role'] as String? ?? 'member';
+      final isSuper = role == 'superadmin' || role == 'coa_employee';
 
-        if (!isSuper) {
-          // Non-superadmins are strictly restricted to their own tenant
-          effectiveTenantId = callerProfile?['tenant_id'] as String?;
-          if (effectiveTenantId == null || effectiveTenantId.isEmpty) {
-            return [];
-          }
+      if (!isSuper) {
+        // Non-superadmins are strictly restricted to their own tenant
+        effectiveTenantId = callerProfile?['tenant_id'] as String?;
+        if (effectiveTenantId == null || effectiveTenantId.isEmpty) {
+          return [];
         }
       }
+    }
 
-      if (effectiveTenantId != null && effectiveTenantId.isNotEmpty) {
-        final result = await _client
-            .from('profiles')
-            .select()
-            .eq('tenant_id', effectiveTenantId)
-            .order('full_name');
-        return (result as List).map((m) => UserProfile.fromMap(m)).toList();
-      } else {
-        final result = await _client
-            .from('profiles')
-            .select()
-            .order('full_name');
-        return (result as List).map((m) => UserProfile.fromMap(m)).toList();
-      }
-    } catch (e) {
-      debugPrint('Error fetching members: $e');
-      return [];
+    if (effectiveTenantId != null && effectiveTenantId.isNotEmpty) {
+      final result = await _client
+          .from('profiles')
+          .select()
+          .eq('tenant_id', effectiveTenantId)
+          .order('full_name');
+      return (result as List).map((m) => UserProfile.fromMap(m)).toList();
+    } else {
+      final result = await _client
+          .from('profiles')
+          .select()
+          .order('full_name');
+      return (result as List).map((m) => UserProfile.fromMap(m)).toList();
     }
   }
 
   Stream<List<UserProfile>> getMembersStream({String? tenantId}) {
     final baseStream = _client.from('profiles').stream(primaryKey: ['id']);
-    if (tenantId != null && tenantId.isNotEmpty) {
-      return baseStream
-          .eq('tenant_id', tenantId)
-          .order('full_name')
-          .map((data) => data.map((map) => UserProfile.fromMap(map)).toList());
-    } else {
-      return baseStream
-          .order('full_name')
-          .map((data) => data.map((map) => UserProfile.fromMap(map)).toList());
-    }
+    final Stream<List<Map<String, dynamic>>> filtered =
+        (tenantId != null && tenantId.isNotEmpty)
+            ? baseStream.eq('tenant_id', tenantId)
+            : baseStream;
+    // Realtime streams must NOT use server-side .order() — it causes refresh
+    // loops and disappearing rows. Sort client-side instead.
+    return filtered.map((data) {
+      final members = data.map((map) => UserProfile.fromMap(map)).toList()
+        ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+      return members;
+    });
   }
 
   Future<void> updateUserRole(String userId, String newRole) async {
@@ -464,6 +463,32 @@ final adminServiceProvider = Provider((ref) => AdminService(Supabase.instance.cl
 final membersProvider = FutureProvider<List<UserProfile>>((ref) async {
   final tenantId = ref.watch(currentTenantProvider)?.id;
   return ref.watch(adminServiceProvider).getMembers(tenantId: tenantId);
+});
+
+/// Live member ROWS (every column, including email) for the member directory.
+///
+/// The directory used to run its own one-shot query on `initState`, so a
+/// member who joined, changed role or left never appeared until the screen was
+/// reopened. `profiles` is in the realtime publication, so a stream keeps the
+/// list in sync for free (sorted client-side per the realtime rule).
+final membersRowsStreamProvider =
+    StreamProvider<List<Map<String, dynamic>>>((ref) {
+  final tenantId = ref.watch(currentTenantProvider)?.id;
+  if (tenantId == null || tenantId.isEmpty) {
+    return Stream.value(const <Map<String, dynamic>>[]);
+  }
+  return Supabase.instance.client
+      .from('profiles')
+      .stream(primaryKey: ['id'])
+      .eq('tenant_id', tenantId)
+      .map((rows) {
+        final list = List<Map<String, dynamic>>.from(rows);
+        list.sort((a, b) => (a['full_name'] ?? '')
+            .toString()
+            .toLowerCase()
+            .compareTo((b['full_name'] ?? '').toString().toLowerCase()));
+        return list;
+      });
 });
 
 final membersStreamProvider = StreamProvider<List<UserProfile>>((ref) {

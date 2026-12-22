@@ -171,6 +171,58 @@ export function getAiHealth() {
 
 // ─── URL / parsing helpers ──────────────────────────────────────────────────
 
+export interface ProviderProbeResult {
+  provider: AiProvider;
+  ok: boolean;
+  latencyMs: number;
+  detail: string;
+}
+
+/**
+ * Runs a minimal live inference probe against ONE provider (used by the
+ * `ai-health-check` Edge Function). Unlike `callModel`, this never falls back
+ * to the other provider, so a dead fallback is visible even while the primary
+ * is healthy. The prompt is deliberately tiny to keep the probe cheap.
+ */
+export async function probeProvider(
+  provider: AiProvider,
+  opts: { timeoutMs?: number } = {},
+): Promise<ProviderProbeResult> {
+  const cfg = getAiConfig();
+  const timeoutMs = opts.timeoutMs ?? 30_000;
+  const started = Date.now();
+  const probeMessages: ChatMessage[] = [
+    { role: "system", content: "You are a health-check probe. Reply with exactly: OK" },
+    { role: "user", content: "health check" },
+  ];
+  try {
+    if (provider === "workers-ai") {
+      if (!cfg.workersAi) {
+        return { provider, ok: false, latencyMs: 0, detail: "not configured (CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_AI_TOKEN missing)" };
+      }
+      await callWorkersAi(probeMessages, { maxTokens: 8, temperature: 0, timeoutMs }, cfg.workersAi);
+    } else {
+      if (!cfg.huggingface) {
+        return { provider, ok: false, latencyMs: 0, detail: "not configured (HUGGINGFACE_TOKEN missing)" };
+      }
+      await callHuggingFace(
+        probeMessages,
+        { maxTokens: 8, temperature: 0, timeoutMs, coldStartMs: timeoutMs },
+        cfg.huggingface,
+      );
+    }
+    return { provider, ok: true, latencyMs: Date.now() - started, detail: "inference ok" };
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    return {
+      provider,
+      ok: false,
+      latencyMs: Date.now() - started,
+      detail: msg.slice(0, 240),
+    };
+  }
+}
+
 function workersAiEndpoint(cfg: WorkersAiConfig): string {
   if (cfg.gatewayBase) {
     return `${cfg.gatewayBase.replace(/\/+$/, "")}/${cfg.model}`;

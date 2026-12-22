@@ -3,12 +3,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:church_on_app/core/services/safe_file_paths.dart';
 import 'package:church_on_app/core/services/tenant_service.dart';
 import 'package:church_on_app/core/widgets/app_image.dart';
+import 'package:church_on_app/core/widgets/app_error_view.dart';
 import 'package:church_on_app/features/admin/data/admin_service.dart';
 import 'package:share_plus/share_plus.dart';
 
@@ -27,76 +27,68 @@ class _MemberDirectoryScreenState
   String _searchQuery = '';
   String _filterRole = 'all';
   String _sortBy = 'name'; // 'name', 'joined', 'role'
-  List<Map<String, dynamic>> _members = [];
-  bool _isLoading = true;
-
-  final List<String> _roles = [
-    'all',
-    'member',
-    'pastor',
-    'bishop',
-    'deacon',
-    'elder',
-    'treasurer',
-    'worship_leader',
-    'youth_leader',
-  ];
 
   @override
   void initState() {
     super.initState();
-    _loadMembers();
     _searchController.addListener(() {
       setState(() => _searchQuery = _searchController.text.toLowerCase());
     });
   }
 
-  Future<void> _loadMembers() async {
-    final tenant = ref.read(currentTenantProvider);
-    if (tenant == null) return;
-
-    setState(() => _isLoading = true);
+  Future<void> _refresh() async {
+    ref.invalidate(membersRowsStreamProvider);
     try {
-      final data = await Supabase.instance.client
-          .from('profiles')
-          .select('id, full_name, avatar_url, role, phone_number, created_at, email')
-          .eq('tenant_id', tenant.id)
-          .order('full_name', ascending: true);
-
-      if (mounted) {
-        setState(() {
-          _members = List<Map<String, dynamic>>.from(data);
-          _isLoading = false;
-        });
-      }
+      await ref.read(membersRowsStreamProvider.future);
     } catch (e) {
-      debugPrint('Error loading members: $e');
-      if (mounted) setState(() => _isLoading = false);
+      debugPrint('Member directory refresh failed: $e');
     }
   }
 
-  List<Map<String, dynamic>> get _filteredMembers {
-    var list = _members.where((m) {
+  /// Role chips are derived from the members actually present, so a church
+  /// with a `general_treasurer` or `worship_leader` can filter by it (the old
+  /// hardcoded list offered roles nobody had and hid roles people did have).
+  List<String> _roleOptions(List<Map<String, dynamic>> members) {
+    final roles = members
+        .map((m) => (m['role'] ?? 'member').toString().toLowerCase())
+        .where((r) => r.isNotEmpty)
+        .toSet()
+        .toList()
+      ..sort();
+    return ['all', ...roles];
+  }
+
+  List<Map<String, dynamic>> _filteredMembers(
+      List<Map<String, dynamic>> members) {
+    var list = members.where((m) {
       final name = (m['full_name'] ?? '').toString().toLowerCase();
       final phone = (m['phone_number'] ?? '').toString().toLowerCase();
+      final email = (m['email'] ?? '').toString().toLowerCase();
       final role = (m['role'] ?? 'member').toString().toLowerCase();
-      final matchesSearch =
-          _searchQuery.isEmpty || name.contains(_searchQuery) || phone.contains(_searchQuery);
+      final matchesSearch = _searchQuery.isEmpty ||
+          name.contains(_searchQuery) ||
+          phone.contains(_searchQuery) ||
+          email.contains(_searchQuery);
       final matchesRole = _filterRole == 'all' || role == _filterRole;
       return matchesSearch && matchesRole;
     }).toList();
 
     switch (_sortBy) {
       case 'name':
-        list.sort((a, b) =>
-            (a['full_name'] ?? '').toString().compareTo((b['full_name'] ?? '').toString()));
+        list.sort((a, b) => (a['full_name'] ?? '')
+            .toString()
+            .toLowerCase()
+            .compareTo((b['full_name'] ?? '').toString().toLowerCase()));
         break;
       case 'joined':
-        list.sort((a, b) => (b['created_at'] ?? '').compareTo(a['created_at'] ?? ''));
+        list.sort((a, b) => (b['created_at'] ?? '')
+            .toString()
+            .compareTo((a['created_at'] ?? '').toString()));
         break;
       case 'role':
-        list.sort((a, b) =>
-            (a['role'] ?? 'member').toString().compareTo((b['role'] ?? 'member').toString()));
+        list.sort((a, b) => (a['role'] ?? 'member')
+            .toString()
+            .compareTo((b['role'] ?? 'member').toString()));
         break;
     }
 
@@ -135,6 +127,8 @@ class _MemberDirectoryScreenState
 
   Future<void> _exportToPdf() async {
     final tenant = ref.read(currentTenantProvider);
+    final filtered =
+        _filteredMembers(ref.read(membersRowsStreamProvider).value ?? const []);
     final pdf = pw.Document();
 
     pdf.addPage(
@@ -159,7 +153,7 @@ class _MemberDirectoryScreenState
                   style: pw.TextStyle(fontSize: 20, fontWeight: pw.FontWeight.bold),
                 ),
                 pw.Text(
-                  'Total: ${_filteredMembers.length}',
+                  'Total: ${filtered.length}',
                   style: const pw.TextStyle(fontSize: 12, color: PdfColors.grey700),
                 ),
               ],
@@ -168,7 +162,7 @@ class _MemberDirectoryScreenState
           pw.SizedBox(height: 16),
           pw.TableHelper.fromTextArray(
             headers: ['Name', 'Role', 'Phone', 'Email', 'Joined'],
-            data: _filteredMembers.map((m) {
+            data: filtered.map((m) {
               return [
                 m['full_name'] ?? 'Unknown',
                 _formatRole(m['role']),
@@ -216,9 +210,11 @@ class _MemberDirectoryScreenState
 
   Future<void> _exportToCsv() async {
     final tenant = ref.read(currentTenantProvider);
+    final filtered =
+        _filteredMembers(ref.read(membersRowsStreamProvider).value ?? const []);
     final csvBuffer = StringBuffer();
     csvBuffer.writeln('Name,Role,Phone,Email,Joined');
-    for (final m in _filteredMembers) {
+    for (final m in filtered) {
       final name = (m['full_name'] ?? '').toString().replaceAll(',', ' ');
       final role = _formatRole(m['role']);
       final phone = (m['phone_number'] ?? '').toString();
@@ -250,7 +246,10 @@ class _MemberDirectoryScreenState
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final filtered = _filteredMembers;
+    final membersAsync = ref.watch(membersRowsStreamProvider);
+    final members = membersAsync.value ?? const <Map<String, dynamic>>[];
+    final filtered = _filteredMembers(members);
+    final roleOptions = _roleOptions(members);
 
     return Scaffold(
       backgroundColor: theme.scaffoldBackgroundColor,
@@ -263,10 +262,7 @@ class _MemberDirectoryScreenState
           IconButton(
             icon: const Icon(LucideIcons.refreshCw),
             tooltip: 'Refresh Members',
-            onPressed: () {
-              ref.invalidate(membersProvider);
-              _loadMembers();
-            },
+            onPressed: _refresh,
           ),
           PopupMenuButton<String>(
             icon: const Icon(LucideIcons.download),
@@ -388,9 +384,9 @@ class _MemberDirectoryScreenState
             child: ListView.builder(
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 16),
-              itemCount: _roles.length,
+              itemCount: roleOptions.length,
               itemBuilder: (context, index) {
-                final role = _roles[index];
+                final role = roleOptions[index];
                 final isSelected = _filterRole == role;
                 return Padding(
                   padding: const EdgeInsets.only(right: 8),
@@ -448,7 +444,7 @@ class _MemberDirectoryScreenState
                   ),
                 ),
                 const Spacer(),
-                if (_isLoading)
+                if (membersAsync.isLoading)
                   const SizedBox(
                     width: 16,
                     height: 16,
@@ -460,8 +456,11 @@ class _MemberDirectoryScreenState
 
           // ── Member List ────────────────────────────
           Expanded(
-            child: _isLoading
-                ? const Center(child: CircularProgressIndicator())
+            child: membersAsync.hasError && members.isEmpty
+                ? AppErrorView(
+                    error: membersAsync.error,
+                    onRetry: _refresh,
+                  )
                 : filtered.isEmpty
                     ? Center(
                         child: Column(
@@ -485,7 +484,7 @@ class _MemberDirectoryScreenState
                         ),
                       )
                     : RefreshIndicator(
-                        onRefresh: _loadMembers,
+                        onRefresh: _refresh,
                         child: ListView.builder(
                           padding: const EdgeInsets.symmetric(horizontal: 16),
                           itemCount: filtered.length,

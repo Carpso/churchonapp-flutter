@@ -100,22 +100,29 @@ class KingdomKlipsScreenState extends ConsumerState<KingdomKlipsScreen>
               .select('klip_id')
               .eq('user_id', userId);
           final likedIds = (likedKlips as List)
-              .map((e) => e['klip_id'] as String)
+              .map((e) => (e['klip_id'] ?? '').toString())
+              .where((s) => s.isNotEmpty)
               .toSet();
           for (final k in _klips) {
             final engagement =
                 ((k['amen_count'] ?? 0) as num).toInt() +
                 ((k['comments_count'] ?? 0) as num).toInt() * 2;
             final isMine = k['user_id'] != null && k['user_id'] == userId;
-            final isLiked = likedIds.contains(k['id']);
+            final isLiked = likedIds.contains(k['id']?.toString());
             k['_score'] =
                 engagement + (isMine ? 100000 : 0) - (isLiked ? 1000 : 0);
           }
-          _klips.sort(
-            (a, b) => ((b['_score'] ?? 0) as int).compareTo(
+          _klips.sort((a, b) {
+            final cmp = ((b['_score'] ?? 0) as int).compareTo(
               (a['_score'] ?? 0) as int,
-            ),
-          );
+            );
+            // `List.sort` is NOT stable in Dart: without a tie-breaker equal
+            // scores reshuffle on every page load, so the feed jumped around.
+            if (cmp != 0) return cmp;
+            return (b['created_at']?.toString() ?? '').compareTo(
+              a['created_at']?.toString() ?? '',
+            );
+          });
         } catch (e) {
           debugPrint('Recommendation scoring failed, using chronological: $e');
         }
@@ -123,8 +130,10 @@ class KingdomKlipsScreenState extends ConsumerState<KingdomKlipsScreen>
         _klips.sort((a, b) {
           final aMine = a['user_id'] == userId;
           final bMine = b['user_id'] == userId;
-          if (aMine == bMine) return 0;
-          return aMine ? -1 : 1;
+          if (aMine != bMine) return aMine ? -1 : 1;
+          return (b['created_at']?.toString() ?? '').compareTo(
+            a['created_at']?.toString() ?? '',
+          );
         });
       }
 
@@ -888,6 +897,11 @@ class _VideoClipPlayerState extends State<VideoClipPlayer>
     } catch (e) {
       if (mounted) setState(() => _isSaved = !next);
       debugPrint('Failed to save klip: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not update your saved Klips. Please try again.')),
+        );
+      }
     }
   }
 
@@ -1127,6 +1141,13 @@ class _VideoClipPlayerState extends State<VideoClipPlayer>
                             setModal(() {});
                           } catch (e) {
                             debugPrint('Failed to post comment: $e');
+                            if (mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text('Could not post your comment. Please try again.'),
+                                ),
+                              );
+                            }
                           }
                         }
                       },
@@ -1182,7 +1203,10 @@ class _VideoClipPlayerState extends State<VideoClipPlayer>
                 ),
               ),
             )
-          else if (_isInitialized && _vc != null)
+          else if (_isInitialized &&
+              _vc != null &&
+              _vc!.value.size.width > 0 &&
+              _vc!.value.size.height > 0)
             SizedBox.expand(
               child: FittedBox(
                 fit: BoxFit.cover,
@@ -1190,6 +1214,57 @@ class _VideoClipPlayerState extends State<VideoClipPlayer>
                   width: _vc!.value.size.width,
                   height: _vc!.value.size.height,
                   child: VideoPlayer(_vc!),
+                ),
+              ),
+            )
+          else if (_isInitialized && _vc != null)
+            // Audio-only source (or a video whose dimensions are not ready):
+            // a zero-size child inside FittedBox is what produced layout
+            // assertions. Show the audio stage instead.
+            Container(
+              color: const Color(0xFF0F172A),
+              child: Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    RotationTransition(
+                      turns: _spinAnim,
+                      child: Container(
+                        width: 180,
+                        height: 180,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: const Color(0xFFFFD700),
+                            width: 4,
+                          ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.amber.withValues(alpha: 0.35),
+                              blurRadius: 36,
+                              spreadRadius: 8,
+                            ),
+                          ],
+                        ),
+                        clipBehavior: Clip.antiAlias,
+                        child: const Icon(
+                          LucideIcons.music,
+                          color: Colors.white38,
+                          size: 56,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    const Text(
+                      'Audio Klip',
+                      style: TextStyle(
+                        color: Colors.white54,
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                        letterSpacing: 1.2,
+                      ),
+                    ),
+                  ],
                 ),
               ),
             )
@@ -1411,6 +1486,10 @@ class _VideoClipPlayerState extends State<VideoClipPlayer>
             bottom: 110,
             right: 14,
             child: Column(
+              // min: a max-size column of 6 actions + gaps overflows on short
+              // screens (RenderFlex overflow), and tighter gaps keep it above
+              // the caption on small phones.
+              mainAxisSize: MainAxisSize.min,
               children: [
                 _ActionBtn(
                   icon: LucideIcons.flame,
@@ -1418,31 +1497,35 @@ class _VideoClipPlayerState extends State<VideoClipPlayer>
                   color: _isLiked ? const Color(0xFFFFD700) : Colors.white,
                   onTap: _triggerAmen,
                 ),
-                const SizedBox(height: 18),
+                const SizedBox(height: 12),
                 _ActionBtn(
                   icon: LucideIcons.messageSquare,
                   label: _formatCount(_commentsCount),
                   onTap: _openComments,
                 ),
-                const SizedBox(height: 18),
+                const SizedBox(height: 12),
                 _ActionBtn(
                   icon: LucideIcons.share2,
                   label: 'Share',
-                  onTap: () {
+                  onTap: () async {
                     final shareText =
                         'Watch this Klip on Church On App!\n${widget.caption}\n\n'
                         '${widget.klipId != null ? DeepLinks.klip(widget.klipId!) : DeepLinks.klips()}';
-                    SharePlus.instance.share(ShareParams(text: shareText));
+                    try {
+                      await SharePlus.instance.share(ShareParams(text: shareText));
+                    } catch (e) {
+                      debugPrint('Klip share failed: $e');
+                    }
                   },
                 ),
-                const SizedBox(height: 18),
+                const SizedBox(height: 12),
                 _ActionBtn(
                   icon: LucideIcons.bookmark,
                   label: _isSaved ? 'Saved' : 'Save',
                   color: _isSaved ? const Color(0xFFFFD700) : Colors.white,
                   onTap: _toggleSave,
                 ),
-                const SizedBox(height: 18),
+                const SizedBox(height: 12),
                 _ActionBtn(
                   icon: _isMuted ? LucideIcons.volumeX : LucideIcons.volume2,
                   label: _isMuted ? 'Unmute' : 'Mute',
@@ -1452,7 +1535,7 @@ class _VideoClipPlayerState extends State<VideoClipPlayer>
                     _vc?.setVolume(next ? 0 : 1);
                   },
                 ),
-                const SizedBox(height: 18),
+                const SizedBox(height: 12),
                 _ActionBtn(
                   icon: LucideIcons.heart,
                   label: 'Give',

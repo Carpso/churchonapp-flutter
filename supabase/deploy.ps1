@@ -442,7 +442,8 @@ $migrations = @(
   "20261305_retention_samples.sql",
   "20261306_chat_reports.sql",
   "20261307_stream_saves.sql",
-  "20261308_communities_ministries_marketplace_hardening.sql"
+  "20261308_communities_ministries_marketplace_hardening.sql",
+  "20261309_ai_health_and_member_sync.sql"
 )
 
 
@@ -498,6 +499,12 @@ $functions = @(
     "lenco-collect"
     "lenco-webhook"
     "lenco-payout"
+    # Canonical settlement entrypoint (same engine as lipila-settle, which is
+    # kept for older app builds). The lps-settle cron calls this name.
+    "lenco-settle"
+    # AI provider health probe (Workers AI -> HuggingFace) called by pg_cron
+    # every 5 minutes; records results in ai_health_checks and alerts staff.
+    "ai-health-check"
     "r2-sign"
     "cloudflare-stream"
     # Opt-in weather alerts. Called by pg_cron (every 30 min) with the shared
