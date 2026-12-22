@@ -38,36 +38,80 @@ class QuizQuestion {
   });
 
   factory QuizQuestion.fromMap(Map<String, dynamic> map) {
-    final type = map['type'] as String? ?? 'choice';
-    final ca = map['correct_answer'];
+    // Some tables call it `type`, the seed/AI shapes use `style`
+    // ('choice' | 'multiple' | 'all_that_apply' ...). Accept all three.
+    final type = (map['type'] ?? map['question_type'] ?? map['style'] ?? 'choice')
+        .toString();
+
+    int? parseIndex(dynamic v) {
+      if (v is num) return v.toInt();
+      final s = v?.toString().trim() ?? '';
+      if (s.isEmpty) return null;
+      final direct = int.tryParse(s);
+      if (direct != null) return direct;
+      // Letter answers ("A", "B") map to zero-based indices.
+      if (s.length == 1) {
+        final code = s.toUpperCase().codeUnitAt(0);
+        if (code >= 65 && code <= 90) return code - 65;
+      }
+      return null;
+    }
+
+    final ca = parseIndex(map['correct_answer']);
     final cas = map['correct_answers'];
-    List<int> parsedCorrectAnswers = [];
-    if (cas != null) {
-      if (cas is List) {
-        parsedCorrectAnswers = cas.map((e) => (e as num).toInt()).toList();
-      } else if (cas is Map && cas['answers'] is List) {
-        parsedCorrectAnswers = (cas['answers'] as List).map((e) => (e as num).toInt()).toList();
+    var parsedCorrectAnswers = <int>[];
+    if (cas is List) {
+      parsedCorrectAnswers = cas.map(parseIndex).whereType<int>().toList();
+    } else if (cas is Map && cas['answers'] is List) {
+      parsedCorrectAnswers = (cas['answers'] as List).map(parseIndex).whereType<int>().toList();
+    } else if (cas is String && cas.trim().startsWith('[')) {
+      // A jsonb array delivered as a JSON string.
+      try {
+        final decoded = jsonDecode(cas);
+        if (decoded is List) {
+          parsedCorrectAnswers = decoded.map(parseIndex).whereType<int>().toList();
+        }
+      } catch (_) {
+        // leave empty
       }
     }
-    final int singleCorrect = ca != null ? (ca as num).toInt() : (parsedCorrectAnswers.isNotEmpty ? parsedCorrectAnswers.first : 0);
+
+    final int singleCorrect =
+        ca ?? (parsedCorrectAnswers.isNotEmpty ? parsedCorrectAnswers.first : 0);
+
     return QuizQuestion(
       id: map['id']?.toString() ?? '',
-      question: map['question'] ?? '',
-      options: List<String>.from(map['options'] ?? []),
+      question: map['question']?.toString() ?? '',
+      // Options are text in the DB, but a JSON payload may carry numbers.
+      options: map['options'] is List
+          ? (map['options'] as List).map((e) => e?.toString() ?? '').toList()
+          : const [],
       correctAnswer: singleCorrect,
       correctAnswers: parsedCorrectAnswers,
-      difficulty: map['difficulty'] ?? 'Medium',
-      category: map['category'] ?? 'General',
-      scriptureReference: map['scripture_reference'],
-      style: map['style'],
-      points: map['points'] ?? 10,
+      difficulty: map['difficulty']?.toString() ?? 'Medium',
+      category: map['category']?.toString() ?? 'General',
+      scriptureReference: map['scripture_reference']?.toString(),
+      style: map['style']?.toString(),
+      points: map['points'] is num
+          ? (map['points'] as num).toInt()
+          : int.tryParse(map['points']?.toString() ?? '') ?? 10,
       isSuperadminOnly: map['is_superadmin_only'] == true,
       type: type,
     );
   }
 
-  bool get isMultipleAnswer =>
-      type == 'multiple' || type == 'all_that_apply' || correctAnswers.length > 1;
+  /// True when more than one option must be selected.
+  ///
+  /// `type` is normalised first: the seed/AI shapes use `style` values like
+  /// `multiple` / `all_that_apply`, and a row whose `correct_answers` has more
+  /// than one entry is multi-answer regardless of its label.
+  bool get isMultipleAnswer {
+    final t = type.toLowerCase().replaceAll(' ', '_');
+    return t == 'multiple' ||
+        t == 'all_that_apply' ||
+        t == 'multi_select' ||
+        correctAnswers.length > 1;
+  }
 }
 
 class QuizSessionResult {

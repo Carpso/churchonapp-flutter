@@ -142,6 +142,10 @@ class _BibleQuizArenaScreenState extends ConsumerState<BibleQuizArenaScreen>
   int _currentIndex = 0;
   int? _selectedAnswer;
   final Set<int> _selectedAnswers = {};
+  /// Per-question correctness as actually judged by the arena (exact-set for
+  /// multi-answer). Used for stats/leaderboard submission: recomputing it from
+  /// the stored single answer was wrong for multi-answer questions.
+  final List<bool> _questionCorrect = [];
   int? _fiftyFiftyIndex;
   final Set<int> _eliminatedOptions = {};
   int _score = 0;
@@ -327,33 +331,53 @@ class _BibleQuizArenaScreenState extends ConsumerState<BibleQuizArenaScreen>
   }
 
   QuizQuestion _shuffleQuestionOptions(QuizQuestion q) {
-    final correctValue = q.options[q.correctAnswer];
+    if (q.options.isEmpty) return q;
+    // Guard: an out-of-range correctAnswer used to throw a RangeError here and
+    // kill the whole question.
+    final safeCorrect =
+        (q.correctAnswer >= 0 && q.correctAnswer < q.options.length) ? q.correctAnswer : 0;
+    final correctValue = q.options[safeCorrect];
     final shuffled = List<String>.from(q.options)..shuffle();
     final newIndex = shuffled.indexOf(correctValue);
-    // Remap correctAnswers for multi-answer questions (was missing → miscount 0)
+    // Remap correctAnswers for multi-answer questions by VALUE, with a
+    // used-index pass so duplicate option texts cannot collapse onto one index.
     final used = <int>{};
-    final newCorrectAnswers = q.correctAnswers.map((oldIdx) {
+    final newCorrectAnswers = <int>[];
+    for (final oldIdx in q.correctAnswers) {
+      if (oldIdx < 0 || oldIdx >= q.options.length) continue;
       final val = q.options[oldIdx];
+      var mapped = -1;
       for (var i = 0; i < shuffled.length; i++) {
         if (shuffled[i] == val && !used.contains(i)) {
-          used.add(i);
-          return i;
+          mapped = i;
+          break;
         }
       }
-      return shuffled.indexOf(val);
-    }).where((idx) => idx != -1).toList();
+      if (mapped == -1) mapped = shuffled.indexOf(val);
+      if (mapped >= 0 && used.add(mapped)) newCorrectAnswers.add(mapped);
+    }
+
+    final wasMulti = q.isMultipleAnswer;
+    final correctedAnswers = newCorrectAnswers.isNotEmpty
+        ? newCorrectAnswers
+        : (wasMulti ? <int>[newIndex] : const <int>[]);
+
     return QuizQuestion(
       id: q.id,
       question: q.question,
       options: shuffled,
       correctAnswer: newIndex,
-      correctAnswers: newCorrectAnswers.isEmpty ? q.correctAnswers : newCorrectAnswers,
+      correctAnswers: correctedAnswers,
       difficulty: q.difficulty,
       category: q.category,
       scriptureReference: q.scriptureReference,
       style: q.style,
       points: q.points,
       isSuperadminOnly: q.isSuperadminOnly,
+      // CRITICAL: this was dropped, so the rebuilt question defaulted to
+      // 'choice' and `isMultipleAnswer` became false -> multi-answer questions
+      // rendered as single-select and you could not pick two options.
+      type: wasMulti ? 'multiple' : q.type,
     );
   }
 
@@ -545,6 +569,9 @@ class _BibleQuizArenaScreenState extends ConsumerState<BibleQuizArenaScreen>
       }
       _answers.clear();
       _responseTimesMs.clear();
+      _questionCorrect
+        ..clear()
+        ..addAll(List<bool>.filled(_questions.length, false));
       for (int i = 0; i < _questions.length; i++) {
         _answers.add(null);
         _responseTimesMs.add(0);
@@ -644,6 +671,13 @@ class _BibleQuizArenaScreenState extends ConsumerState<BibleQuizArenaScreen>
 
   void _timeUp() {
     if (_phase != GamePhase.playing) return;
+    // Multi-answer: the time running out must not throw away what the player
+    // already selected (it used to submit a bare skip).
+    final q = _questions[_currentIndex];
+    if (q.isMultipleAnswer && _selectedAnswers.isNotEmpty) {
+      _submitMultiSelect();
+      return;
+    }
     _submitAnswer(-1); // -1 means skipped
   }
 
@@ -670,6 +704,7 @@ class _BibleQuizArenaScreenState extends ConsumerState<BibleQuizArenaScreen>
   }
 
   void _submitMultiSelect() {
+    if (_phase != GamePhase.playing) return;
     final q = _questions[_currentIndex];
     _timer?.cancel();
     final elapsed = _startTime != null
@@ -683,9 +718,15 @@ class _BibleQuizArenaScreenState extends ConsumerState<BibleQuizArenaScreen>
         selected.every((s) => q.correctAnswers.contains(s));
 
     setState(() {
-      // Store first selected answer for PvP broadcast compatibility
-      _selectedAnswer = selected.isNotEmpty ? selected.first : -1;
+      // Store a value the RESULTS screen can grade unambiguously: the first
+      // correct option when the whole set was right, -1 otherwise (the old
+      // code stored `selected.first`, so a partially-right answer that
+      // happened to include a correct option was shown as correct).
+      _selectedAnswer = isCorrect
+          ? (q.correctAnswers.isNotEmpty ? q.correctAnswers.first : (selected.isNotEmpty ? selected.first : -1))
+          : -1;
       _answers[_currentIndex] = _selectedAnswer;
+      _questionCorrect[_currentIndex] = isCorrect;
       _responseTimesMs[_currentIndex] = elapsed;
       _phase = GamePhase.answering;
 
@@ -717,12 +758,12 @@ class _BibleQuizArenaScreenState extends ConsumerState<BibleQuizArenaScreen>
     if (widget.mode != 'Solo' && _pvpMatch != null && _pvpService != null) {
       int correctCount = 0;
       for (int i = 0; i <= _currentIndex; i++) {
-        final qi = _questions[i];
-        if (qi.isMultipleAnswer) {
-          final stored = _answers[i];
-          if (stored != null && qi.correctAnswers.contains(stored)) correctCount++;
-        } else {
-          if (_answers[i] == qi.correctAnswer) correctCount++;
+        // Use the arena's own verdict: a multi-answer question is only correct
+        // when the WHOLE set matched, which a stored single index cannot say.
+        if (i < _questionCorrect.length) {
+          if (_questionCorrect[i]) correctCount++;
+        } else if (_answers[i] == _questions[i].correctAnswer) {
+          correctCount++;
         }
       }
       _pvpService!.sendAnswer(
@@ -768,6 +809,9 @@ class _BibleQuizArenaScreenState extends ConsumerState<BibleQuizArenaScreen>
       if (!mounted) return;
       setState(() {
         _answers[_currentIndex] = effectiveIdx;
+        if (_currentIndex < _questionCorrect.length) {
+          _questionCorrect[_currentIndex] = isCorrect;
+        }
         _responseTimesMs[_currentIndex] = elapsed;
 
         if (isCorrect) {
@@ -1090,7 +1134,10 @@ try {
       await _service.recordAnsweredQuestions(
         questionIds: _questions.map((q) => q.id).toList(),
         matchId: _kaelOpponent ? null : _pvpMatch?.id,
-        isCorrect: List.generate(_questions.length, (i) => _answers[i] == _questions[i].correctAnswer),
+        isCorrect: List.generate(_questions.length, (i) =>
+            i < _questionCorrect.length
+                ? _questionCorrect[i]
+                : _answers[i] == _questions[i].correctAnswer),
         answers: _answers.map((e) => e ?? -1).toList(),
         responseTimesMs: _responseTimesMs,
       );
@@ -1652,6 +1699,18 @@ try {
                           ),
                           textAlign: TextAlign.center,
                         ),
+                        if (q.isMultipleAnswer)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 10),
+                            child: Text(
+                              'Select all that apply · ${_selectedAnswers.length} selected',
+                              style: const TextStyle(
+                                color: Colors.amber,
+                                fontSize: 12,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
                       ],
                     ),
                   ),
@@ -1669,15 +1728,17 @@ try {
                       return _buildOption(theme, q, i);
                     },
                   ),
-                  if (q.isMultipleAnswer && _phase == GamePhase.playing && _selectedAnswers.isNotEmpty)
+                  if (q.isMultipleAnswer && _phase == GamePhase.playing)
                     Padding(
                       padding: const EdgeInsets.only(top: 16),
                       child: SizedBox(
                         width: double.infinity,
                         child: ElevatedButton(
-                          onPressed: () {
-                            _submitMultiSelect();
-                          },
+                          onPressed: _selectedAnswers.isEmpty
+                              ? null
+                              : () {
+                                  _submitMultiSelect();
+                                },
                           style: ElevatedButton.styleFrom(
                             backgroundColor: Theme.of(context).primaryColor,
                             padding: const EdgeInsets.symmetric(vertical: 16),
