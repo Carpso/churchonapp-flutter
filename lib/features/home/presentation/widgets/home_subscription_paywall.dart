@@ -179,11 +179,12 @@ class _HomeSubscriptionPaywallState extends ConsumerState<HomeSubscriptionPaywal
       ),
       child: Column(
         children: [
-          _planRow("Silver", "K0/mo", "100 members • 10 events • 1GB", Colors.grey),
+          // Enforced streaming facts only (see _featureRow above).
+          _planRow("Silver", "Free", "Trial minutes · 360p · 7-day replays", Colors.grey),
           const Divider(height: 16),
-          _planRow("Gold", "K${goldMonthly.toStringAsFixed(0)}/mo", "500 members • 50 events • 10GB", Colors.amber),
+          _planRow("Gold", "K${goldMonthly.toStringAsFixed(0)}/mo", "900 min/wk · 720p · 90-day replays", Colors.amber),
           const Divider(height: 16),
-          _planRow("Platinum", "K${platinumMonthly.toStringAsFixed(0)}/mo", "Unlimited members • Host quizzes • Priority", Theme.of(context).primaryColor),
+          _planRow("Platinum", "K${platinumMonthly.toStringAsFixed(0)}/mo", "3,000 min/wk · 1080p · 180-day replays", Theme.of(context).primaryColor),
         ],
       ),
     );
@@ -660,12 +661,14 @@ class _PlanCard extends StatelessWidget {
               ),
             ),
           const SizedBox(height: 12),
-          _featureRow(context, "Members", limits.isUnlimited ? "Unlimited" : "${limits.maxMembers} max"),
-          _featureRow(context, "Live Streaming", limits.isSilverSharedPool ? "Shared pool" : "${limits.liveStreamMinutesPerMonth ~/ 60} hrs/mo"),
-          _featureRow(context, "Events/mo", limits.isUnlimited ? "Unlimited" : "${limits.eventsPerMonth}"),
-          _featureRow(context, "Media Storage", "${limits.mediaStorageGb} GB"),
-          _featureRow(context, "Kael AI Queries", limits.isUnlimited ? "Unlimited" : "${limits.kaelAiQueriesPerMonth}/mo"),
-          _featureRow(context, "Marketplace Listings", limits.isUnlimited ? "Unlimited" : "${limits.marketplaceListingsPerMonth}/mo"),
+          // ONLY what the platform actually enforces is advertised here.
+          // Member / event / storage / Kael-query caps are not enforced
+          // anywhere yet, so listing them would be a promise nobody keeps.
+          // Streaming allowances are enforced server-side per plan.
+          _featureRow(context, "Live Streaming", limits.isSilverSharedPool ? "Trial minutes only" : "${limits.liveStreamMinutesPerWeek} min/week"),
+          _featureRow(context, "Video Quality", "up to ${plan == TenantPlan.platinum ? 1080 : plan == TenantPlan.gold ? 720 : 360}p"),
+          _featureRow(context, "Viewers (fair use)", plan == TenantPlan.platinum ? "5,000" : plan == TenantPlan.gold ? "1,000" : "100"),
+          _featureRow(context, "Service Replays", plan == TenantPlan.platinum ? "180 days" : plan == TenantPlan.gold ? "90 days" : "7 days"),
           _featureRow(context, "Support", limits.supportLevel),
           _featureRow(context, "Platform Fee", "COA + Lenco fees apply"),
           const SizedBox(height: 16),

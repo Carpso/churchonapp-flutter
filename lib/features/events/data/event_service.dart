@@ -79,26 +79,32 @@ class EventService {
   Stream<List<ChurchEvent>> getEventsStream() async* {
     // Events are global — all visible to all users via RLS.
     //
-    // Realtime first. A realtime subscribe failure (e.g.
-    // `RealtimeSubscribeException(timedOut)` on a flaky web socket) must NOT
-    // surface as an uncaught error / red error screen on the community Events
-    // screen — fall back to a plain one-shot fetch instead.
-    try {
-      yield* _client
-          .from('events')
-          .stream(primaryKey: ['id'])
-          .limit(100)
-          .map(_mapEvents);
-    } catch (e) {
-      debugPrint('events realtime stream failed, falling back to fetch: $e');
-    }
+    // Realtime first, and NEVER let a dropped socket end the stream: the old
+    // code fell back to a single fetch and then finished, so the list stopped
+    // updating for the rest of the session (it looked like events reloaded and
+    // disappeared after coming back from a details page). Now a failure emits
+    // a fetched snapshot and re-subscribes, up to 3 times.
+    for (var attempt = 0; attempt < 3; attempt++) {
+      try {
+        yield* _client
+            .from('events')
+            .stream(primaryKey: ['id'])
+            .limit(100)
+            .map(_mapEvents);
+        return;
+      } catch (e) {
+        debugPrint('events realtime stream failed (attempt ${attempt + 1}): $e');
+      }
 
-    // Fallback: one-shot fetch so the screen never ends in an error state.
-    try {
-      final data = await _client.from('events').select().limit(100);
-      yield _mapEvents(data as List);
-    } catch (e) {
-      debugPrint('events fallback fetch failed: $e');
+      // Snapshot so the screen never ends in an error state.
+      try {
+        final data = await _client.from('events').select().limit(100);
+        yield _mapEvents(data as List);
+      } catch (e) {
+        debugPrint('events fallback fetch failed: $e');
+      }
+
+      await Future<void>.delayed(Duration(seconds: 2 * (attempt + 1)));
     }
   }
 

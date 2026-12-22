@@ -92,8 +92,16 @@
 - Public app pages show only "Powered by Carpso Solutions"; the full author/company/location stamp lives in `NOTICE`, the README header, `web/index.html` and `AppConstants`.
 - 26 mojibake sequences (`â€”`, `ΓÇö`, `â€¢`, `â€¦`, `â†’`, `â€™`, `Â·`) across 9 files were repaired to their real characters (the deliberate mojibake DETECTION in `bible_service.dart` was left untouched).
 
+**Lists that no longer blank on reload; registration review state; honest plan promises**
+- Events: the realtime stream is self-healing (a dropped socket used to end it permanently, so the list stopped updating and appeared to lose events after returning from a details page) - it now emits a fetched snapshot and re-subscribes up to 3 times.
+- Marketplace picks and the marketplace grid keep their current items while refreshing (a failed refresh no longer replaces the grid with the error view; it warns and keeps the last items).
+- Home: during the trial the onboarding prompt is a card; after the trial it is mandatory and takes over the page again (owner tier only).
+- Church registration form: a terms note states that registering makes you the pastor/bishop of record, that the church is created active and IN REVIEW (listed right away) and that verification documents are requested later - a non-genuine church is removed.
+- Plan cards now advertise only what is enforced (live streaming minutes, video quality, fair-use viewers, replay retention, support). Member/event/storage/Kael-query caps are not enforced anywhere, so they are no longer promised.
+
 **Verification**
-- `flutter analyze lib`: 0 issues. Full suite: 603 pass / 1 skipped / 0 fail.
+- `flutter analyze lib`: 0 issues.
+- No APK/AAB built.
 - `ai-health-probe` cron observed writing `workers-ai:ok` rows every 5 minutes; `?health=ai` returns the provider snapshot and an anonymous `?probe=1` returns 401 as designed.
 - `register_church` exercised live for both roles inside rolled-back transactions (approved pastor assignment; bishop organisation created + linked), with the DB verified unchanged afterwards.
 - No APK/AAB built; web not redeployed (no release requested).

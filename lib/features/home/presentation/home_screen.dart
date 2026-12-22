@@ -399,6 +399,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       ),
     );
     final tenant = ref.read(currentTenantProvider);
+    final isExpired = tenant != null && tenant.isSubscriptionExpired;
     // Only the tenancy's OWNER TIER is ever asked to pay. Members and
     // non-owner leaders (assistant pastor/bishop, etc.) never see a paywall.
     final isOwner = ref.watch(isTenantOwnerProvider).value ?? false;
@@ -437,9 +438,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
               SliverToBoxAdapter(child: HomeTopBar(tenant: tenant)),
               SliverPadding(
                 padding: EdgeInsets.symmetric(horizontal: hPad),
-                sliver: SliverList(
+                sliver: isExpired && isOwner
+                    // After the trial the onboarding fee is mandatory (it is
+                    // what opens even the paid tier), so the page is the
+                    // paywall. During the trial it is only a prompt below.
+                    ? SliverToBoxAdapter(
+                        child: HomeSubscriptionPaywall(tenant: tenant),
+                      )
+                    : SliverList(
                         delegate: SliverChildListDelegate([
-                          // Owner-tier prompt during the trial AND after it.
+                          // During the trial: a prompt, not a block.
                           if (showUpgradeCard) ...[
                             HomeSubscriptionPaywall(tenant: tenant),
                             const SizedBox(height: 4),

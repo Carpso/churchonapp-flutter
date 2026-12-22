@@ -21,6 +21,9 @@ class HomeSparkleGrid extends ConsumerWidget {
     );
 
     return productsAsync.when(
+      // A refresh (e.g. returning from a product page) must not blank the
+      // section: keep showing the last products until the new ones arrive.
+      skipLoadingOnRefresh: true,
       data: (products) {
         final displayProducts = products.take(4).toList();
         if (displayProducts.isEmpty) {

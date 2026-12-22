@@ -46,7 +46,10 @@ class _MarketplaceScreenState extends ConsumerState<MarketplaceScreen> {
   Future<void> _loadProducts() async {
     final token = ++_requestToken;
     setState(() {
-      _isLoading = true;
+      // Only shimmer on a COLD load. A refresh (returning from a product page,
+      // switching tab) must keep the current grid on screen instead of
+      // blanking it and looking like the products disappeared.
+      if (_products.isEmpty) _isLoading = true;
       _error = null;
     });
     try {
@@ -80,9 +83,18 @@ class _MarketplaceScreenState extends ConsumerState<MarketplaceScreen> {
     } catch (e) {
       if (!mounted || token != _requestToken) return;
       setState(() {
-        _error = e;
+        // Keep what is already on screen; the error view is only for a cold
+        // load (otherwise the whole grid vanished on one failed refresh).
+        _error = _products.isEmpty ? e : null;
         _isLoading = false;
       });
+      if (_products.isNotEmpty) {
+        showAppSnackBar(
+          context,
+          'Could not refresh the marketplace. Showing the last items.',
+          status: AppStatus.warning,
+        );
+      }
     }
   }
 

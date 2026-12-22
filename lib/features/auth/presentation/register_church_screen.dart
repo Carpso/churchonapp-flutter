@@ -657,7 +657,36 @@ class _RegisterChurchScreenState extends ConsumerState<RegisterChurchScreen> {
                 ),
               const SizedBox(height: 20),
               _buildTextField(_treasurerPhoneController, "Treasurer / Financial Phone #", LucideIcons.phone, keyboardType: TextInputType.phone),
-              
+
+              const SizedBox(height: 20),
+              // Terms note: the person registering is the church's pastor /
+              // bishop of record, and the verified mark needs documents later.
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(LucideIcons.shieldCheck, size: 18, color: Theme.of(context).primaryColor),
+                    const SizedBox(width: 10),
+                    const Expanded(
+                      child: Text(
+                        "By registering you confirm you are the pastor or bishop of this church. "
+                        "Your church is created active and IN REVIEW, and is listed in the church "
+                        "directory right away. The verified mark is granted after review - you will "
+                        "be asked for supporting documents (registration certificate, ID and proof "
+                        "of leadership) when you apply for verification. A church that turns out "
+                        "not to be genuine is removed.",
+                        style: TextStyle(fontSize: 11.5, height: 1.45),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 20),
               const SizedBox(height: 40),
               Container(
                 padding: const EdgeInsets.all(20),
