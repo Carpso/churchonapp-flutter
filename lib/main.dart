@@ -82,12 +82,22 @@ void main() async {
   runZonedGuarded<Future<void>>(() async {
     debugPrint('Starting services initialization...');
 
-    // 1. Environment MUST be loaded first
-    try {
-      await dotenv.load(fileName: '.env');
-      debugPrint('Environment loaded.');
-    } catch (e) {
-      debugPrint('Error loading .env file: $e');
+    // 1. Environment MUST be loaded first. The web `.env` is a runtime asset
+    // fetch, so retry a couple of times before giving up: Env falls back to
+    // compile-time dart-defines if it never loads.
+    for (var attempt = 1; attempt <= 3; attempt++) {
+      try {
+        await dotenv.load(fileName: '.env');
+        debugPrint('Environment loaded (attempt $attempt).');
+        break;
+      } catch (e) {
+        debugPrint('Error loading .env file (attempt $attempt): $e');
+        if (attempt == 3) {
+          debugPrint('Environment unavailable; using compile-time config.');
+        } else {
+          await Future.delayed(Duration(milliseconds: 400 * attempt));
+        }
+      }
     }
 
     // 2. Initialize Firebase

@@ -19,8 +19,28 @@ class Env {
     }
   }
 
-  static String get supabaseUrl => _get('SUPABASE_URL') ?? '';
-  static String get supabaseAnonKey => _get('SUPABASE_ANON_KEY') ?? '';
+  // Compile-time fallbacks for the PUBLIC Supabase config. On web the `.env`
+  // is a runtime asset fetch: one connection reset used to leave the app
+  // blocking at startup with "SUPABASE_URL/SUPABASE_ANON_KEY are missing".
+  // `--dart-define=SUPABASE_URL=...` bakes the same public values into the
+  // bundle, so a failed asset fetch degrades instead of bricking the app.
+  // NEVER put a secret here: dart-defines ship inside the build.
+  static const String _definedSupabaseUrl =
+      String.fromEnvironment('SUPABASE_URL');
+  static const String _definedSupabaseAnonKey =
+      String.fromEnvironment('SUPABASE_ANON_KEY');
+
+  static String get supabaseUrl {
+    final v = _get('SUPABASE_URL');
+    if (v != null && v.trim().isNotEmpty) return v;
+    return _definedSupabaseUrl;
+  }
+
+  static String get supabaseAnonKey {
+    final v = _get('SUPABASE_ANON_KEY');
+    if (v != null && v.trim().isNotEmpty) return v;
+    return _definedSupabaseAnonKey;
+  }
 
   /// True only when the bundled .env carries REAL Supabase credentials.
   ///
@@ -127,7 +147,7 @@ class Env {
   /// Base for Edge Function URLs built from configuration rather than a
   /// hardcoded vanity host. Trailing slash stripped so concatenation is safe.
   static String get supabaseBase =>
-      (_get('SUPABASE_URL') ?? '').replaceAll(RegExp(r'/+$'), '');
+      supabaseUrl.replaceAll(RegExp(r'/+$'), '');
 
   static String get coaTreasuryPhone => _get('COA_TREASURY_PHONE') ?? '2609776847775';
   static String get coaMoMoNumber => _get('COA_MOMO_NUMBER') ?? '0976847775';
