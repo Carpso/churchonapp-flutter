@@ -71,6 +71,7 @@ import 'webview_analytics_screen.dart';
 import 'turnover_tax_ledger_screen.dart';
 import '../../../features/modules/bible_quiz/presentation/quiz_event_host_screen.dart';
 import '../../../features/modules/bible_quiz/presentation/quiz_tournament_admin_screen.dart';
+import '../../../features/modules/bible_quiz/presentation/quiz_ops_monitor_screen.dart';
 import 'promo_codes_screen.dart';
 import '../../../features/profile/presentation/church_referral_screen.dart';
 import '../../../features/modules/live_streaming/presentation/stream_analytics_screen.dart';
@@ -1159,6 +1160,9 @@ class _SuperadminHubScreenState extends ConsumerState<SuperadminHubScreen> {
             }),
             _buildGlobalAction(LucideIcons.crown, "Tournament Control", "Create, schedule, reward & promote platform tournaments", Colors.amber, () {
               Navigator.push(context, MaterialPageRoute(builder: (_) => const QuizTournamentAdminScreen()));
+            }),
+            _buildGlobalAction(LucideIcons.activity, "Quiz Operations", "Live matches, stuck fixtures, spectators & integrity flags", Colors.red, () {
+              Navigator.push(context, MaterialPageRoute(builder: (_) => const QuizOpsMonitorScreen()));
             }),
             _buildGlobalAction(LucideIcons.ticket, "Promo Codes", "Create, award & track promo codes for any user", Colors.deepPurple, () {
               Navigator.push(context, MaterialPageRoute(builder: (_) => const PromoCodesScreen()));

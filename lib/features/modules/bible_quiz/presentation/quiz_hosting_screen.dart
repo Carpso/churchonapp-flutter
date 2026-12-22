@@ -882,8 +882,9 @@ class _QuizHostingScreenState extends ConsumerState<QuizHostingScreen> {
           ),
           const SizedBox(height: 4),
           Text(
-            '${t.visibility.toUpperCase()} · ${t.questionCount} Qs · '
-            '${t.timePerQuestion}s',
+            '${t.formatLabel.toUpperCase()} · ${t.division.toUpperCase()} · '
+            '${t.questionCount} Qs · ${t.timePerQuestion}s'
+            '${t.countryCode != null ? ' · ${t.countryCode}' : ''}',
             style: TextStyle(
                 fontSize: 11,
                 color: theme.colorScheme.onSurface.withValues(alpha: 0.55)),
@@ -913,6 +914,12 @@ class _QuizHostingScreenState extends ConsumerState<QuizHostingScreen> {
                 icon: const Icon(LucideIcons.eye, size: 16),
                 label: const Text('VIEW'),
               ),
+              if (t.isTeamEvent)
+                OutlinedButton.icon(
+                  onPressed: _busy ? null : () => _manageTeams(t),
+                  icon: const Icon(LucideIcons.users, size: 16),
+                  label: const Text('TEAMS'),
+                ),
               if (!isHost && t.status != 'completed')
                 FilledButton.tonalIcon(
                   onPressed: _busy
@@ -957,8 +964,7 @@ class _QuizHostingScreenState extends ConsumerState<QuizHostingScreen> {
     }
   }
 
-  Future<void> _generateBracket(QuizTournament t) async {
-    setState(() => _busy = true);
+  Future<void> _generateBracket(QuizTournament t) async {    setState(() => _busy = true);
     try {
       final n = await _service.generateBracket(t.id);
       ref.invalidate(quizBracketProvider(t.id));
@@ -968,6 +974,265 @@ class _QuizHostingScreenState extends ConsumerState<QuizHostingScreen> {
       }
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  // ── Teams (built from the hosting screen) ─────────────────────────────────
+
+  Future<void> _manageTeams(QuizTournament t) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.7,
+        maxChildSize: 0.95,
+        builder: (ctx, scroll) => Consumer(
+          builder: (ctx, ref, _) {
+            final teamsAsync = ref.watch(quizTeamStandingsProvider(t.id));
+            final rosters = ref.watch(quizTeamRostersProvider(t.id)).value ??
+                const <Map<String, dynamic>>[];
+            return ListView(
+              controller: scroll,
+              padding: const EdgeInsets.all(16),
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text('Teams · ${t.title}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              fontSize: 16, fontWeight: FontWeight.bold)),
+                    ),
+                    TextButton.icon(
+                      onPressed: () => _createTeamPrompt(t),
+                      icon: const Icon(LucideIcons.plus, size: 16),
+                      label: const Text('NEW'),
+                    ),
+                  ],
+                ),
+                Text(
+                    'Each team belongs to its captain\'s church · up to ${t.teamSize} players per team.',
+                    style: const TextStyle(fontSize: 11, color: Colors.grey)),
+                const SizedBox(height: 10),
+                teamsAsync.when(
+                  data: (teams) => teams.isEmpty
+                      ? const Padding(
+                          padding: EdgeInsets.all(24),
+                          child: Center(child: Text('No teams yet')),
+                        )
+                      : Column(
+                          children: teams.map((team) {
+                          final members = rosters
+                              .where((r) =>
+                                  r['team_id']?.toString() == team.teamId)
+                              .toList();
+                          return Card(
+                            margin: const EdgeInsets.only(bottom: 8),
+                            child: ExpansionTile(
+                              tilePadding: const EdgeInsets.symmetric(
+                                  horizontal: 12),
+                              title: Text(team.teamName,
+                                  style: const TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w700)),
+                              subtitle: Text(
+                                  '${team.churchName ?? ''}'
+                                  '${team.countryCode != null ? ' · ${team.countryCode}' : ''}'
+                                  ' · ${members.length}/${t.teamSize}'),
+                              children: [
+                                ...members.map((m) => ListTile(
+                                      dense: true,
+                                      leading: const Icon(LucideIcons.user,
+                                          size: 16),
+                                      title: Text(
+                                          m['full_name']?.toString() ??
+                                              'Player',
+                                          style:
+                                              const TextStyle(fontSize: 12)),
+                                      trailing: IconButton(
+                                        tooltip: 'Remove',
+                                        icon: const Icon(LucideIcons.x,
+                                            size: 16),
+                                        onPressed: _busy
+                                            ? null
+                                            : () => _teamAction(
+                                                () => _service.removeTeamMember(
+                                                    team.teamId,
+                                                    m['user_id'].toString()),
+                                                t.id),
+                                      ),
+                                    )),
+                                ListTile(
+                                  dense: true,
+                                  leading: const Icon(LucideIcons.userPlus,
+                                      size: 16),
+                                  title: const Text('Add player',
+                                      style: TextStyle(fontSize: 12)),
+                                  onTap: _busy
+                                      ? null
+                                      : () => _pickTeamMember(t, team.teamId),
+                                ),
+                                ListTile(
+                                  dense: true,
+                                  leading: const Icon(LucideIcons.trash,
+                                      size: 16, color: Colors.red),
+                                  title: const Text('Delete team',
+                                      style: TextStyle(
+                                          fontSize: 12, color: Colors.red)),
+                                  onTap: _busy
+                                      ? null
+                                      : () => _teamAction(
+                                          () => _service.deleteTeam(team.teamId),
+                                          t.id),
+                                ),
+                              ],
+                            ),
+                          );
+                        }).toList()),
+                  loading: () => const Padding(
+                      padding: EdgeInsets.all(16),
+                      child: Center(child: CircularProgressIndicator())),
+                  error: (e, _) => Text('Could not load teams: $e'),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Future<void> _createTeamPrompt(QuizTournament t) async {
+    final ctrl = TextEditingController();
+    final name = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('New team'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: const InputDecoration(labelText: 'Team name'),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx), child: const Text('CANCEL')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+              child: const Text('CREATE')),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (name == null || name.isEmpty) return;
+    await _teamAction(() => _service.createTeam(t.id, name), t.id);
+  }
+
+  Future<void> _pickTeamMember(QuizTournament t, String teamId) async {
+    final ctrl = TextEditingController();
+    List<Map<String, dynamic>> results =
+        await _service.searchPeople('').catchError((_) => <Map<String, dynamic>>[]);
+    String? picked;
+    if (!mounted) return;
+
+    picked = await showDialog<String>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: const Text('Add player'),
+          content: SizedBox(
+            width: double.maxFinite,
+            height: 380,
+            child: Column(
+              children: [
+                TextField(
+                  controller: ctrl,
+                  decoration: InputDecoration(
+                    labelText: 'Search by name',
+                    suffixIcon: IconButton(
+                      icon: const Icon(LucideIcons.search, size: 18),
+                      onPressed: () async {
+                        final rows = await _service.searchPeople(ctrl.text);
+                        setLocal(() => results = rows);
+                      },
+                    ),
+                  ),
+                  onSubmitted: (_) async {
+                    final rows = await _service.searchPeople(ctrl.text);
+                    setLocal(() => results = rows);
+                  },
+                ),
+                const SizedBox(height: 8),
+                Expanded(
+                  child: results.isEmpty
+                      ? const Center(
+                          child: Text('No people found',
+                              style: TextStyle(fontSize: 12)))
+                      : ListView(
+                          children: results
+                              .map((r) => ListTile(
+                                    dense: true,
+                                    title: Text(
+                                        r['full_name']?.toString() ?? 'Member',
+                                        style: const TextStyle(fontSize: 13)),
+                                    onTap: () => Navigator.pop(
+                                        ctx, r['id'].toString()),
+                                  ))
+                              .toList(),
+                        ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('CANCEL')),
+          ],
+        ),
+      ),
+    );
+    ctrl.dispose();
+    if (picked == null) return;
+    await _teamAction(() => _service.addTeamMember(teamId, picked!), t.id);
+  }
+
+  Future<void> _teamAction(
+      Future<Map<String, dynamic>> Function() action, String tournamentId) async {
+    setState(() => _busy = true);
+    try {
+      final res = await action();
+      ref.invalidate(quizTeamStandingsProvider(tournamentId));
+      ref.invalidate(quizTeamRostersProvider(tournamentId));
+      if (mounted && res['ok'] != true) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(_teamReason(res['reason']?.toString()))));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Failed: $e')));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  String _teamReason(String? reason) {
+    switch (reason) {
+      case 'team_full':
+        return 'That team is already full.';
+      case 'tournament_started':
+        return 'Teams are locked once a match has been played.';
+      case 'not_a_team_event':
+        return 'This tournament is not a team event.';
+      case 'not_allowed':
+        return 'You cannot manage that team.';
+      case 'user_has_no_church':
+        return 'That person has no church yet.';
+      default:
+        return reason?.replaceAll('_', ' ') ?? 'Something went wrong.';
     }
   }
 
@@ -981,6 +1246,12 @@ class _QuizHostingScreenState extends ConsumerState<QuizHostingScreen> {
     String? setId = sets.isNotEmpty ? sets.first.id : null;
     var visibility = 'tenant';
     var format = 'knockout';
+    var division = 'open';
+    var eventKind = 'individual';
+    var teamSize = 6;
+    var swissRounds = 5;
+    var groupCount = 4;
+    var advancePerGroup = 2;
     var questionCount = 10;
     var timePerQuestion = 15;
     final invited = <String>{};
@@ -1061,9 +1332,12 @@ class _QuizHostingScreenState extends ConsumerState<QuizHostingScreen> {
                           DropdownMenuItem(
                               value: 'knockout', child: Text('Knockout')),
                           DropdownMenuItem(
-                              value: 'roundRobin', child: Text('Round robin')),
+                              value: 'round_robin', child: Text('Round robin')),
                           DropdownMenuItem(
-                              value: 'single', child: Text('Single')),
+                              value: 'swiss', child: Text('Swiss')),
+                          DropdownMenuItem(
+                              value: 'groups_playoffs',
+                              child: Text('Groups + playoffs')),
                         ],
                         onChanged: (v) =>
                             setLocal(() => format = v ?? 'knockout'),
@@ -1099,6 +1373,98 @@ class _QuizHostingScreenState extends ConsumerState<QuizHostingScreen> {
                     ),
                   ],
                 ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: DropdownButtonFormField<String>(
+                        initialValue: division,
+                        decoration: const InputDecoration(
+                            labelText: 'Division',
+                            border: OutlineInputBorder()),
+                        items: const [
+                          DropdownMenuItem(value: 'open', child: Text('Open')),
+                          DropdownMenuItem(
+                              value: 'junior', child: Text('Junior')),
+                          DropdownMenuItem(value: 'teen', child: Text('Teen')),
+                          DropdownMenuItem(value: 'kids', child: Text('Kids')),
+                        ],
+                        onChanged: (v) =>
+                            setLocal(() => division = v ?? 'open'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: DropdownButtonFormField<String>(
+                        initialValue: eventKind,
+                        decoration: const InputDecoration(
+                            labelText: 'Event',
+                            border: OutlineInputBorder()),
+                        items: const [
+                          DropdownMenuItem(
+                              value: 'individual', child: Text('Individual')),
+                          DropdownMenuItem(value: 'team', child: Text('Team')),
+                        ],
+                        onChanged: (v) => setLocal(
+                            () => eventKind = v ?? 'individual'),
+                      ),
+                    ),
+                  ],
+                ),
+                if (eventKind == 'team') ...[
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    initialValue: teamSize.toString(),
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                        labelText: 'Players per team',
+                        helperText: 'Up to 20 — 4 to 6 is typical',
+                        border: OutlineInputBorder()),
+                    onChanged: (v) => teamSize = int.tryParse(v) ?? teamSize,
+                  ),
+                ],
+                if (format == 'swiss') ...[
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    initialValue: swissRounds.toString(),
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                        labelText: 'Swiss rounds',
+                        border: OutlineInputBorder()),
+                    onChanged: (v) =>
+                        swissRounds = int.tryParse(v) ?? swissRounds,
+                  ),
+                ],
+                if (format == 'groups_playoffs') ...[
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextFormField(
+                          initialValue: groupCount.toString(),
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                              labelText: 'Groups',
+                              border: OutlineInputBorder()),
+                          onChanged: (v) =>
+                              groupCount = int.tryParse(v) ?? groupCount,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: TextFormField(
+                          initialValue: advancePerGroup.toString(),
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                              labelText: 'Advance per group',
+                              border: OutlineInputBorder()),
+                          onChanged: (v) => advancePerGroup =
+                              int.tryParse(v) ?? advancePerGroup,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
                 if (visibility == 'invited' && tenants.isNotEmpty) ...[
                   const SizedBox(height: 14),
                   const Text('Invite churches',
@@ -1162,6 +1528,12 @@ class _QuizHostingScreenState extends ConsumerState<QuizHostingScreen> {
         questionCount: questionCount,
         timePerQuestion: timePerQuestion,
         invitedTenants: visibility == 'invited' ? invited.toList() : null,
+        division: division,
+        eventKind: eventKind,
+        teamSize: teamSize,
+        swissRounds: swissRounds,
+        groupCount: groupCount,
+        advancePerGroup: advancePerGroup,
       );
       ref.invalidate(quizTournamentsProvider);
       if (mounted) {

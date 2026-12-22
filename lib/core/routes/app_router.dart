@@ -210,6 +210,8 @@ import 'package:church_on_app/features/admin/presentation/streaming_admin_screen
 import 'package:church_on_app/features/modules/bible_quiz/presentation/quiz_hosting_screen.dart';
 import 'package:church_on_app/features/modules/bible_quiz/presentation/quiz_set_questions_screen.dart';
 import 'package:church_on_app/features/modules/bible_quiz/presentation/quiz_bracket_screen.dart';
+import 'package:church_on_app/features/modules/bible_quiz/presentation/quiz_spectator_screen.dart';
+import 'package:church_on_app/features/modules/bible_quiz/presentation/quiz_ops_monitor_screen.dart';
 import 'package:church_on_app/features/modules/bible_quiz/presentation/church_competition_lobby_screen.dart';
 import 'package:church_on_app/features/modules/bible_quiz/presentation/quiz_invite_handler_screen.dart';
 import 'package:church_on_app/features/modules/church_website/presentation/church_website_builder_screen.dart';
@@ -836,6 +838,11 @@ final routerProvider = Provider<GoRouter>((ref) {
           return user.isLeadershipTeam ||
               user.isLedgerManager ||
               user.isSuperadmin;
+        }
+
+        // Bible quiz operations console (COA team only; the RPC re-checks).
+        if (route == '/quiz-monitor') {
+          return user.isEmployee;
         }
 
         // Church staff scanning (Usher / Admin / Leader)
@@ -1773,6 +1780,17 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/quiz-hosting',
         builder: (context, state) => const QuizHostingScreen(),
+      ),
+      GoRoute(
+        path: '/quiz-monitor',
+        builder: (context, state) => const QuizOpsMonitorScreen(),
+      ),
+      // Watch a match live as text (no video, no streaming bill). The RPC
+      // decides who may watch, so the route itself stays member-level.
+      GoRoute(
+        path: '/quiz/spectate/:matchId',
+        builder: (context, state) =>
+            QuizSpectatorScreen(matchId: state.pathParameters['matchId']!),
       ),
       GoRoute(
         path: '/migration-import',

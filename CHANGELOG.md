@@ -1,5 +1,109 @@
 # Changelog
 
+## Unreleased - 2026-12-22 (PvP VS screen, invite sync, live score sync, result summary)
+
+**Why the VS screen showed no opponent**: `_fetchPlayerDetail` looked the church up with `filter('id::text', 'eq', tenantId)` - not a real PostgREST column - so the lookup always failed, and any error in the profile fetch left the opponent card on "Loading..." with a blank avatar. The avatar also had no fallback beyond a generic silhouette (8 of 18 profiles have no `avatar_url`).
+
+**Fixed**
+- Profile lookup uses `.eq('id', tenantId)` (tenants.id is a uuid), falls back to the `get_public_profile_cards` RPC if the direct read is refused, and the VS card shows a real name instead of "Loading...".
+- Avatars fall back to the player's INITIALS (everywhere: VS card, head-to-head results), never an empty circle.
+- `_startVsReveal` retries the profile resolution once before the 4-second reveal, so a match accepted a moment earlier still resolves.
+- `waitForMatch` polled the database in a tight loop with no delay for the whole 25-second timeout; it now polls once per second.
+- Live score sync: `report_pvp_progress` persists each player's running score on every answer (only their own column, clamped), `get_pvp_live_score` reads it back, and the arena reconciles the opponent from that row every 5 s - a missed Realtime broadcast now heals instead of leaving a stale scoreboard (migration `20261322_pvp_live_sync.sql`, applied live).
+- Result summary: the settled scores are retried (4 attempts) instead of one read after 500 ms, and fall back to the persisted live score, so the opponent is never blank.
+
+**Verified**: live SQL probe - player 1 writes 40/4, player 2 reads it and writes 25/2, a non-player is refused (`not_a_player`), an outsider read is refused (`not_allowed`). `flutter analyze lib` clean; 187 quiz + core tests pass. Not verified on a device (no hardware in this session).
+
+## Unreleased - 2026-12-22 (quiz spectating without video, COA ops monitoring, one realtime channel per user)
+
+**The question**: how do we host quiz games and let people watch, without Cloudflare Stream?
+**The answer**: a Bible quiz is text. Every answer is already persisted (`pvp_answers`: question index, player, correct, response time) and the score lives on `pvp_matches`, so watching needs a read model, not a video pipeline. Spectators poll it - no encoder, no delivered minutes, no per-viewer realtime connection.
+
+**Server (migration `20261316_quiz_spectating_ops.sql`, applied live)**
+- `get_quiz_match_live_state(match)`: scoreboard + answer trail + tournament context. Guarded - the players, their churches, COA staff, or anyone when the match belongs to a PUBLIC tournament; another church's private game returns `not_allowed`.
+- `get_quiz_ops_overview(days)`: the COA operator picture - live tournaments/matches, stuck fixtures, legs in progress, spectators, matchmaking queue, average match length, inter-church count, most active churches, plus **integrity flags** (stuck matches, a player double-booked in two live matches, live tournament with no bracket, stale invites, stale queue) and the actionable `stuck_list`.
+- `void_stuck_quiz_leg(leg)`: staff remediation - cancels the dead PvP match, voids the leg, settles the fixture from the legs that were really played.
+- `private.quiz_stuck_matches()`: one definition of "stuck" (playing 30+ min, no answer in 10) shared by the count, the flag and the list.
+- Ops indexes on `pvp_matches(status, created_at)`, `pvp_answers(match_id, created_at)` and `quiz_tournament_matches(status, started_at)`.
+
+**Client**
+- New `QuizSpectatorScreen` (`/quiz/spectate/:matchId`): live scoreboard, question progress, per-question answer trail with response times, winner banner, tournament link. Polls every 5 s.
+- New `QuizOpsMonitorScreen` (`/quiz-monitor`, staff): KPI grid, integrity flags, stuck fixtures with a VOID action per dead leg, most active churches, 30 s auto-refresh.
+- `WATCH` on every started bracket match (opens the running leg for team fixtures).
+- **Realtime consolidation**: the hub used to open TWO channels per user (`pvp_invites_<uid>` + `pvp_outgoing_<uid>`); now one `pvp_user_<uid>` channel carries both bindings, and `PvPService.dispose()` unsubscribes everything (`ref.onDispose`).
+
+**Spectator game (migrations `20261317_quiz_spectator_gamification.sql`, `20261318_quiz_spectator_chat.sql`, applied live)**
+- **Per-match viewers**: `pvp_match_viewers` presence (45 s window) via `watch_quiz_match`.
+- **Cheers**: six reactions (fire/pray/clap/wow/love/laugh) through `react_to_quiz_match` - 5 per 10 s flood guard, tallied in the live state.
+- **Winner prediction**: `predict_quiz_match_winner` (spectators only - a player cannot predict their own match), settled automatically by a trigger on match completion: +10 XP for a hit, streak/best-streak tracking in `pvp_spectator_stats`, and a platform `get_quiz_spectator_leaderboard`.
+- **No money for watching, by design**: rewards are XP and streaks, never Church Coins - a spectator reward would be farmable with multiple accounts and zero play.
+- **Questions after they CLOSE**: a question is revealed only when both players have moved past it, both answered it, or the match is over - a spectator can never see the live question and relay it. If the tournament's set is hidden (`study_pack_open = false`), only participants and staff see it, so an early match cannot be used to read the set for a later round (verified: a member gets 0 questions + `questions_hidden: true`; the prompt appears once the pack opens).
+- **Spectator chat**: `pvp_match_chat` with read-only-for-watchers RLS, sends through `send_quiz_match_chat` (200-char cap, 3 s slow mode, 200 messages/match), blocked words MASKED from `platform_settings.chat_blocked_words`, reports by any watcher, and hide-by-staff (the moderation policy can only ever hide, and records who did it).
+- Spectator screen gained tabs (LIVE BOARD / CHAT), the cheer bar, the prediction card, the XP line and the leaderboard sheet.
+- Live probe results: viewer counted, cheer accepted (invalid emoji refused), prediction settled `correct: true`, chat body `hello **** world`, slow mode enforced, staff hide worked, leaderboard returned the spectator.
+- **Chat moderation queue (migration `20261319`)**: reports gain a resolution; `get_quiz_chat_reports` lists reported messages (staff only) and `resolve_quiz_chat_report(chat, hide)` dismisses or hides + resolves in one call. The ops monitor now has a CHAT REPORTS section with HIDE MESSAGE / DISMISS.
+- **Team management from the hosting flow (migration `20261320`)**: `add_quiz_team_member` (host adds anyone, a player adds themselves; respects `team_size`, locks once a match is played, stamps the member's OWN church/country), `remove_quiz_team_member`, `delete_quiz_team`. The hosting screen has a TEAMS sheet per team tournament (create, add/remove players, delete) - previously teams could only be made from the bracket's standings tab and the host could not add members at all.
+- **Realtime chat gate (migration `20261321`)**: `get_quiz_match_chat_mode(match)` decides server-side - realtime ONLY for the final playoff round while the room is under `platform_settings.spectator_realtime_cap` (200), polling everywhere else. The spectator screen subscribes only when told to and unsubscribes on dispose.
+- Probed live: report -> queue 1 -> hide -> message hidden -> queue 0; team create/add/remove/delete (member attributed to his own church); chat mode `realtime` for a final and `poll` once over the cap.
+
+**Monitoring audit (COA team)**
+- Already existed: tournament CRUD/feature/cancel/duplicate/occurrences/awards (`quiz_tournament_admin_screen`), promo codes, `pvp_match_audit`, product analytics (`app_events`), stream analytics.
+- Was missing: any LIVE view of quiz operations, stuck-fixture detection, spectator visibility, integrity checks, and a remediation action. All of that is now on `/quiz-monitor`.
+
+**Scale notes (measured, live DB)**
+- Generating brackets for 100 tournaments x 8 players: 167 ms.
+- Counting spectators for one tournament with 20,000 viewers: 6 ms - but the count runs per viewer heartbeat, so cost grows with spectators squared; beyond a few thousand concurrent spectators per tournament a cached counter is the next step.
+- Realtime connections now: one per user in the hub + one per active match (2 players), instead of two per user.
+
+**Verification**
+- Live probes: the ops overview returned real data (it immediately flagged 25 stale PvP invites); a player read their match state; an outsider from another church got `not_allowed`.
+- `flutter analyze lib`: no issues; 58 bible-quiz Dart tests pass.
+
+## Unreleased - 2026-12-22 (international tournament engine: Swiss / round robin / groups+playoffs, teams, countries, cross-church matches)
+
+**Server (migration `20261314_international_quiz_tournaments.sql`, applied live)**
+- `quiz_tournaments` gained `country_code`, `region`, `division`, `event_kind`, `team_size`, `swiss_rounds`, `group_count`, `advance_per_group`, `stage`, `current_round`; `quiz_tournament_participants` gained `country_code`, `region`, `group_label`, `team_id`, `organization_id`, `played/wins/losses/draws/points_for/points_against/buchholz`, `verified/verified_by/verified_at`; `quiz_tournament_matches` gained `stage`, `group_label`, `home/away_tenant_id`, `home/away_team_id`, `is_cross_tenant`, `table_no`, `judge_user_id`.
+- New `quiz_tournament_teams` (team events), with tournament-readable / host-writable RLS.
+- `generate_quiz_bracket` now dispatches on format: **knockout** builds the FULL tree up front (byes auto-advance into round 2), **round_robin** pairs every combination, **swiss** seeds round 1, **groups_playoffs** snake-seeds groups (spreading countries) and runs a group round robin.
+- `generate_next_quiz_round` (Swiss pairing by record with Buchholz tie-break, no rematches when avoidable, bye to a player without one), `advance_quiz_group_stage` (top N per group seeded into a playoff tree).
+- `private.apply_bracket_result` is the ONE result path: it projects scores onto participant/team records, recomputes Buchholz and advances the knockout tree by slot. `record_quiz_match_result` delegates to it and the old row-counting advancement is gone.
+- `start_bracket_match` records BOTH churches and flags `cross_tenant` (the PvP row is owned by the host), so an inter-church match is never mislabelled.
+- `set_quiz_tournament_config`, `create_quiz_team`, `join_quiz_team`, `get_quiz_tournament_standings`, `get_quiz_team_standings`, `get_quiz_player_record` (cross-organisation verified record), `verify_quiz_participant`.
+- `join_quiz_tournament` stamps country/region/organisation on registration.
+
+**Client**
+- `QuizTournament` / `QuizTournamentMatch` models carry the international metadata; new `QuizStanding` / `QuizTeamStanding` models and standings/team/tournament providers.
+- Creation sheet: knockout / round robin / Swiss / groups+playoffs, division (open/junior/teen/kids), individual or team event, Swiss rounds, groups and advance-per-group.
+- Bracket screen: BRACKET / STANDINGS toggle, group- and stage-aware round headers, `INTER-CHURCH` badge, host actions (next Swiss round, advance to playoffs, regenerate), participant verification and team creation/joining.
+
+**Verification**
+- `supabase/tests/quiz_tournament_formats_test.sql`: 27 assertions on the live database inside a rolled-back transaction (knockout tree + byes, round robin uniqueness, Swiss no-rematch, groups -> playoffs, cross-tenant flagging, standings, verification, host config) - all green.
+- `flutter analyze lib`: no issues; 58 bible-quiz Dart tests pass.
+
+## Unreleased - 2026-12-22 (team vs team: legs, aggregation, rosters)
+
+**Server (migration `20261315_quiz_team_matches.sql`, applied live)**
+- Before this, a "team event" was a label: the fixture was one 1v1 between the two CAPTAINS, so a three-player team fielded one player.
+- `quiz_tournament_match_legs`: one leg per paired member (`home_user_id` vs `away_user_id`), each backed by a normal PvP match, so the arena/realtime/disconnect handling is reused unchanged.
+- `private.apply_leg_result` records a leg and, when the last leg is in, feeds the SUM into `private.apply_bracket_result` (team score = sum; the host can still override by hand).
+- `private.sync_bracket_from_pvp` is now leg-aware, so arena results reach the legs automatically.
+- `start_bracket_match` builds the legs for a team fixture (any roster member or the host may start), notifies each away player, and records both churches. Rosters of different sizes play `min(size)` legs; an empty roster refuses with `teams_need_players`.
+- `create_quiz_team` now attributes a team to the CAPTAIN's church/country (a host creating a team for a visiting church used to stamp its own church).
+- `join_quiz_team` applies the same audience rule as `join_quiz_tournament` (a team id cannot be a way into a private tournament).
+- `get_quiz_team_rosters` for the team sheet.
+
+**Client**
+- `QuizTournamentMatchLeg` model + `quizLegsProvider` / `quizTeamRostersProvider`; team fixtures show team names, the running aggregate and `LEGS n/m`, and PLAY opens the signed-in member's own leg.
+- Team sheet (roster + JOIN) from the standings tab; any member can create a team.
+
+**Verification**
+- The SQL test now has 39 assertions including a two-church team fixture (2 legs, cross-tenant on every leg, aggregate 17-13, winner advanced, team records updated, roster rows) - all green.
+- `flutter analyze lib`: no issues; 61 quiz + router Dart tests pass.
+
+**Team sizes**
+- Team rosters default to **6** players (was 3) and are capped at **20** (was 8), so 4-, 6- or larger teams are normal. `team_size` is the maximum roster; a fixture plays `min(roster A, roster B)` legs, so an under-strength team still plays instead of forfeiting.
+- The verification fixture is now **4 vs 4** (two churches, four legs, all cross-church, aggregate 32-21).
+
 ## Unreleased - 2026-12-22 (communities/groups, ministries and marketplace hardening; quiz leaderboard, invites and Kael review fixes)
 
 **Server (migration `20261308_communities_ministries_marketplace_hardening.sql`, applied live)**

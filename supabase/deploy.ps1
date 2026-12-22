@@ -447,7 +447,16 @@ $migrations = @(
   "20261310_church_registration_flow.sql",
   "20261311_tenant_role_scoping.sql",
   "20261312_onboarding_unlocks_gold.sql",
-  "20261313_plan_cap_enforcement.sql"
+  "20261313_plan_cap_enforcement.sql",
+  "20261314_international_quiz_tournaments.sql",
+  "20261315_quiz_team_matches.sql",
+  "20261316_quiz_spectating_ops.sql",
+  "20261317_quiz_spectator_gamification.sql",
+  "20261318_quiz_spectator_chat.sql",
+  "20261319_quiz_chat_moderation.sql",
+  "20261320_quiz_team_management.sql",
+  "20261321_quiz_chat_realtime_gate.sql",
+  "20261322_pvp_live_sync.sql"
 )
 
 

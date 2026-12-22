@@ -183,8 +183,13 @@ class _BibleQuizArenaScreenState extends ConsumerState<BibleQuizArenaScreen>
   late Animation<Offset> _player2SlideAnimation;
 
   int _opponentScore = 0;
+  int _opponentCorrect = 0;
   int _opponentStreak = 0;
   PvPMatch? _pvpMatch;
+
+  /// Polls the authoritative match row so a missed Realtime broadcast cannot
+  /// leave the opponent's score stale.
+  Timer? _scoreSync;
 
   /// Live-match presence. A heartbeat every 10s keeps this player marked online;
   /// if the OPPONENT drops the server pauses the match (up to 24h) and this
@@ -319,6 +324,7 @@ class _BibleQuizArenaScreenState extends ConsumerState<BibleQuizArenaScreen>
     WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
     _heartbeatTimer?.cancel();
+    _scoreSync?.cancel();
     _countdownTimer?.cancel();
     _slideController.dispose();
     _vsController.dispose();
@@ -468,10 +474,12 @@ class _BibleQuizArenaScreenState extends ConsumerState<BibleQuizArenaScreen>
       final tenantId = res['tenant_id']?.toString();
       if (tenantId != null && tenantId.isNotEmpty) {
         try {
+          // tenants.id is a uuid: the old `filter('id::text', ...)` was not a
+          // valid PostgREST column and always fell back to 'Independent'.
           final tenant = await Supabase.instance.client
               .from('tenants')
               .select('name')
-              .filter('id::text', 'eq', tenantId)
+              .eq('id', tenantId)
               .maybeSingle();
           churchName = tenant?['name']?.toString() ?? 'Independent';
         } catch (e) {
@@ -485,6 +493,24 @@ class _BibleQuizArenaScreenState extends ConsumerState<BibleQuizArenaScreen>
       };
     } catch (e) {
       debugPrint('Error fetching player detail: $e');
+      // Cross-tenant profiles can be restricted: fall back to the public
+      // profile card RPC the social surfaces already use.
+      try {
+        final cards = await Supabase.instance.client
+            .rpc('get_public_profile_cards', params: {
+          'p_user_ids': [userId]
+        });
+        if (cards is List && cards.isNotEmpty) {
+          final c = Map<String, dynamic>.from(cards.first as Map);
+          return {
+            'name': c['full_name'] ?? 'Believer',
+            'avatar': c['avatar_url'] ?? '',
+            'church': 'Independent',
+          };
+        }
+      } catch (e2) {
+        debugPrint('Public profile fallback failed: $e2');
+      }
       return null;
     }
   }
@@ -668,12 +694,59 @@ class _BibleQuizArenaScreenState extends ConsumerState<BibleQuizArenaScreen>
     }
   }
 
+  /// Reconciles the opponent's score from the authoritative row every 5 s.
+  /// The Realtime broadcast is the instant path; this heals a missed packet
+  /// (reconnect, backgrounded app, channel hiccup).
+  void _startScoreSync() {
+    _scoreSync?.cancel();
+    final svc = _pvpService;
+    final m = _pvpMatch;
+    if (svc == null || m == null || widget.mode == 'Solo' || _kaelOpponent) return;
+    _scoreSync = Timer.periodic(const Duration(seconds: 5), (_) async {
+      final live = await svc.fetchLiveScore(m.id);
+      if (!mounted || live == null) return;
+      final me = svc.currentUserId;
+      final p1 = live['player1'];
+      final p2 = live['player2'];
+      final opp = (p1 is Map && p1['id']?.toString() == me) ? p2 : p1;
+      if (opp is! Map) return;
+      final oppScore = (opp['score'] as num?)?.toInt() ?? 0;
+      final oppCorrect = (opp['correct'] as num?)?.toInt() ?? 0;
+      if (oppScore != _opponentScore || oppCorrect != _opponentCorrect) {
+        setState(() {
+          _opponentScore = oppScore;
+          _opponentCorrect = oppCorrect;
+        });
+      }
+    });
+  }
+
   void _startVsReveal() async {
     _vsController.forward();
+    // Profiles may still be resolving (an invite accepted a moment ago):
+    // retry once so the VS card never sits on "Loading...".
+    await _ensureVsProfiles();
     await Future.delayed(const Duration(seconds: 4)); // 3s delay + animation time
     if (!mounted) return;
     setState(() => _phase = GamePhase.countdown);
     _startCountdown();
+  }
+
+  Future<void> _ensureVsProfiles() async {
+    final m = _pvpMatch;
+    if (m == null || _kaelOpponent) return;
+    try {
+      if (_p1Profile == null) {
+        final p = await _fetchPlayerDetail(m.player1Id);
+        if (mounted && p != null) setState(() => _p1Profile = p);
+      }
+      if (_p2Profile == null && m.player2Id != null) {
+        final p = await _fetchPlayerDetail(m.player2Id!);
+        if (mounted && p != null) setState(() => _p2Profile = p);
+      }
+    } catch (e) {
+      debugPrint('VS profile resolve failed: $e');
+    }
   }
 
   void _retryLoadQuestions() {
@@ -689,6 +762,7 @@ class _BibleQuizArenaScreenState extends ConsumerState<BibleQuizArenaScreen>
         setState(() => _phase = GamePhase.playing);
         // First question: start fully visible (no slide animation needed)
         _slideController.value = 1.0;
+        _startScoreSync();
         _startTimer();
       } else {
         setState(() => _countdownValue--);
@@ -860,6 +934,8 @@ class _BibleQuizArenaScreenState extends ConsumerState<BibleQuizArenaScreen>
         score: _score,
         correctCount: correctCount,
       );
+      _pvpService!.reportProgress(
+          matchId: _pvpMatch!.id, score: _score, correct: correctCount);
     }
 
     Future.delayed(const Duration(milliseconds: 5000), () {
@@ -936,6 +1012,8 @@ class _BibleQuizArenaScreenState extends ConsumerState<BibleQuizArenaScreen>
           score: _score,
           correctCount: correctCount,
         );
+        _pvpService!.reportProgress(
+            matchId: _pvpMatch!.id, score: _score, correct: correctCount);
       }
 
       // Give the user ~5 seconds to read the correct answer + scripture
@@ -1254,18 +1332,39 @@ try {
         oppChurch = 'Church On App · AI Opponent';
       } else if (_pvpMatch != null) {
         try {
-          // Small delay to let completeMatch() write scores to DB
-          await Future.delayed(const Duration(milliseconds: 500));
-          final settled = await Supabase.instance.client
-              .from('pvp_matches')
-              .select('player1_score, player2_score, player1_id, player2_id')
-              .eq('id', _pvpMatch!.id)
-              .maybeSingle();
+          // completeMatch() settles asynchronously: retry until the scores are
+          // actually there instead of reading once after 500 ms (which is how
+          // the summary ended up with a blank opponent score).
+          Map<String, dynamic>? settled;
+          for (var attempt = 0; attempt < 4 && settled == null; attempt++) {
+            await Future.delayed(
+                Duration(milliseconds: attempt == 0 ? 400 : 700));
+            final row = await Supabase.instance.client
+                .from('pvp_matches')
+                .select('player1_score, player2_score, player1_id, player2_id')
+                .eq('id', _pvpMatch!.id)
+                .maybeSingle();
+            if (row != null &&
+                row['player1_score'] != null &&
+                row['player2_score'] != null) {
+              settled = Map<String, dynamic>.from(row);
+            }
+          }
           if (settled != null) {
             final me = _pvpService!.currentUserId;
             oppScore = me == settled['player1_id']
                 ? (settled['player2_score'] as num?)?.toInt()
                 : (settled['player1_score'] as num?)?.toInt();
+          } else {
+            // Never show a blank opponent: the persisted live score (or the
+            // last broadcast) is better than null.
+            final live = await _pvpService!.fetchLiveScore(_pvpMatch!.id);
+            final me = _pvpService!.currentUserId;
+            final p1 = live?['player1'];
+            final p2 = live?['player2'];
+            final opp = (p1 is Map && p1['id']?.toString() == me) ? p2 : p1;
+            oppScore = (opp is Map ? (opp['score'] as num?)?.toInt() : null) ??
+                _opponentScore;
           }
           final oppId = _pvpService!.currentUserId == _pvpMatch!.player1Id
               ? _pvpMatch!.player2Id
@@ -1483,19 +1582,19 @@ try {
         children: [
           if (!isTop) const Spacer(),
           if (isTop) ...[
-            _avatarCircle(profile?['avatar']),
+            _avatarCircle(profile?['avatar'], name: profile?['name']?.toString()),
             const SizedBox(width: 15),
           ],
           Column(
             crossAxisAlignment: isTop ? CrossAxisAlignment.start : CrossAxisAlignment.end,
             children: [
-              Text(profile?['name'] ?? 'Loading...', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 18)),
+              Text(profile?['name'] ?? 'Player', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 18)),
               Text(profile?['church'] ?? 'Independent', style: TextStyle(color: AppTheme.platformPrimary.withValues(alpha: 0.7), fontSize: 12)),
             ],
           ),
           if (!isTop) ...[
             const SizedBox(width: 15),
-            _avatarCircle(profile?['avatar']),
+            _avatarCircle(profile?['avatar'], name: profile?['name']?.toString()),
           ],
           if (isTop) const Spacer(),
         ],
@@ -1503,17 +1602,26 @@ try {
     );
   }
 
-  Widget _avatarCircle(String? url) {
+  Widget _avatarCircle(String? url, {String? name}) {
+    final label = (name ?? '').trim();
+    final initial = label.isNotEmpty ? label[0].toUpperCase() : '?';
     return Container(
       width: 60, height: 60,
+      alignment: Alignment.center,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
+        color: AppTheme.platformPrimary.withValues(alpha: 0.18),
         border: Border.all(color: Theme.of(context).primaryColor, width: 2),
       ),
       clipBehavior: Clip.antiAlias,
       child: url != null && url.isNotEmpty
           ? AppImage(url, width: 60, height: 60, fit: BoxFit.cover)
-          : const Icon(LucideIcons.user, color: Colors.white24, size: 30),
+          // No photo on file: show initials rather than a blank silhouette.
+          : Text(initial,
+              style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w900,
+                  fontSize: 24)),
     );
   }
 
@@ -2353,7 +2461,7 @@ try {
                         Expanded(
                           child: Column(
                             children: [
-                              _avatarCircle(_p1Profile?['avatar'] ?? Supabase.instance.client.auth.currentUser?.userMetadata?['avatar_url'] ?? Supabase.instance.client.auth.currentUser?.userMetadata?['picture']),
+                              _avatarCircle(_p1Profile?['avatar'] ?? Supabase.instance.client.auth.currentUser?.userMetadata?['avatar_url'] ?? Supabase.instance.client.auth.currentUser?.userMetadata?['picture'], name: _p1Profile?['name']?.toString() ?? Supabase.instance.client.auth.currentUser?.userMetadata?['full_name']),
                               const SizedBox(height: 8),
                               Text(_p1Profile?['name'] ?? 'You', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12)),
                               if ((_p1Profile?['church'] ?? '').toString().isNotEmpty)
@@ -2398,7 +2506,7 @@ try {
                         Expanded(
                           child: Column(
                             children: [
-                              _avatarCircle(_p2Profile?['avatar']),
+                              _avatarCircle(_p2Profile?['avatar'], name: _p2Profile?['name']?.toString()),
                               const SizedBox(height: 8),
                               Text(_p2Profile?['name'] ?? 'Opponent', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12)),
                               if ((_p2Profile?['church'] ?? '').toString().isNotEmpty)

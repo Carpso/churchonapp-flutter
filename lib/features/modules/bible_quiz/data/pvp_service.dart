@@ -128,6 +128,14 @@ class PvPService {
   RealtimeChannel? _channel;
   RealtimeChannel? get activeChannel => _channel;
 
+  // ONE realtime channel per signed-in user for BOTH invite directions. The
+  // hub used to open two ('pvp_invites_<uid>' and 'pvp_outgoing_<uid>'),
+  // doubling idle connections for every user browsing the quiz screens.
+  RealtimeChannel? _userChannel;
+  String? _userChannelUid;
+  final List<void Function()> _incomingListeners = [];
+  final List<void Function()> _outgoingListeners = [];
+
   /// Callback for opponent answer events — set by the consuming widget.
   void Function(Map<String, dynamic> payload)? onOpponentAnswered;
 
@@ -145,6 +153,50 @@ class PvPService {
   String? _lastMatchId;
 
   String? get currentUserId => _client.auth.currentUser?.id;
+
+  /// Opens (or reuses) the single per-user realtime channel and registers a
+  /// refresh callback for the requested direction.
+  void _subscribeUser(String uid, {required bool incoming, required void Function() refresh}) {
+    final list = incoming ? _incomingListeners : _outgoingListeners;
+    if (!list.contains(refresh)) list.add(refresh);
+
+    if (_userChannel != null && _userChannelUid == uid) return;
+    _userChannel?.unsubscribe();
+    _userChannel = _client
+        .channel('pvp_user_$uid')
+        .onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: 'pvp_matches',
+          filter: PostgresChangeFilter(
+            type: PostgresChangeFilterType.eq,
+            column: 'player2_id',
+            value: uid,
+          ),
+          callback: (_) {
+            for (final f in List.of(_incomingListeners)) {
+              f();
+            }
+          },
+        )
+        .onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: 'pvp_matches',
+          filter: PostgresChangeFilter(
+            type: PostgresChangeFilterType.eq,
+            column: 'player1_id',
+            value: uid,
+          ),
+          callback: (_) {
+            for (final f in List.of(_outgoingListeners)) {
+              f();
+            }
+          },
+        )
+        .subscribe();
+    _userChannelUid = uid;
+  }
 
   Future<String?> _resolveTenantId() async {
     try {
@@ -653,20 +705,7 @@ class PvPService {
       }
     }
 
-    _client
-        .channel('pvp_invites_$uid')
-        .onPostgresChanges(
-          event: PostgresChangeEvent.all,
-          schema: 'public',
-          table: 'pvp_matches',
-          filter: PostgresChangeFilter(
-            type: PostgresChangeFilterType.eq,
-            column: 'player2_id',
-            value: uid,
-          ),
-          callback: (_) => refresh(),
-        )
-        .subscribe();
+    _subscribeUser(uid, incoming: true, refresh: refresh);
     refresh();
     return controller.stream;
   }
@@ -697,20 +736,7 @@ class PvPService {
       }
     }
 
-    _client
-        .channel('pvp_outgoing_$uid')
-        .onPostgresChanges(
-          event: PostgresChangeEvent.all,
-          schema: 'public',
-          table: 'pvp_matches',
-          filter: PostgresChangeFilter(
-            type: PostgresChangeFilterType.eq,
-            column: 'player1_id',
-            value: uid,
-          ),
-          callback: (_) => refresh(),
-        )
-        .subscribe();
+    _subscribeUser(uid, incoming: false, refresh: refresh);
     refresh();
     return controller.stream;
   }
@@ -827,8 +853,46 @@ class PvPService {
       } catch (e) {
         debugPrint('Error polling PvP match status: $e');
       }
+      // Poll, do not spin: the old loop hammered the database for the whole
+      // timeout.
+      await Future.delayed(const Duration(seconds: 1));
     }
     return null;
+  }
+
+  /// Persists this player's running score.
+  ///
+  /// The Realtime broadcast is the instant path, but a missed packet used to
+  /// leave the opponent's scoreboard (and the results summary) stale. The row
+  /// is now authoritative, so a lost packet heals on the next poll.
+  Future<Map<String, dynamic>?> reportProgress({
+    required String matchId,
+    required int score,
+    required int correct,
+  }) async {
+    try {
+      final res = await _client.rpc('report_pvp_progress', params: {
+        'p_match_id': matchId,
+        'p_score': score,
+        'p_correct': correct,
+      });
+      return res is Map ? Map<String, dynamic>.from(res) : null;
+    } catch (e) {
+      debugPrint('[PvP] reportProgress failed: $e');
+      return null;
+    }
+  }
+
+  /// Authoritative scores of both players (used to reconcile the scoreboard).
+  Future<Map<String, dynamic>?> fetchLiveScore(String matchId) async {
+    try {
+      final res = await _client.rpc('get_pvp_live_score',
+          params: {'p_match_id': matchId});
+      return res is Map ? Map<String, dynamic>.from(res) : null;
+    } catch (e) {
+      debugPrint('[PvP] fetchLiveScore failed: $e');
+      return null;
+    }
   }
 
   /// Connect to Supabase Realtime broadcast channel with auto-reconnect.
@@ -1058,6 +1122,20 @@ class PvPService {
     _isConnected = false;
     onConnectionStateChanged?.call(false);
   }
+
+  /// Releases every realtime subscription held by this service.
+  void dispose() {
+    disconnect();
+    _userChannel?.unsubscribe();
+    _userChannel = null;
+    _userChannelUid = null;
+    _incomingListeners.clear();
+    _outgoingListeners.clear();
+  }
 }
 
-final pvpServiceProvider = Provider((ref) => PvPService());
+final pvpServiceProvider = Provider((ref) {
+  final service = PvPService();
+  ref.onDispose(service.dispose);
+  return service;
+});
