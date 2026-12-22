@@ -2361,3 +2361,4 @@ projects can copy/reuse when they wire Lipila:
   - **Retention explained**: 7/90/180 days is how long a RECORDING/replay stays available per plan (Silver 7, Gold 90, Platinum 180) - not the billing period. Plans are billed monthly; retention is the replay window on Cloudflare Stream/R2. It is a plan capability (`streaming_*_retention_days`), not a monthly quota.
   - **Still open (needs a device / more passes)**: interchurch conference linking and organisation-church linking were not changed this pass; the news-on-home flow was not re-audited.
   - **Verification**: `flutter analyze lib` 0 issues.
+  - **Web deployed**: `flutter build web --release` (12,000,269 B `main.dart.js`) -> Cloudflare Pages `666226c2.churchonapp.pages.dev` (branch `main`); production `churchonapp.carpsosolutions.store` verified byte-identical (200, 12,000,269 B). No APK/AAB built.
