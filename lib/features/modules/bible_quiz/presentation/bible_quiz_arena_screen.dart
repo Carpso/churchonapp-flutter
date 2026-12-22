@@ -383,6 +383,29 @@ class _BibleQuizArenaScreenState extends ConsumerState<BibleQuizArenaScreen>
 
   /// Maps a legacy service question onto the engine's competition model so
   /// lifeline budgets and (future) client-side scoring run through QuizSession.
+  /// Maps our question onto the engine's competition model.
+  ///
+  /// The category used to be hardcoded to `multipleChoice` for every question,
+  /// so direct-quote / chapter-analysis / speed-round questions all behaved the
+  /// same in the engine (and multi-answer questions lost their answer set).
+  engine.QuizCategory _engineCategory(QuizQuestion q) {
+    final type = q.type.toLowerCase().replaceAll(' ', '_');
+    final style = (q.style ?? '').toLowerCase();
+    if (type.contains('quote') || style.contains('quote')) {
+      return engine.QuizCategory.directQuote;
+    }
+    if (type.contains('chapter') || style.contains('chapter')) {
+      return engine.QuizCategory.chapterAnalysis;
+    }
+    if (style.contains('rapid') ||
+        style.contains('speed') ||
+        style.contains('blitz') ||
+        type.contains('speed')) {
+      return engine.QuizCategory.speedRound;
+    }
+    return engine.QuizCategory.multipleChoice;
+  }
+
   engine.QuizQuestion _toEngineQuestion(QuizQuestion q) {
     engine.QuizDifficulty diff;
     switch (q.difficulty.toLowerCase()) {
@@ -411,7 +434,9 @@ class _BibleQuizArenaScreenState extends ConsumerState<BibleQuizArenaScreen>
       prompt: q.question,
       options: q.options,
       correctIndex: q.correctAnswer,
-      category: engine.QuizCategory.multipleChoice,
+      // All-that-apply questions keep their full answer set in the engine.
+      correctIndexes: q.isMultipleAnswer ? q.correctAnswers : const <int>[],
+      category: _engineCategory(q),
       difficulty: diff,
       book: book.isEmpty ? 'Unknown' : book,
       chapter: chapter,
