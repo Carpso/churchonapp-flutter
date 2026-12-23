@@ -222,6 +222,25 @@ class PrayerService {
     }
   }
 
+  /// COA / moderator removal of an inappropriate prayer request.
+  ///
+  /// The DELETE policy allows the author and platform staff; `.select('id')`
+  /// proves a row was actually removed instead of reporting success on an
+  /// RLS-filtered no-op.
+  Future<bool> deletePrayer(String prayerId) async {
+    try {
+      final rows = await _client
+          .from('prayers')
+          .delete()
+          .eq('id', prayerId)
+          .select('id');
+      return (rows as List).isNotEmpty;
+    } catch (e) {
+      debugPrint('deletePrayer failed: $e');
+      return false;
+    }
+  }
+
   /// Notify the prayer request author that someone prayed for them.
   Future<void> _notifyPrayerPosted(String prayerId) async {
     try {

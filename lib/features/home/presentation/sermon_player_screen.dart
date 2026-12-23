@@ -1276,6 +1276,9 @@ class _SermonPlayerScreenState extends ConsumerState<SermonPlayerScreen> {
     }
 
     if (_hasError) {
+      // No source at all (a recorded service whose media was never archived)
+      // is not a network problem - retrying cannot help, so say what it is.
+      final noSource = !_hasVideoSource && widget.sermon.audioUrl.trim().isEmpty;
       return Container(
         width: double.infinity,
         height: 280,
@@ -1283,36 +1286,41 @@ class _SermonPlayerScreenState extends ConsumerState<SermonPlayerScreen> {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            const Icon(LucideIcons.alertTriangle, color: Colors.redAccent, size: 36),
+            Icon(noSource ? LucideIcons.clock : LucideIcons.alertTriangle,
+                color: noSource ? Colors.amber : Colors.redAccent, size: 36),
             const SizedBox(height: 12),
-            const Text(
-              "Stream Unavailable",
-              style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16),
+            Text(
+              noSource ? "Recording Not Ready" : "Stream Unavailable",
+              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16),
             ),
             const SizedBox(height: 6),
-            const Text(
-              "Unable to load media. Check your connection.",
-              style: TextStyle(color: Colors.white54, fontSize: 12),
+            Text(
+              noSource
+                  ? "This service was recorded, but its media has not finished processing yet.\nIt will play as soon as the recording is available."
+                  : "Unable to load media. Check your connection.",
+              style: const TextStyle(color: Colors.white54, fontSize: 12),
               textAlign: TextAlign.center,
             ),
-            const SizedBox(height: 16),
-            GestureDetector(
-              onTap: () async {
-                await _resetPlayers();
-                if (mounted) await _initializePlayer();
-              },
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 10),
-                decoration: BoxDecoration(
-                  color: Theme.of(context).primaryColor,
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: const Text(
-                  "RETRY",
-                  style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold, fontSize: 12, letterSpacing: 1),
+            if (!noSource) ...[
+              const SizedBox(height: 16),
+              GestureDetector(
+                onTap: () async {
+                  await _resetPlayers();
+                  if (mounted) await _initializePlayer();
+                },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).primaryColor,
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: const Text(
+                    "RETRY",
+                    style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold, fontSize: 12, letterSpacing: 1),
+                  ),
                 ),
               ),
-            ),
+            ],
           ],
         ),
       );

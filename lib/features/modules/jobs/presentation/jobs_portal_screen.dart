@@ -5,6 +5,8 @@ import '../data/jobs_service.dart';
 import '../data/job_model.dart';
 import 'package:church_on_app/core/widgets/shimmer_loader.dart';
 import 'package:go_router/go_router.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:church_on_app/core/providers/profile_provider.dart';
 
 class JobsPortalScreen extends ConsumerStatefulWidget {
   const JobsPortalScreen({super.key});
@@ -205,6 +207,51 @@ class _JobsPortalScreenState extends ConsumerState<JobsPortalScreen> {
                   ],
                 ),
               ),
+              // COA team moderation: remove a spam/closed posting. The DELETE
+              // policy allows platform staff; `.select('id')` proves the row
+              // was really removed.
+              if (ref.watch(profileProvider).value?.isEmployee == true)
+                IconButton(
+                  tooltip: 'Delete job (COA)',
+                  icon: const Icon(LucideIcons.trash2, size: 18, color: Colors.red),
+                  onPressed: () async {
+                    final confirmed = await showDialog<bool>(
+                      context: context,
+                      builder: (ctx) => AlertDialog(
+                        title: const Text('Delete this job?'),
+                        content: Text(job.title),
+                        actions: [
+                          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('CANCEL')),
+                          TextButton(
+                            onPressed: () => Navigator.pop(ctx, true),
+                            child: const Text('DELETE', style: TextStyle(color: Colors.red)),
+                          ),
+                        ],
+                      ),
+                    );
+                    if (confirmed != true) return;
+                    try {
+                      final rows = await Supabase.instance.client
+                          .from('jobs')
+                          .delete()
+                          .eq('id', job.id)
+                          .select('id');
+                      ref.invalidate(jobsPortalProvider);
+                      if (!context.mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text((rows as List).isEmpty ? 'Could not delete (not permitted).' : 'Job deleted'),
+                          backgroundColor: (rows as List).isEmpty ? Colors.red : Colors.green,
+                        ),
+                      );
+                    } catch (e) {
+                      if (!context.mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('Delete failed: $e'), backgroundColor: Colors.red),
+                      );
+                    }
+                  },
+                ),
             ],
           ),
           const SizedBox(height: 15),

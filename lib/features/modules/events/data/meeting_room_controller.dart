@@ -23,6 +23,11 @@ class MeetingPeer {
   final List<RTCIceCandidate> pendingCandidates = [];
   bool rendererReady = false;
   bool remoteReady = false;
+  /// True once a remote description (offer/answer) has been applied. ICE
+  /// candidates may only be added after that - buffering them until MEDIA
+  /// arrives (`remoteReady`) was a deadlock: media cannot arrive before the
+  /// candidates are added.
+  bool remoteDescSet = false;
   bool connected = false;
   bool muted = false;
   bool videoOff = false;
@@ -324,6 +329,7 @@ class MeetingRoomController extends ChangeNotifier {
     await pc.setRemoteDescription(
       RTCSessionDescription(desc.toString(), s.payload?['type']?.toString() ?? 'offer'),
     );
+    peer.remoteDescSet = true;
     await _drainCandidates(peer);
     final answer = await pc.createAnswer();
     await pc.setLocalDescription(answer);
@@ -344,6 +350,7 @@ class MeetingRoomController extends ChangeNotifier {
     await pc.setRemoteDescription(
       RTCSessionDescription(desc.toString(), s.payload?['type']?.toString() ?? 'answer'),
     );
+    peer.remoteDescSet = true;
     await _drainCandidates(peer);
   }
 
@@ -358,7 +365,7 @@ class MeetingRoomController extends ChangeNotifier {
       (map['sdpMLineIndex'] as num?)?.toInt(),
     );
     final pc = peer.pc;
-    if (pc == null || !peer.remoteReady) {
+    if (pc == null || !peer.remoteDescSet) {
       peer.pendingCandidates.add(candidate);
       return;
     }
@@ -509,6 +516,18 @@ class MeetingRoomController extends ChangeNotifier {
     final id = _meetingId;
     if (id == null || !isHost) return;
     await service.muteAll(id);
+    // The RPC only updates participant rows - it cannot touch anyone's
+    // microphone. The actual mute is applied by each client when it receives
+    // this signal (see `_handleSignal` 'mute').
+    try {
+      await service.sendSignal(
+        meetingId: id,
+        signalType: 'mute',
+        payload: {'all': true},
+      );
+    } catch (e) {
+      debugPrint('mute-all broadcast failed: $e');
+    }
   }
 
   // ── Recording (host, Pro, mobile) ─────────────────────────────────────────

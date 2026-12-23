@@ -914,6 +914,10 @@ final routerProvider = Provider<GoRouter>((ref) {
           return true;
         }
 
+        // Recommendations are personal, never privileged: every signed-in
+        // member may open the full list behind the home carousel's Explore All.
+        if (route == '/recommendations') return true;
+
         return true;
       }
 

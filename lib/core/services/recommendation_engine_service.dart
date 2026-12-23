@@ -359,21 +359,6 @@ class RecommendationCarouselWidget extends ConsumerWidget {
                             ),
                           ],
                         ),
-                        if (item.imageUrl != null && item.imageUrl!.isNotEmpty) ...[
-                          const SizedBox(height: 10),
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(12),
-                            child: AppImage(
-                              item.imageUrl!,
-                              height: 88,
-                              fit: BoxFit.cover,
-                              errorWidget: (_, __) => Container(
-                                height: 88,
-                                color: item.themeColor.withValues(alpha: 0.08),
-                              ),
-                            ),
-                          ),
-                        ],
                         const Spacer(),
                         Text(
                           item.title,

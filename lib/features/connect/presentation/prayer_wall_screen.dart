@@ -5,6 +5,7 @@ import 'package:church_on_app/core/widgets/error_retry_widget.dart';
 import 'package:church_on_app/core/widgets/shimmer_loader.dart';
 import 'package:church_on_app/core/widgets/app_image.dart';
 import 'package:church_on_app/core/widgets/kael_explain_sheet.dart';
+import 'package:church_on_app/core/providers/profile_provider.dart';
 import '../data/prayer_service.dart';
 import 'package:intl/intl.dart';
 
@@ -122,6 +123,53 @@ class _PrayerWallScreenState extends ConsumerState<PrayerWallScreen> {
               const Spacer(),
               if (prayer.isAnonymous)
                  Icon(LucideIcons.userX, size: 14, color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.5)),
+              // COA team can remove inappropriate requests (the DELETE policy
+              // allows platform staff; the owner can still delete their own).
+              if (ref.watch(profileProvider).value?.isEmployee == true)
+                PopupMenuButton<String>(
+                  icon: Icon(LucideIcons.moreVertical,
+                      size: 18,
+                      color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6)),
+                  tooltip: 'Moderate',
+                  onSelected: (value) async {
+                    if (value != 'delete') return;
+                    final confirmed = await showDialog<bool>(
+                      context: context,
+                      builder: (ctx) => AlertDialog(
+                        title: const Text('Delete this prayer request?'),
+                        content: const Text('It will be removed for everyone. This cannot be undone.'),
+                        actions: [
+                          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('CANCEL')),
+                          TextButton(
+                            onPressed: () => Navigator.pop(ctx, true),
+                            child: const Text('DELETE', style: TextStyle(color: Colors.red)),
+                          ),
+                        ],
+                      ),
+                    );
+                    if (confirmed != true) return;
+                    final ok = await ref.read(prayerServiceProvider).deletePrayer(prayer.id);
+                    ref.invalidate(prayerStreamProvider);
+                    if (!mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(ok ? 'Prayer request deleted' : 'Could not delete (not permitted).'),
+                        backgroundColor: ok ? Colors.green : Colors.red,
+                      ),
+                    );
+                  },
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(
+                      value: 'delete',
+                      child: ListTile(
+                        leading: Icon(LucideIcons.trash2, color: Colors.red),
+                        title: Text('Delete request'),
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                      ),
+                    ),
+                  ],
+                ),
             ],
           ),
           const SizedBox(height: 15),

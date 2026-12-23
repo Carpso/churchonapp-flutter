@@ -2,6 +2,15 @@ import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+/// Thrown when an action needs a signed-in session and there is none. The UI
+/// turns this into a SIGN IN action instead of a dead-end error message.
+class AuthRequiredException implements Exception {
+  final String message;
+  AuthRequiredException([this.message = 'Please sign in to continue']);
+  @override
+  String toString() => message;
+}
+
 class ChurchEvent {
   final String id;
   final String title;
@@ -200,8 +209,22 @@ class EventService {
   }
 
     Future<void> registerForEvent(String eventId) async {
-      final user = _client.auth.currentUser;
-      if (user == null) throw Exception("Please login to register");
+      var user = _client.auth.currentUser;
+      if (user == null) {
+        // The app can still render a signed-in user while the client session is
+        // mid-recovery (a null session event no longer signs the user out), and
+        // an expired access token leaves `currentUser` null. Try one refresh
+        // before telling someone who IS signed in to sign in again.
+        try {
+          await _client.auth.refreshSession();
+        } catch (e) {
+          debugPrint('registerForEvent: session refresh failed: $e');
+        }
+        user = _client.auth.currentUser;
+      }
+      if (user == null) {
+        throw AuthRequiredException('Sign in to RSVP for this event');
+      }
 
       try {
         // ATOMIC registration via the register_for_event RPC (20261265): the

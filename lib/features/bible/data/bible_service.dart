@@ -183,6 +183,30 @@ class BibleService {
         await prefs.remove(cacheKey);
       }
 
+      // OFFLINE-FIRST for KJV. The complete KJV (all 66 books) is bundled as an
+      // asset, so a chapter must render instantly with no network and no
+      // session. Previously the asset was only the LAST fallback after the DB,
+      // R2 and bible-api attempts each timed out - which is exactly why the
+      // Bible felt broken offline. Network sources are still used when the
+      // bundled copy does not have the chapter.
+      if (translation == 'kjv') {
+        final offline = await _offlineKjvData();
+        if (offline != null) {
+          final versesJson = _chapterFromOffline(offline, translation, book, chapter);
+          if (versesJson != null && versesJson.isNotEmpty) {
+            await prefs.setString(
+              cacheKey,
+              json.encode(
+                versesJson
+                    .map((v) => {'chapter': v.chapter, 'verse': v.verse, 'text': v.text})
+                    .toList(),
+              ),
+            );
+            return versesJson;
+          }
+        }
+      }
+
       // NKJV/NLT (and KJV/WEB) live in the local Supabase table — use it when
       // bible-api.com doesn't support the requested translation.
       if (_dbCodes.contains(translation)) {
@@ -286,26 +310,47 @@ class BibleService {
     // and zero session. The small legacy asset only covers John/Psalms/Genesis.
     if (translation == 'kjv') {
       try {
-        final jsonString = await rootBundle.loadString(
-          'assets/offline_bible_kjv.json',
-        );
-        final Map<String, dynamic> allData = json.decode(jsonString);
-        final Map<String, dynamic>? translationData =
-            allData[translation] as Map<String, dynamic>?;
-        final Map<String, dynamic>? bookData =
-            translationData?[book] as Map<String, dynamic>?;
-        final List<dynamic>? chapterData =
-            bookData?[chapter.toString()] as List<dynamic>?;
-        if (chapterData != null) {
-          return chapterData
-              .map((v) => BibleVerse.fromJson(v as Map<String, dynamic>))
-              .toList();
+        final allData = await _offlineKjvData();
+        if (allData != null) {
+          final chapterData = _chapterFromOffline(allData, translation, book, chapter);
+          if (chapterData != null) return chapterData;
         }
       } catch (e) {
         debugPrint('BibleService: Full KJV offline asset failed: $e');
       }
     }
     return [];
+  }
+
+  /// The bundled KJV asset, decoded ONCE and kept in memory. Decoding 5 MB of
+  /// JSON on every chapter would be slower than the network it replaces.
+  static Map<String, dynamic>? _offlineKjvAsset;
+
+  Future<Map<String, dynamic>?> _offlineKjvData() async {
+    if (_offlineKjvAsset != null) return _offlineKjvAsset;
+    try {
+      final jsonString = await rootBundle.loadString('assets/offline_bible_kjv.json');
+      _offlineKjvAsset = json.decode(jsonString) as Map<String, dynamic>;
+    } catch (e) {
+      debugPrint('BibleService: bundled KJV asset unavailable: $e');
+    }
+    return _offlineKjvAsset;
+  }
+
+  /// Pulls one chapter out of an offline asset map.
+  List<BibleVerse>? _chapterFromOffline(
+    Map<String, dynamic> allData,
+    String translation,
+    String book,
+    int chapter,
+  ) {
+    final translationData = allData[translation] as Map<String, dynamic>?;
+    final bookData = translationData?[book] as Map<String, dynamic>?;
+    final chapterData = bookData?[chapter.toString()] as List<dynamic>?;
+    if (chapterData == null) return null;
+    return chapterData
+        .map((v) => BibleVerse.fromJson(v as Map<String, dynamic>))
+        .toList();
   }
 
   static String get _r2Base => 'https://${Env.r2PublicDomain}/bible-text';

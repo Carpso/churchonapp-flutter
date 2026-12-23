@@ -11,7 +11,9 @@ import 'package:church_on_app/features/bible/data/bible_translations.dart';
 import 'package:church_on_app/features/bible/data/bible_service.dart';
 import 'package:church_on_app/features/bible/data/biblical_atlas_data.dart';
 import 'package:church_on_app/core/services/notification_service.dart';
-import 'package:url_launcher/url_launcher.dart';
+import 'package:church_on_app/core/widgets/church_map.dart';
+import 'package:flutter_map/flutter_map.dart' show Marker;
+import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'bible_screen.dart';
 import 'bible_podcast_screen.dart';
@@ -1121,10 +1123,20 @@ class _BiblicalAtlasScreen extends StatelessWidget {
                   final lng = loc['lng'];
                   Navigator.pop(context);
                   if (lat is num && lng is num) {
-                    final uri = Uri.parse(
-                      "https://www.google.com/maps/search/?api=1&query=$lat,$lng",
+                    // In-app map (the app's own self-hosted basemap) instead of
+                    // handing off to Google Maps, which simply does not open on
+                    // web/desktop and leaves the button looking dead.
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => _AtlasMapScreen(
+                          name: loc['name'] as String,
+                          lat: lat.toDouble(),
+                          lng: lng.toDouble(),
+                          description: loc['desc'] as String,
+                        ),
+                      ),
                     );
-                    launchUrl(uri, mode: LaunchMode.externalApplication);
                   } else {
                     ScaffoldMessenger.of(context).showSnackBar(
                       const SnackBar(content: Text("No coordinates for this location.")),
@@ -1401,3 +1413,63 @@ class _ScriptureSearchScreenState extends ConsumerState<_ScriptureSearchScreen> 
   }
 }
 
+
+/// In-app map for an atlas location (the app's own self-hosted basemap).
+class _AtlasMapScreen extends StatelessWidget {
+  final String name;
+  final double lat;
+  final double lng;
+  final String description;
+
+  const _AtlasMapScreen({
+    required this.name,
+    required this.lat,
+    required this.lng,
+    required this.description,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final point = LatLng(lat, lng);
+    return Scaffold(
+      appBar: AppBar(title: Text(name)),
+      body: Column(
+        children: [
+          Expanded(
+            child: ChurchMap(
+              center: point,
+              zoom: 9,
+              showPin: true,
+              initialPinPosition: point,
+              showSavePin: false,
+              showLocateButton: false,
+              markers: [
+                Marker(
+                  point: point,
+                  width: 46,
+                  height: 46,
+                  child: const Icon(LucideIcons.mapPin, color: Colors.amber, size: 40),
+                ),
+              ],
+            ),
+          ),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(name, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
+                const SizedBox(height: 6),
+                Text(description, style: const TextStyle(fontSize: 12, color: Colors.grey)),
+                const SizedBox(height: 6),
+                Text('${lat.toStringAsFixed(3)}, ${lng.toStringAsFixed(3)}',
+                    style: const TextStyle(fontSize: 11, color: Colors.grey)),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

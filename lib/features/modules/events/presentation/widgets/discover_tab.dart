@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:intl/intl.dart';
+import 'package:go_router/go_router.dart';
 import 'package:flutter/services.dart';
 import 'package:church_on_app/core/config/app_constants.dart';
 import 'package:church_on_app/core/widgets/app_image.dart';
@@ -302,6 +303,18 @@ class _DiscoverTabState extends ConsumerState<DiscoverTab> {
       );
     } catch (e) {
       if (!context.mounted) return;
+      if (e is AuthRequiredException) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(e.message),
+            action: SnackBarAction(
+              label: 'SIGN IN',
+              onPressed: () => context.push('/login?redirect=/events'),
+            ),
+          ),
+        );
+        return;
+      }
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('$e'.replaceFirst('Exception: ', '')),

@@ -28,6 +28,9 @@ import '../../notebook/presentation/notebook_screen.dart';
 import '../../notebook/data/notebook_service.dart';
 import '../../../core/providers/auth_provider.dart';
 import '../../../core/widgets/kael_explain_sheet.dart';
+import '../../../core/widgets/church_map.dart';
+import 'package:flutter_map/flutter_map.dart' show Marker;
+import 'package:latlong2/latlong.dart';
 import 'bible_audio_player.dart';
 import 'scripture_audio_button.dart';
 import 'study_plans_screen.dart';
@@ -253,7 +256,15 @@ class _BibleScreenState extends ConsumerState<BibleScreen> {
             ),
           ),
         ),
+        // Keep the bar to THREE actions: eight icon buttons overflowed past
+        // the screen edges on a phone (the title chip was squeezed to nothing).
+        // Everything else lives in the overflow menu below.
         actions: [
+          IconButton(
+            icon: const Icon(LucideIcons.search),
+            onPressed: _showSearchDialog,
+            tooltip: 'Search',
+          ),
           IconButton(
             icon: const Icon(LucideIcons.sparkles, color: Colors.amber),
             onPressed: () => showKaelExplainSheet(
@@ -263,50 +274,34 @@ class _BibleScreenState extends ConsumerState<BibleScreen> {
                   'Give a warm, pastoral explanation of $selectedBook chapter $selectedChapter in 3-4 sentences. Highlight the key theme, brief historical context, and one practical takeaway for a believer today.',
             ),
             tooltip: "Ask Kael",
-            constraints: const BoxConstraints(minWidth: 34, minHeight: 40),
           ),
-          IconButton(
-            icon: const Icon(LucideIcons.listTodo),
-            onPressed: _showStudyHub,
-            tooltip: "Study Plans",
-            constraints: const BoxConstraints(minWidth: 34, minHeight: 40),
-          ),
-          IconButton(
-            icon: const Icon(LucideIcons.columns),
-            onPressed: _openParallelReader,
-            tooltip: 'Parallel Reader',
-            constraints: const BoxConstraints(minWidth: 34, minHeight: 40),
-          ),
-          IconButton(
-            icon: const Icon(LucideIcons.brain),
-            onPressed: () => Navigator.push(
-              context,
-              MaterialPageRoute(builder: (_) => const ScriptureMemoryScreen()),
-            ),
-            tooltip: "Scripture Memory",
-            constraints: const BoxConstraints(minWidth: 34, minHeight: 40),
-          ),
-          IconButton(
-            icon: const Icon(LucideIcons.map),
-            onPressed: _showBiblicalAtlas,
-            tooltip: "Biblical Atlas",
-            constraints: const BoxConstraints(minWidth: 34, minHeight: 40),
-          ),
-          IconButton(
-            icon: const Icon(LucideIcons.type),
-            onPressed: _showAppearanceSettings,
-            constraints: const BoxConstraints(minWidth: 34, minHeight: 40),
-          ),
-          IconButton(
-            icon: const Icon(LucideIcons.search),
-            onPressed: _showSearchDialog,
-            constraints: const BoxConstraints(minWidth: 34, minHeight: 40),
-          ),
-          IconButton(
-            icon: const Icon(LucideIcons.mic, color: Colors.amber),
-            onPressed: _voiceSearch,
-            tooltip: 'Voice Search',
-            constraints: const BoxConstraints(minWidth: 34, minHeight: 40),
+          PopupMenuButton<String>(
+            icon: const Icon(LucideIcons.moreVertical),
+            tooltip: 'More',
+            onSelected: (value) {
+              switch (value) {
+                case 'study':
+                  _showStudyHub();
+                case 'parallel':
+                  _openParallelReader();
+                case 'memory':
+                  Navigator.push(context, MaterialPageRoute(builder: (_) => const ScriptureMemoryScreen()));
+                case 'atlas':
+                  _showBiblicalAtlas();
+                case 'appearance':
+                  _showAppearanceSettings();
+                case 'voice':
+                  _voiceSearch();
+              }
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'study', child: ListTile(leading: Icon(LucideIcons.listTodo), title: Text('Study Plans'), contentPadding: EdgeInsets.zero, dense: true)),
+              PopupMenuItem(value: 'parallel', child: ListTile(leading: Icon(LucideIcons.columns), title: Text('Parallel Reader'), contentPadding: EdgeInsets.zero, dense: true)),
+              PopupMenuItem(value: 'memory', child: ListTile(leading: Icon(LucideIcons.brain), title: Text('Scripture Memory'), contentPadding: EdgeInsets.zero, dense: true)),
+              PopupMenuItem(value: 'atlas', child: ListTile(leading: Icon(LucideIcons.map), title: Text('Biblical Atlas'), contentPadding: EdgeInsets.zero, dense: true)),
+              PopupMenuItem(value: 'appearance', child: ListTile(leading: Icon(LucideIcons.type), title: Text('Appearance'), contentPadding: EdgeInsets.zero, dense: true)),
+              PopupMenuItem(value: 'voice', child: ListTile(leading: Icon(LucideIcons.mic), title: Text('Voice Search'), contentPadding: EdgeInsets.zero, dense: true)),
+            ],
           ),
         ],
       ),
@@ -2039,6 +2034,10 @@ class _BibleScreenState extends ConsumerState<BibleScreen> {
                 itemBuilder: (_, i) {
                   final loc = biblicalLocations[i];
                   return ListTile(
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _openAtlasLocation(loc);
+                    },
                     leading: Container(
                       padding: const EdgeInsets.all(8),
                       decoration: BoxDecoration(
@@ -2071,6 +2070,66 @@ class _BibleScreenState extends ConsumerState<BibleScreen> {
         ),
       );
       },
+    );
+  }
+
+  /// Opens a real map at a biblical location. The atlas list had NO tap
+  /// handler at all, so "Biblical Atlas" showed a list that could never open
+  /// a map.
+  void _openAtlasLocation(BiblicalLocation loc) {
+    final point = LatLng(loc.latitude, loc.longitude);
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => Scaffold(
+          appBar: AppBar(
+            title: Text(loc.name),
+          ),
+          body: Column(
+            children: [
+              Expanded(
+                child: ChurchMap(
+                  center: point,
+                  zoom: 9,
+                  showPin: true,
+                  initialPinPosition: point,
+                  showSavePin: false,
+                  markers: [
+                    Marker(
+                      point: point,
+                      width: 46,
+                      height: 46,
+                      child: const Icon(LucideIcons.mapPin, color: Colors.amber, size: 40),
+                    ),
+                  ],
+                ),
+              ),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(loc.name, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
+                    const SizedBox(height: 4),
+                    Text(loc.era, style: const TextStyle(color: Colors.grey, fontSize: 12)),
+                    const SizedBox(height: 8),
+                    Text(loc.description, style: const TextStyle(fontSize: 12)),
+                    if (loc.scriptureRefs.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Text(loc.scriptureRefs.join(' · '),
+                          style: TextStyle(fontSize: 11, color: Theme.of(context).primaryColor, fontWeight: FontWeight.bold)),
+                    ],
+                    const SizedBox(height: 8),
+                    Text('${loc.latitude.toStringAsFixed(3)}, ${loc.longitude.toStringAsFixed(3)}',
+                        style: const TextStyle(fontSize: 12)),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 

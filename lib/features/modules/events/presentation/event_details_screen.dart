@@ -347,6 +347,18 @@ class _EventDetailsScreenState extends ConsumerState<EventDetailsScreen> {
                       }).catchError((err) {
                         if (context.mounted) {
                           setState(() => _isPurchasing = false);
+                          if (err is AuthRequiredException) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(err.message),
+                                action: SnackBarAction(
+                                  label: 'SIGN IN',
+                                  onPressed: () => context.push('/login?redirect=/events'),
+                                ),
+                              ),
+                            );
+                            return;
+                          }
                           PremiumToast.showError(context, "RSVP Failed: ${err.toString().replaceAll("Exception: ", "")}");
                         }
                       });
