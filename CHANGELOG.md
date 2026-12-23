@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased - 2026-12-23 (bookshop sales cut implemented, marketplace seller payout repaired)
+
+**The rule**: bookshops are free forever - no onboarding fee, no subscription, no plan caps. The platform earns only a **sales cut**.
+
+**What was broken**
+- The buyer's checkout enqueued `source: 'order'` payout tasks with a *suffixed* payment reference (`<paymentRef>-<vendorId>`). The settlement engine has **no `order` case**, so every seller payout ended `unknown_source`, and the suffixed reference could never match a `coa_payments` row. Net effect: **the bookshop was paid nothing and the platform kept everything**.
+- The fallback "seller phone" was the COA treasury number, and no commission was applied anywhere.
+
+**What is implemented** (`20261325_bookshop_sales_cut.sql`, applied live)
+- `bookshop_sales` ledger (one row per order): `gross` = order total − delivery fee (the courier's), `commission` = gross × `platform_settings.bookshop_commission_percent` (10%), `net` = the bookshop's share. Readable by the shop and the COA team.
+- `settle_bookshop_sale(order_id)` (server-authoritative - the client never states an amount): validates the order is paid, writes the ledger idempotently, and creates ONE payout task anchored to the **real** payment reference with the shop owner as recipient and the shop's/owner's phone normalised to `260…`.
+- `private.sync_bookshop_sale_status` keeps the ledger in step with the payout task.
+- `_shared/settlement.ts` gained the `order` case: it re-reads the ledger, requires the order to be paid and the payment confirmed, enforces the shop-owner check, and disburses at most the ledger's net. `lenco-settle` + `lenco-webhook` redeployed.
+- Checkout now calls the RPC instead of enqueuing an unpayable task.
+
+**Verified live (rolled back)**: an order of 100 with a 10 delivery fee → gross 90, commission 9, net 81, payout task 81 to `260970000000` with the real payment reference; a second call is `already_settled`; an unpaid order returns `order_not_paid`.
+**Not verified**: the real-money disbursement itself (needs a live payout).
+
 ## Unreleased - 2026-12-23 (plan caps enforced, bookshop tenancy fixed)
 
 - **Plan caps applied** (`20261313_plan_cap_enforcement.sql`, finally live): 6 functions + 3 triggers + 9 settings. Member/event/marketplace caps are now real (`plan_<cap>_reached`), and **bookshops are explicitly exempt** (`plan_cap` returns -1 for a non-church tenant) because they pay no onboarding fee and have no plan - otherwise a shop would inherit Silver's 5-listings-a-month cap.

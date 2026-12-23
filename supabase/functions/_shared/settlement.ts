@@ -495,6 +495,45 @@ async function resolveSettlement(
       return { recipient, gross };
     }
 
+    case "order": {
+      // Bookshop sale. `bookshop_sales` (source_ref) owns the amounts: the
+      // task is only a pointer, so a client can never state what a shop is
+      // paid. Bookshops are free forever - the platform keeps the commission
+      // recorded on that ledger row and only the net is disbursed.
+      if (!task.source_ref) return { error: "missing_source_ref", recipient: "", gross: 0 };
+      const { data: sale } = await supabase
+        .from("bookshop_sales")
+        .select("id, order_id, bookshop_tenant_id, owner_id, payment_ref, gross, commission, net, status")
+        .eq("id", task.source_ref)
+        .maybeSingle();
+      if (!sale) return { error: "sale_not_found", recipient: "", gross: 0 };
+      const { data: order } = await supabase
+        .from("orders")
+        .select("payment_status, payment_reference")
+        .eq("id", sale.order_id)
+        .maybeSingle();
+      if (!order || (order.payment_status ?? "") !== "paid") {
+        return { retry: true, recipient: "", gross: 0 };
+      }
+      const { data: salePayment } = await supabase
+        .from("coa_payments")
+        .select("status, amount")
+        .eq("payment_ref", order.payment_reference)
+        .maybeSingle();
+      if (!salePayment || !CONFIRMED.includes((salePayment.status ?? "").toLowerCase())) {
+        return { retry: true, recipient: "", gross: 0 };
+      }
+      // Only the shop's payout user may be paid.
+      if (sale.owner_id && task.user_id !== sale.owner_id) {
+        return { error: "not_shop_owner", recipient: "", gross: 0 };
+      }
+      const recipient = normalizePhone(task.recipient_phone);
+      if (!/^260\d{9}$/.test(recipient)) return { error: "no_recipient", recipient: "", gross: 0 };
+      const gross = Math.min(Number(task.gross_amount), Number(sale.net));
+      if (!(gross > 0)) return { error: "invalid_gross", recipient: "", gross: 0 };
+      return { recipient, gross };
+    }
+
     default:
       return { error: "unknown_source", recipient: "", gross: 0 };
   }

@@ -11,7 +11,6 @@ import 'package:church_on_app/features/marketplace/data/marketplace_service.dart
 import 'package:church_on_app/features/admin/data/order_service.dart';
 import 'package:church_on_app/core/providers/profile_provider.dart';
 import 'package:church_on_app/core/services/tenant_service.dart';
-import 'package:church_on_app/core/config/env.dart';
 import 'package:church_on_app/core/config/fee_config.dart';
 import 'package:church_on_app/core/config/remote_config.dart';
 import 'package:church_on_app/features/give/presentation/widgets/momo_phone_input_widget.dart';
@@ -233,79 +232,6 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       'service_type': 'marketplace',
       'category': 'marketplace',
     };
-  }
-
-  Future<void> _disburseToSeller(List<CartItem> items, double subtotal, double fee, String? tenantId, String? paymentReference) async {
-    try {
-      final supabase = Supabase.instance.client;
-
-      final vendorIds = items
-          .where((item) => item.product.vendorId != null && item.product.vendorId!.isNotEmpty)
-          .map((item) => item.product.vendorId!)
-          .toSet()
-          .toList();
-
-      if (vendorIds.isEmpty) return;
-
-      for (final vendorId in vendorIds) {
-        String? sellerPhone;
-        try {
-          final profile = await supabase
-              .from('profiles')
-              .select('phone_number')
-              .eq('id', vendorId)
-              .maybeSingle();
-          sellerPhone = profile?['phone_number'] as String?;
-        } catch (e) {
-          debugPrint('Error fetching seller phone: $e');
-        }
-
-        if (sellerPhone == null || sellerPhone.isEmpty) {
-          try {
-            final church = await supabase
-                .from('churches')
-                .select('treasurer_phone')
-                .eq('id', tenantId ?? '')
-                .maybeSingle();
-            sellerPhone = church?['treasurer_phone'] as String?;
-          } catch (e) {
-            debugPrint('Error fetching treasurer phone: $e');
-          }
-        }
-
-        if (sellerPhone == null || sellerPhone.isEmpty) {
-          sellerPhone = Env.coaMoMoNumber;
-        }
-
-        final vendorItemTotal = items
-            .where((item) => item.product.vendorId == vendorId)
-            .fold(0.0, (sum, item) => sum + (item.product.price * item.quantity));
-        if (vendorItemTotal <= 0) continue;
-
-        final baseRef = paymentReference ?? 'MKT-${DateTime.now().millisecondsSinceEpoch}';
-        final payoutRef = '$baseRef-$vendorId';
-        // ── Server-side settlement ──────────────────────────────────────
-        // Enqueue a payout task anchored to the confirmed Lipila collection.
-        // The settlement engine (webhook/cron) pays the seller's profile phone
-        // and applies the COA business cut + payout fees SERVER-SIDE. We pass
-        // the uncut item total so the cut can never be bypassed client-side.
-        try {
-          await supabase.rpc('enqueue_payout_task', params: {
-            'p_source': 'order',
-            'p_source_ref': null,
-            'p_payment_ref': payoutRef,
-            'p_recipient_user_id': vendorId,
-            'p_recipient_phone': sellerPhone,
-            'p_gross_amount': vendorItemTotal,
-          });
-          debugPrint('[Marketplace] Enqueued seller settlement for $vendorId (ref $payoutRef)');
-        } catch (e) {
-          debugPrint('[Marketplace] Seller settlement enqueue failed (non-blocking): $e');
-        }
-      }
-    } catch (e) {
-      debugPrint('[Marketplace] Seller disbursement failed (non-blocking): $e');
-    }
   }
 
   Future<void> _preflightItems(List<CartItem> items) async {
@@ -677,10 +603,16 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       }
       if (orderId == null) throw lastError ?? Exception('Order creation failed');
 
-      // Disburse to seller only AFTER order is confirmed — for BOTH methods.
-      // The old guard skipped this entirely for card payments, so sellers were
-      // never paid on card orders (money collected, no payout task).
-      await _disburseToSeller(items, subtotal, fee, tenantId, paymentReference);
+      // Seller settlement is SERVER-SIDE: the RPC derives the bookshop's net
+      // from the order and records the platform's sales cut, then anchors a
+      // payout task to the real payment reference. The old client path
+      // enqueued a task the settlement engine could never pay.
+      try {
+        await Supabase.instance.client.rpc('settle_bookshop_sale',
+            params: {'p_order_id': orderId});
+      } catch (e) {
+        debugPrint('[Marketplace] Seller settlement failed (non-blocking): $e');
+      }
 
       // Optional Carpso Delivery: create a courier request for drivers
       if (_deliveryMethod == "carpso") {
