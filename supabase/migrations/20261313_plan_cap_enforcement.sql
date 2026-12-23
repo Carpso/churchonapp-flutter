@@ -70,6 +70,16 @@ BEGIN
   IF p_tenant_id IS NULL OR p_tenant_id = '' THEN
     RETURN -1; -- no tenancy: nothing to enforce
   END IF;
+  -- Plan caps are a CHURCH concept. Bookshops pay no onboarding fee, have no
+  -- plan, and would otherwise inherit Silver's caps (e.g. 5 marketplace
+  -- listings a month), which would throttle a shop's actual business.
+  IF EXISTS (
+    SELECT 1 FROM public.tenants t
+    WHERE t.id::text = p_tenant_id
+      AND COALESCE(t.type, 'church') <> 'church'
+  ) THEN
+    RETURN -1;
+  END IF;
   v_plan := public.tenant_effective_plan(p_tenant_id);
   IF v_plan NOT IN ('silver', 'gold', 'platinum') THEN
     v_plan := 'silver';

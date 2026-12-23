@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased - 2026-12-23 (plan caps enforced, bookshop tenancy fixed)
+
+- **Plan caps applied** (`20261313_plan_cap_enforcement.sql`, finally live): 6 functions + 3 triggers + 9 settings. Member/event/marketplace caps are now real (`plan_<cap>_reached`), and **bookshops are explicitly exempt** (`plan_cap` returns -1 for a non-church tenant) because they pay no onboarding fee and have no plan - otherwise a shop would inherit Silver's 5-listings-a-month cap.
+- **Bookshop tenancy fixes** (`20261324_bookshop_tenant_fixes.sql`):
+  - `set_active_tenant` wrote the bookshop tenant id into `profiles.church_id` (FK to `churches`) when the tenant had no church row → the switch FAILED, so an owner could not enter their own shop. It now stores NULL for a non-church tenancy.
+  - `sync_profile_tenancy` only ever assigned `church_id`; a member moving to a bookshop kept their old church id. It is now cleared for a non-church tenancy.
+  - `log_role_change_trigger` inserted `admin_audit_log.admin_id = auth.uid()`; under the service role (the `create-bookshop` Edge Function) that is NULL and the NOT NULL column aborted the whole role change - which is why a new bookshop owner silently kept their church role. The audit now records a SYSTEM actor and can never block the change.
+- **Verified on the live DB (rolled back)**: a simulated bookshop owner can read the shop, update its settings, see its orders, call the sales-summary and customers RPCs, list a marketplace item, and switch into the shop (`role=bookshop_owner`, `church_id=null`).
+
 ## Unreleased - 2026-12-23 (ride-to-church preset, ticketing exercised end to end)
 
 - **Ride to church**: a `To my church` chip on the ride request screen sets the destination to the tenant's registered pin (and reverse-geocodes it into the drop-off address), so a member no longer has to find their church on the map to book a ride to it. It says so plainly when the church has no coordinates.

@@ -456,7 +456,9 @@ $migrations = @(
   "20261319_quiz_chat_moderation.sql",
   "20261320_quiz_team_management.sql",
   "20261321_quiz_chat_realtime_gate.sql",
-  "20261322_pvp_live_sync.sql"
+  "20261322_pvp_live_sync.sql",
+  "20261323_sermon_author_and_member_ids.sql",
+  "20261324_bookshop_tenant_fixes.sql"
 )
 
 
