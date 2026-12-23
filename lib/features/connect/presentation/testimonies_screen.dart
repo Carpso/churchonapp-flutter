@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:church_on_app/core/widgets/shimmer_loader.dart';
 import 'package:church_on_app/core/widgets/app_image.dart';
 import 'package:church_on_app/core/widgets/kael_explain_sheet.dart';
@@ -175,6 +176,13 @@ class _TestimoniesScreenState extends ConsumerState<TestimoniesScreen> {
               }),
               const SizedBox(width: 15),
               Text("${testimony.praiseCount} PRAISES", style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.grey)),
+              const Spacer(),
+              IconButton(
+                tooltip: 'Share this testimony',
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(LucideIcons.share2, size: 18),
+                onPressed: () => _shareToOthers(testimony),
+              ),
             ],
           ),
         ],
@@ -182,8 +190,22 @@ class _TestimoniesScreenState extends ConsumerState<TestimoniesScreen> {
     );
   }
 
-  Widget _buildActionButton(IconData icon, String label, Color color, VoidCallback onTap) {
-    return InkWell(
+  /// Shares THIS testimony (the app bar "+" only composes a new one).
+  Future<void> _shareToOthers(Testimony testimony) async {
+    try {
+      await SharePlus.instance.share(ShareParams(
+        text: '"${testimony.content}"\n\n— ${testimony.userName} · testimony from Church On App',
+        subject: 'Testimony',
+      ));
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Could not share: $e')));
+      }
+    }
+  }
+
+  Widget _buildActionButton(IconData icon, String label, Color color, VoidCallback onTap) {    return InkWell(
       onTap: onTap,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 8),

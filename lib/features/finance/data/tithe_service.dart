@@ -9,6 +9,9 @@ class TitheService {
   final CodeGeneratorService _codeGenerator;
   TitheService(this._client, this._codeGenerator);
 
+  static final RegExp _uuidPattern = RegExp(
+      r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$');
+
   /// Returns the user's tithe card for [tenantId], provisioning one when missing.
   ///
   /// The member code is synced to the canonical profile `membership_id` so the
@@ -24,16 +27,27 @@ class TitheService {
           .eq('id', userId)
           .maybeSingle();
 
+      // `tithe_cards.tenant_id` is a uuid. A legacy seed tenant id ('zm_1')
+      // made every query fail with a cast error, which was swallowed and shown
+      // as "Tithe Card Not Ready" - so fall back to the profile's tenant.
+      final effectiveTenantId = _uuidPattern.hasMatch(tenantId)
+          ? tenantId
+          : (profile?['tenant_id']?.toString() ?? '');
+      if (!_uuidPattern.hasMatch(effectiveTenantId)) {
+        throw StateError(
+            'Your church is not linked to an account yet, so a tithe card cannot be issued.');
+      }
+
       final canonicalMemberId = await _resolveCanonicalMemberId(
         userId: userId,
-        tenantId: tenantId,
+        tenantId: effectiveTenantId,
         profile: profile,
       );
 
       final existing = await _client
           .from('tithe_cards')
           .select()
-          .eq('tenant_id', tenantId)
+          .eq('tenant_id', effectiveTenantId)
           .eq('user_id', userId)
           .maybeSingle();
 
@@ -43,7 +57,7 @@ class TitheService {
 
       if (card == null) {
         card = await _provisionCard(
-          tenantId: tenantId,
+          tenantId: effectiveTenantId,
           userId: userId,
           memberId: canonicalMemberId,
           profile: profile,
@@ -59,7 +73,7 @@ class TitheService {
                 'member_id': canonicalMemberId,
                 'updated_at': DateTime.now().toIso8601String(),
               })
-              .eq('tenant_id', tenantId)
+              .eq('tenant_id', effectiveTenantId)
               .eq('user_id', userId)
               .select()
               .maybeSingle();
@@ -74,13 +88,15 @@ class TitheService {
         }
       }
 
-      if (card == null) return null;
+      if (card == null) {
+        throw StateError('Could not issue your tithe card. Please retry.');
+      }
 
       final records = await _client
           .from('tithe_records')
           .select()
           .eq('user_id', userId)
-          .eq('tenant_id', tenantId)
+          .eq('tenant_id', effectiveTenantId)
           .order('given_at', ascending: false)
           .limit(10);
 
@@ -88,8 +104,10 @@ class TitheService {
           (records as List?)?.map((r) => TitheRecord.fromMap(r)).toList() ?? [];
       return TitheCard.fromMap(card, recentTithes: titheRecords);
     } catch (e) {
+      // Do NOT swallow: the screen has a real error state with a retry, and a
+      // silent null was indistinguishable from "no card".
       debugPrint('TitheService.getTitheCard error: $e');
-      return null;
+      rethrow;
     }
   }
 
@@ -153,7 +171,7 @@ class TitheService {
       final tenant = await _client
           .from('tenants')
           .select('country')
-          .filter('id::text', 'eq', tenantId)
+          .eq('id', tenantId)
           .maybeSingle();
       final country = tenant?['country']?.toString().trim();
       if (country != null && country.isNotEmpty) return country;

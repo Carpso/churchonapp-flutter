@@ -44,9 +44,32 @@ class _EventHostDashboardScreenState extends State<EventHostDashboardScreen> {
     setState(() {
       _registrationsFuture = Supabase.instance.client
           .from('event_registrations')
-          .select('id, check_in_status, user_id, profiles (full_name, avatar_url, phone_number)')
+          // `user_id` references auth.users, NOT profiles, so PostgREST cannot
+          // embed profiles here - the old select always failed and the list
+          // silently showed nothing. Resolve names in a second query.
+          .select('id, check_in_status, user_id')
           .eq('event_id', widget.eventId)
-          .then((data) => List<Map<String, dynamic>>.from(data))
+          .then((data) async {
+            final rows = List<Map<String, dynamic>>.from(data);
+            final ids = rows
+                .map((r) => r['user_id']?.toString())
+                .whereType<String>()
+                .toSet()
+                .toList();
+            if (ids.isNotEmpty) {
+              final profiles = await Supabase.instance.client
+                  .from('profiles')
+                  .select('id, full_name, avatar_url, phone_number')
+                  .inFilter('id', ids);
+              final byId = {
+                for (final p in profiles as List) p['id'].toString(): p
+              };
+              for (final r in rows) {
+                r['profiles'] = byId[r['user_id']?.toString()];
+              }
+            }
+            return rows;
+          })
           .catchError((_) => <Map<String, dynamic>>[]);
 
       _resourcesFuture = Supabase.instance.client

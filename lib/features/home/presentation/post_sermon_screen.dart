@@ -338,6 +338,7 @@ class _PostSermonScreenState extends ConsumerState<PostSermonScreen> {
             'duration_minutes': int.tryParse(_durationCtrl.text.trim()) ?? 0,
             'tenant_id': tenantId,
             'church_id': tenantId,
+            'user_id': client.auth.currentUser?.id,
             'is_live': false,
             'viewer_count': 0,
           })

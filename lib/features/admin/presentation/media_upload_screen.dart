@@ -289,6 +289,7 @@ class _MediaUploadScreenState extends ConsumerState<MediaUploadScreen> {
             .insert({
               'tenant_id': tenantId,
               'church_id': churchId,
+              'user_id': client.auth.currentUser?.id,
               'title': _titleController.text,
               'speaker': _speakerController.text.isEmpty ? 'Church Ministry' : _speakerController.text,
               'preacher': _speakerController.text.isEmpty ? 'Church Ministry' : _speakerController.text,

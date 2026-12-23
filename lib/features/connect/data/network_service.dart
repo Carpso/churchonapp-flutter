@@ -243,10 +243,12 @@ class NetworkService {
       final tenant = _ref.read(currentTenantProvider);
       if (tenant == null) return [];
 
+      // Inclusive read: older rows stored only `church_id` (no tenant_id),
+      // newer ones store both - filtering on one column hid the other.
       final data = await _client
           .from('pastors_corner')
           .select()
-          .eq('church_id', tenant.id)
+          .or('church_id.eq.${tenant.id},tenant_id.eq.${tenant.id}')
           .order('created_at', ascending: false);
 
       final messages = (data as List)
