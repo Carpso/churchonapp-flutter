@@ -460,7 +460,8 @@ $migrations = @(
   "20261323_sermon_author_and_member_ids.sql",
   "20261324_bookshop_tenant_fixes.sql",
   "20261325_bookshop_sales_cut.sql",
-  "20261326_entity_payout_momo_and_seller_verification.sql"
+  "20261326_entity_payout_momo_and_seller_verification.sql",
+  "20261327_driver_rider_verification_admin_controls.sql"
 )
 
 

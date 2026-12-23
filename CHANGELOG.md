@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased - 2026-12-23 (driver/rider onboarding & approval, bookshop verification, release +408/+409)
+
+- **Rider/driver approval is one server-side decision** (`20261327_driver_rider_verification_admin_controls.sql`, applied live): `review_driver_application(application_id, approve, reason)` is staff-only and writes the application status, the `ride_registrations` row, the role and the applicant's notification **in one transaction**. Before, the screen did four independent client writes - a failure halfway left a role with no registration, or a driver nobody told.
+- **`requested_role` added to `driver_applications`**: the approval screen looked for `app['role'] ?? app['requested_role']`, but NEITHER column existed, so it always granted `driver`. The role is now recorded on the application (motorbike/bicycle = `rider`) and honoured on approval.
+- **Role is no longer overwritten blindly**: approving only switches `member`/`customer`/none (or an existing driver/rider). A pastor or a vendor who also drives keeps their role.
+- **Rejections are real**: a reason is required, stored in `rejection_reason`, and the applicant is notified (in-app + push). Previously a rejected application was silently rejected with no reason and no message.
+- **One open application per person** (partial unique index) + a friendly duplicate message and a banner on the onboarding screen when an application is already under review/approved. The payout number is validated before submitting.
+- **Approval screen**: shows the payout number/network and the national ID (only the vehicle photo and licence were visible), status filter chips, and per-row busy state.
+- **Bookshop verification for COA**: new `/bookshop-verification` console (Superadmin Hub -> Platform Tools) over the staff-only `set_bookshop_verified` RPC, with search and an unverified-only filter. `bookshops.is_verified` is what the seller badge and `verified_seller_ids()` read, but nothing in the app could set it before.
+- **The live production-surface guard now actually runs**: it was the single skipped test (no credentials in CI). Ran against the real project with a throwaway user - social names, marketplace, events, news, radio and the quiz bank all resolved real data. Sign-in now retries on GoTrue rate limits (429) / transient 5xx instead of failing the suite, so a rate-limited run no longer looks like a product regression.
+- **Release**: web deployed (byte-verified `main.dart.js` 12,156,054 B on `churchonapp.carpsosolutions.store`), APK **v1.0.0+408** (240,763,874 B) and AAB **v1.0.0+409** (136,590,978 B) published to R2 (`builds/latest/` + versioned + `latest.json`), superseded builds pruned, `app_release_config` set to 409 (min supported 345).
+- `flutter analyze lib`: 0 issues. Full suite: 607 pass / 1 skipped / 0 fail.
+
+
 ## Unreleased - 2026-12-23 (per-entity payout numbers, seller vs writer badges, seller settlement)
 
 **The rule**: the person who SELLS gets paid, the person who WRITES gets the writer badge - and they are not necessarily the same person.

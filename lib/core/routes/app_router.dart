@@ -177,6 +177,7 @@ import 'package:church_on_app/features/data_import/presentation/data_import_scre
 import 'package:church_on_app/features/admin/presentation/feature_toggles_screen.dart';
 import 'package:church_on_app/features/admin/presentation/platform_analytics_screen.dart';
 import 'package:church_on_app/features/admin/presentation/webview_analytics_screen.dart';
+import 'package:church_on_app/features/admin/presentation/bookshop_verification_screen.dart';
 import 'package:church_on_app/features/admin/presentation/product_analytics_screen.dart';
 import 'package:church_on_app/features/admin/presentation/ai_health_screen.dart';
 import 'package:church_on_app/features/admin/presentation/tenant_owners_screen.dart';
@@ -843,6 +844,11 @@ final routerProvider = Provider<GoRouter>((ref) {
 
         // Bible quiz operations console (COA team only; the RPC re-checks).
         if (route == '/quiz-monitor') {
+          return user.isEmployee;
+        }
+
+        // Bookshop verification console (COA team only; the RPC re-checks).
+        if (route == '/bookshop-verification') {
           return user.isEmployee;
         }
 
@@ -2206,6 +2212,10 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/webview-analytics',
         builder: (context, state) => const WebviewAnalyticsScreen(),
+      ),
+      GoRoute(
+        path: '/bookshop-verification',
+        builder: (context, state) => const BookshopVerificationScreen(),
       ),
       GoRoute(
         path: '/product-analytics',

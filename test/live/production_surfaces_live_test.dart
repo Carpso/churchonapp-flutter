@@ -53,11 +53,27 @@ void main() {
 
       await Supabase.initialize(url: url, publishableKey: anonKey);
       final client = Supabase.instance.client;
-      final auth = await client.auth.signInWithPassword(
-        email: email,
-        password: password,
-      );
-      expect(auth.user, isNotNull, reason: 'live probe sign-in failed');
+      // GoTrue rate-limits sign-ins (429) and can hiccup with a 5xx. A retry
+      // keeps a transient auth error from looking like a product regression.
+      AuthResponse? auth;
+      Object? lastError;
+      for (var attempt = 0; attempt < 3 && auth?.user == null; attempt++) {
+        try {
+          auth = await client.auth.signInWithPassword(
+            email: email,
+            password: password,
+          );
+        } catch (e) {
+          lastError = e;
+          final retryable = e is AuthRetryableFetchException ||
+              (e is AuthException && '${e.statusCode ?? ''}'.contains('429')) ||
+              '${e}'.contains('rate limit');
+          if (!retryable || attempt == 2) rethrow;
+          await Future<void>.delayed(Duration(seconds: 10 * (attempt + 1)));
+        }
+      }
+      expect(auth?.user, isNotNull,
+          reason: 'live probe sign-in failed: ${lastError ?? 'no session'}');
       addTearDown(() async => client.auth.signOut());
 
       // Church Social: stream enrichment must deliver REAL author names.

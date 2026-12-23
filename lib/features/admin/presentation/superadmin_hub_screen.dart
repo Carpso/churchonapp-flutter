@@ -68,6 +68,7 @@ import 'feature_toggles_screen.dart';
 import 'platform_analytics_screen.dart';
 import 'expansion_leads_screen.dart';
 import 'webview_analytics_screen.dart';
+import 'bookshop_verification_screen.dart';
 import 'turnover_tax_ledger_screen.dart';
 import '../../../features/modules/bible_quiz/presentation/quiz_event_host_screen.dart';
 import '../../../features/modules/bible_quiz/presentation/quiz_tournament_admin_screen.dart';
@@ -1151,6 +1152,9 @@ class _SuperadminHubScreenState extends ConsumerState<SuperadminHubScreen> {
             }),
             _buildGlobalAction(LucideIcons.globe, "In-App Browser Analytics", "External links opened by members", Colors.indigo, () {
               Navigator.push(context, MaterialPageRoute(builder: (_) => const WebviewAnalyticsScreen()));
+            }),
+            _buildGlobalAction(LucideIcons.badgeCheck, "Bookshop Verification", "Verify a bookshop (drives the seller badge)", Colors.blue, () {
+              Navigator.push(context, MaterialPageRoute(builder: (_) => const BookshopVerificationScreen()));
             }),
             _buildGlobalAction(LucideIcons.receipt, "Turnover Tax Ledger", "ZRA turnover tax tracking", Colors.brown, () {
               Navigator.push(context, MaterialPageRoute(builder: (_) => const TurnoverTaxLedgerScreen()));

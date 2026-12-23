@@ -42,6 +42,17 @@ class _RiderOnboardingScreenState extends ConsumerState<RiderOnboardingScreen> {
   bool _licenseUploaded = false;
   bool _idUploaded = false;
 
+  /// An application that is already open (or approved) blocks a new one -
+  /// otherwise the same person could file several and be reviewed twice.
+  String? _existingStatus;
+  bool _isSubmitting = false;
+
+  /// The fleet role this application is for. Motorbikes and bicycles are the
+  /// `rider` fleet, cars and vans are `driver` - the approval screen honours
+  /// this instead of always granting `driver`.
+  String get _requestedRole =>
+      (_vehicleType == 'motorbike' || _vehicleType == 'bicycle') ? 'rider' : 'driver';
+
   @override
   void initState() {
     super.initState();
@@ -57,6 +68,26 @@ class _RiderOnboardingScreenState extends ConsumerState<RiderOnboardingScreen> {
         _payoutNumber = _phone;
         _payoutOperator = _networkFromPhone(_phone);
       }
+    }
+    _loadExistingApplication();
+  }
+
+  Future<void> _loadExistingApplication() async {
+    final userId = Supabase.instance.client.auth.currentUser?.id;
+    if (userId == null) return;
+    try {
+      final rows = await Supabase.instance.client
+          .from('driver_applications')
+          .select('status, created_at')
+          .eq('user_id', userId)
+          .order('created_at', ascending: false)
+          .limit(1);
+      final list = rows as List;
+      if (list.isEmpty) return;
+      final status = list.first['status']?.toString();
+      if (mounted) setState(() => _existingStatus = status);
+    } catch (e) {
+      debugPrint('Driver application lookup failed: $e');
     }
   }
 
@@ -120,6 +151,21 @@ class _RiderOnboardingScreenState extends ConsumerState<RiderOnboardingScreen> {
   }
 
   void _handleSubmit() async {
+    if (_isSubmitting) return;
+    if (_existingStatus == 'pending') {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('You already have an application under review.'), backgroundColor: Colors.orange),
+      );
+      return;
+    }
+    final payoutError = MomoPhoneInputWidget.validateZambianPhone(_payoutNumber);
+    if (payoutError != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Payout number: $payoutError'), backgroundColor: Colors.orange),
+      );
+      return;
+    }
+    setState(() => _isSubmitting = true);
     try {
       final client = Supabase.instance.client;
       final userId = client.auth.currentUser?.id;
@@ -225,19 +271,31 @@ class _RiderOnboardingScreenState extends ConsumerState<RiderOnboardingScreen> {
         'national_id_url': idPhotoUrl,
         'payout_operator': _payoutOperator,
         'payout_number': _payoutNumber,
+        // The approval screen grants THIS role (motorbike/bicycle = rider).
+        'requested_role': _requestedRole,
         'status': 'pending',
       });
 
       if (mounted) {
+        setState(() => _existingStatus = 'pending');
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Application Submitted Successfully! You will be notified once verified.')));
         Navigator.pop(context);
       }
     } catch (e) {
+      final msg = e.toString();
+      final duplicate = msg.contains('23505') || msg.contains('duplicate key');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Submission failed: $e'), backgroundColor: Colors.red),
+          SnackBar(
+            content: Text(duplicate
+                ? 'You already have an application under review.'
+                : 'Submission failed: $msg'),
+            backgroundColor: Colors.red,
+          ),
         );
       }
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
     }
   }
 
@@ -321,7 +379,13 @@ class _RiderOnboardingScreenState extends ConsumerState<RiderOnboardingScreen> {
           ),
         ),
       ),
-      body: _buildCurrentStep(),
+      body: Column(
+        children: [
+          if (_existingStatus == 'pending' || _existingStatus == 'approved')
+            _buildExistingBanner(),
+          Expanded(child: _buildCurrentStep()),
+        ],
+      ),
       bottomNavigationBar: Container(
         padding: const EdgeInsets.all(20),
         decoration: const BoxDecoration(
@@ -349,16 +413,47 @@ class _RiderOnboardingScreenState extends ConsumerState<RiderOnboardingScreen> {
             )
           ],
         ) : ElevatedButton.icon(
-           onPressed: _handleSubmit,
+           onPressed: _isSubmitting ? null : _handleSubmit,
            style: ElevatedButton.styleFrom(
              backgroundColor: Colors.green.shade600,
              foregroundColor: Colors.white,
              padding: const EdgeInsets.symmetric(vertical: 18),
              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15)),
            ),
-           icon: const Text("SUBMIT APPLICATION"),
+           icon: _isSubmitting
+               ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+               : const Text("SUBMIT APPLICATION"),
            label: Icon(LucideIcons.checkCircle, size: 18),
         ),
+      ),
+    );
+  }
+
+  Widget _buildExistingBanner() {
+    final pending = _existingStatus == 'pending';
+    final color = pending ? Colors.orange : Colors.green;
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: color.withValues(alpha: 0.3)),
+      ),
+      child: Row(
+        children: [
+          Icon(pending ? LucideIcons.clock : LucideIcons.checkCircle, color: color, size: 18),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              pending
+                  ? 'Your application is under review. You will be notified once it is verified.'
+                  : 'Your application was already approved. You can go online from the Driver/Rider Portal.',
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.grey.shade800),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -742,8 +837,10 @@ decoration: BoxDecoration(
               const Text("Review Details", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
               const Divider(height: 20),
               _buildReviewRow("Name", _fullName.isEmpty ? "John Doe" : _fullName),
+              _buildReviewRow("Applying as", _requestedRole.toUpperCase()),
               _buildReviewRow("Vehicle", _vehicleType.toUpperCase()),
               _buildReviewRow("Plate", _licensePlate.isEmpty ? "ABC 123" : _licensePlate),
+              _buildReviewRow("Payout", _payoutNumber.isEmpty ? "Not set" : '$_payoutNumber (${_payoutOperator.toUpperCase()})'),
             ],
           ),
         )
