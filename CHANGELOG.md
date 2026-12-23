@@ -1,5 +1,37 @@
 # Changelog
 
+## Unreleased - 2026-12-23 (map driver aids, tithe card, pastor messaging, dashboards, member IDs)
+
+**Maps**
+- Speed limit + overspeed warning: OSRM `maxspeed` annotations are mapped onto the route by cumulative distance; the navigation banner shows a speed-limit sign (red ring when over), the live speed, and a "slow down" strip.
+- Alternate routes: `RouteService.fetchRoutes(alternatives: true)` and a chooser before guidance starts.
+- Offline map manager (`OfflineMapsScreen`): saved areas, real cache size, and a real clear of the vector tile cache.
+
+**Tithe card**
+- `_resolveCountry` used `filter('id::text', …)` (not a PostgREST column), so it always fell back to Zambia.
+- `getTitheCard` swallowed every error and returned null ("Tithe Card Not Ready" with no reason) - it now rethrows into the screen's retry state.
+- `tithe_cards.tenant_id` is a uuid: a legacy slug tenant id made every query fail with a cast error; the profile's tenant is used instead, with a clear message when there is none.
+
+**Pastor's Corner**
+- The message list filtered on `church_id` only, hiding rows stored with just `tenant_id` (the existing row had `tenant_id = NULL`). It now matches either column.
+
+**Dashboards**
+- Event host dashboard: `event_registrations.user_id` references `auth.users`, not `profiles`, so the embedded `profiles(...)` select always failed and the attendee list was silently empty. Names are now resolved in a second query.
+- Audited all 14 dashboard screens against the live schema: every table, RPC and column they call exists (only that one real bug).
+
+**Member IDs**
+- All profiles now have a `membership_id` (was 3 of 18): backfilled in `COA-<ISO>-MEM-######` format from each member's church country, and the id sequence is pushed past the highest id in use.
+
+**Sermons**
+- `sermons.user_id` added (the author-notification select referenced a column that did not exist); the Post Sermon and Media Manager inserts now write it.
+
+**Testimonies**
+- Each testimony card has a share action (the app-bar "+" only composes a new one).
+
+**Verified**
+- Pastor onboarding exercised on the live DB in a rolled-back transaction: `register_church` → tenant + church + approved `pastor` role assignment + profile role.
+- `flutter analyze lib` clean; full suite 607 pass / 1 skipped / 0 failed.
+
 ## Unreleased - 2026-12-22 (PvP VS screen, invite sync, live score sync, result summary)
 
 **Why the VS screen showed no opponent**: `_fetchPlayerDetail` looked the church up with `filter('id::text', 'eq', tenantId)` - not a real PostgREST column - so the lookup always failed, and any error in the profile fetch left the opponent card on "Loading..." with a blank avatar. The avatar also had no fallback beyond a generic silhouette (8 of 18 profiles have no `avatar_url`).
