@@ -17,6 +17,8 @@ import 'package:church_on_app/core/config/app_constants.dart';
 import 'package:church_on_app/core/config/env.dart';
 import 'package:church_on_app/core/services/geocoding_service.dart';
 import 'package:church_on_app/core/services/nearby_places_service.dart';
+import 'package:church_on_app/core/widgets/maps/offline_map_store.dart';
+import 'package:church_on_app/core/widgets/maps/offline_maps_screen.dart';
 import 'package:church_on_app/features/transport/data/traffic_service.dart';
 import 'package:church_on_app/features/transport/presentation/saved_places_sheet.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -353,11 +355,11 @@ class _ChurchMapState extends ConsumerState<ChurchMap> {
     final originalZoom = cam.zoom;
     setState(() => _downloading = true);
     var ok = true;
+    // Cache the whole zoom range the active archive is built for, not just
+    // the regional z0–15 — a city file is only useful offline if its z16–19
+    // detail is cached too.
+    final top = (_activeSource?.maxZoom ?? 15).clamp(13, 22).toInt();
     try {
-      // Cache the whole zoom range the active archive is built for, not just
-      // the regional z0–15 — a city file is only useful offline if its z16–19
-      // detail is cached too.
-      final top = (_activeSource?.maxZoom ?? 15).clamp(13, 22);
       for (var z = 13; z <= top; z++) {
         _controller.move(center, z.toDouble());
         await Future.delayed(const Duration(milliseconds: 1200));
@@ -369,12 +371,30 @@ class _ChurchMapState extends ConsumerState<ChurchMap> {
       _controller.move(center, originalZoom);
       if (mounted) setState(() => _downloading = false);
     }
+    if (ok) {
+      // Remember what was cached so it can be seen and reclaimed later.
+      await OfflineMapStore.add(OfflineMapArea(
+        id: '${center.latitude.toStringAsFixed(4)}_${center.longitude.toStringAsFixed(4)}',
+        lat: center.latitude,
+        lng: center.longitude,
+        minZoom: 13,
+        maxZoom: top,
+        savedAt: DateTime.now(),
+      ));
+    }
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(ok
             ? 'This area is cached — it now works offline.'
             : 'Could not cache this area. Check your connection and retry.'),
         backgroundColor: ok ? Colors.green : Colors.red,
+        action: SnackBarAction(
+          label: 'MANAGE',
+          textColor: Colors.white,
+          onPressed: () => Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => const OfflineMapsScreen()),
+          ),
+        ),
       ));
     }
   }

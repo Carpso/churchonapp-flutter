@@ -48,6 +48,15 @@ class NavigationState {
   final bool isFallback;
   final String? error;
 
+  /// Speed limit (km/h) of the road being travelled, when known.
+  final int? speedLimitKmh;
+
+  /// GPS speed of the driver (km/h), when the device reports it.
+  final double? currentSpeedKmh;
+
+  /// True when the driver is meaningfully over the limit.
+  final bool isOverspeed;
+
   const NavigationState({
     this.route,
     this.stepIndex = 0,
@@ -63,6 +72,9 @@ class NavigationState {
     this.instruction = '',
     this.isFallback = false,
     this.error,
+    this.speedLimitKmh,
+    this.currentSpeedKmh,
+    this.isOverspeed = false,
   });
 
   /// True only when OSRM provided real maneuvers.
@@ -84,6 +96,8 @@ class NavigationState {
     return rem > 0 ? '$h hr $rem min' : '$h hr';
   }
 
+  static const Object _unset = Object();
+
   NavigationState copyWith({
     RouteResult? route,
     int? stepIndex,
@@ -100,6 +114,9 @@ class NavigationState {
     bool? isFallback,
     String? error,
     bool clearError = false,
+    Object? speedLimitKmh = _unset,
+    Object? currentSpeedKmh = _unset,
+    bool? isOverspeed,
   }) {
     return NavigationState(
       route: route ?? this.route,
@@ -117,6 +134,14 @@ class NavigationState {
       instruction: instruction ?? this.instruction,
       isFallback: isFallback ?? this.isFallback,
       error: clearError ? null : (error ?? this.error),
+      // Sentinel-based: a null limit (unknown road) must CLEAR the old value.
+      speedLimitKmh: identical(speedLimitKmh, _unset)
+          ? this.speedLimitKmh
+          : speedLimitKmh as int?,
+      currentSpeedKmh: identical(currentSpeedKmh, _unset)
+          ? this.currentSpeedKmh
+          : currentSpeedKmh as double?,
+      isOverspeed: isOverspeed ?? this.isOverspeed,
     );
   }
 }
@@ -218,7 +243,10 @@ class NavigationNotifier extends Notifier<NavigationState> {
   }
 
   /// Recompute guidance for a new position. Safe for degenerate routes.
-  void updatePosition(LatLng position) {
+  ///
+  /// [speedMps] is the device speed (metres/second) when available; it drives
+  /// the speedometer and the overspeed warning against the road's limit.
+  void updatePosition(LatLng position, {double? speedMps}) {
     final route = state.route;
     if (route == null) return;
     _lastPosition = position;
@@ -229,6 +257,13 @@ class NavigationNotifier extends Notifier<NavigationState> {
     final remaining = (_totalMetres - travelled).clamp(0.0, _totalMetres);
 
     final isOffRoute = snap.distance > kOffRouteThresholdMetres;
+
+    // Speed limit of the segment being travelled (null when untagged).
+    final limit = route.limitAt(_indexAtTravelled(travelled));
+    final speedKmh =
+        (speedMps != null && speedMps > 0) ? speedMps * 3.6 : null;
+    final overspeed =
+        limit != null && speedKmh != null && speedKmh > limit + 5;
 
     // Locate the step currently being travelled.
     final steps = route.steps;
@@ -271,6 +306,9 @@ class NavigationNotifier extends Notifier<NavigationState> {
       remainingMetres: remaining,
       etaSecondsRemaining: eta,
       instruction: instruction,
+      speedLimitKmh: limit,
+      currentSpeedKmh: speedKmh,
+      isOverspeed: overspeed,
       clearError: true,
     );
 
@@ -339,6 +377,15 @@ class NavigationNotifier extends Notifier<NavigationState> {
   }
 
   // --- geometry helpers ---
+
+  /// Route point index for a distance travelled along the polyline.
+  int _indexAtTravelled(double travelled) {
+    if (_cumulative.isEmpty) return 0;
+    for (var i = 0; i < _cumulative.length; i++) {
+      if (_cumulative[i] >= travelled) return i == 0 ? 0 : i - 1;
+    }
+    return _cumulative.length - 1;
+  }
 
   static List<double> _cumulativeDistances(List<LatLng> pts) {
     if (pts.isEmpty) return const [];

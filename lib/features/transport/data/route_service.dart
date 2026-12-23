@@ -55,6 +55,10 @@ class RouteResult {
   final int durationSeconds;
   final List<RouteStep> steps;
 
+  /// Speed limit (km/h) at each point of [points], from the OSRM
+  /// `maxspeed` annotation; null where the road has no tagged limit.
+  final List<int?> speedLimitKmh;
+
   /// True when OSRM could not be reached and this is a straight-line estimate.
   /// The UI must NEVER present fake guidance for a fallback route.
   final bool isFallback;
@@ -64,8 +68,15 @@ class RouteResult {
     required this.distanceMetres,
     required this.durationSeconds,
     this.steps = const [],
+    this.speedLimitKmh = const [],
     this.isFallback = false,
   });
+
+  /// Speed limit at a route point (null when unknown).
+  int? limitAt(int index) {
+    if (index < 0 || index >= speedLimitKmh.length) return null;
+    return speedLimitKmh[index];
+  }
 
   /// Whether real turn-by-turn maneuvers are available.
   bool get hasGuidance => !isFallback && steps.isNotEmpty;
@@ -103,6 +114,21 @@ class RouteService {
     required LatLng to,
     LatLng? via,
   }) async {
+    final routes = await fetchRoutes(from: from, to: to, via: via);
+    return routes.first;
+  }
+
+  /// Every route option OSRM offers for this trip (fastest first).
+  ///
+  /// [alternatives] asks OSRM for more than one route so the driver can pick
+  /// (a longer route that avoids a jam, a toll, a bad road). The list always
+  /// has at least one entry - the straight-line fallback when routing fails.
+  static Future<List<RouteResult>> fetchRoutes({
+    required LatLng from,
+    required LatLng to,
+    LatLng? via,
+    bool alternatives = false,
+  }) async {
     try {
       final coords = via == null
           ? '${from.longitude},${from.latitude};${to.longitude},${to.latitude}'
@@ -111,32 +137,84 @@ class RouteService {
               '${to.longitude},${to.latitude}';
       final uri = Uri.parse(
         '$_osrmBase/$coords'
-        '?overview=full&geometries=geojson&steps=true&annotations=true',
+        '?overview=full&geometries=geojson&steps=true&annotations=true'
+        '${alternatives ? '&alternatives=true' : ''}',
       );
       final res = await http.get(uri).timeout(const Duration(seconds: 10));
-      if (res.statusCode != 200) return _straightLine(from, to, via);
+      if (res.statusCode != 200) return [_straightLine(from, to, via)];
 
       final body = jsonDecode(res.body) as Map<String, dynamic>;
       final routes = body['routes'] as List?;
-      if (routes == null || routes.isEmpty) return _straightLine(from, to, via);
-      final route = routes.first as Map<String, dynamic>;
-      final points = _parseLineString(route['geometry'] as Map?);
-      if (points.isEmpty) return _straightLine(from, to, via);
+      if (routes == null || routes.isEmpty) return [_straightLine(from, to, via)];
 
-      final dist = (route['distance'] as num?)?.toDouble() ?? 0.0;
-      final dur = (route['duration'] as num?)?.toInt() ?? 0;
-      final steps = _parseSteps(route['legs'] as List?);
-
-      return RouteResult(
-        points: points,
-        distanceMetres: dist,
-        durationSeconds: dur,
-        steps: steps,
-      );
+      final out = <RouteResult>[];
+      for (final raw in routes) {
+        if (raw is! Map) continue;
+        final route = raw as Map<String, dynamic>;
+        final points = _parseLineString(route['geometry'] as Map?);
+        if (points.isEmpty) continue;
+        out.add(RouteResult(
+          points: points,
+          distanceMetres: (route['distance'] as num?)?.toDouble() ?? 0.0,
+          durationSeconds: (route['duration'] as num?)?.toInt() ?? 0,
+          steps: _parseSteps(route['legs'] as List?),
+          speedLimitKmh: _parseSpeedLimits(points, route['legs'] as List?),
+        ));
+      }
+      return out.isEmpty ? [_straightLine(from, to, via)] : out;
     } catch (e) {
       debugPrint('RouteService: OSRM failed, using straight line: $e');
-      return _straightLine(from, to, via);
+      return [_straightLine(from, to, via)];
     }
+  }
+
+  /// Maps the per-segment `maxspeed` annotation onto the route points by
+  /// cumulative distance (the overview geometry is simplified, so indices do
+  /// not line up 1:1 with the annotation array).
+  static List<int?> _parseSpeedLimits(List<LatLng> points, List? legs) {
+    final limits = <int?>[];
+    final segDists = <double>[];
+    if (legs == null || points.length < 2) {
+      return List<int?>.filled(points.length, null);
+    }
+    for (final leg in legs) {
+      if (leg is! Map) continue;
+      final ann = leg['annotation'];
+      if (ann is! Map) continue;
+      final ms = ann['maxspeed'];
+      if (ms is! List) continue;
+      final ds = ann['distance'];
+      for (var i = 0; i < ms.length; i++) {
+        final v = ms[i];
+        final kmh = v is num ? v.toInt() : int.tryParse(v?.toString() ?? '');
+        // OSRM reports 0 / -1 when the way has no tagged limit.
+        limits.add(kmh != null && kmh > 0 ? kmh : null);
+        segDists.add(ds is List && i < ds.length
+            ? ((ds[i] as num?)?.toDouble() ?? 0)
+            : 0);
+      }
+    }
+    if (limits.isEmpty) return List<int?>.filled(points.length, null);
+
+    final annCum = <double>[0];
+    for (final d in segDists) {
+      annCum.add(annCum.last + (d.isFinite && d > 0 ? d : 0));
+    }
+    final routeCum = <double>[0];
+    for (var i = 1; i < points.length; i++) {
+      routeCum.add(routeCum.last +
+          const Distance().as(LengthUnit.Meter, points[i - 1], points[i]));
+    }
+
+    final out = List<int?>.filled(points.length, null);
+    var j = 0;
+    for (var i = 0; i < points.length; i++) {
+      while (j < limits.length - 1 && annCum[j + 1] <= routeCum[i]) {
+        j++;
+      }
+      out[i] = limits[j];
+    }
+    return out;
   }
 
   /// Parse a GeoJSON LineString geometry into LatLng points.

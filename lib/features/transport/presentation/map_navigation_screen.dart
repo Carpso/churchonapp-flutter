@@ -41,8 +41,6 @@ class MapNavigationScreen extends ConsumerStatefulWidget {
 }
 
 class _MapNavigationScreenState extends ConsumerState<MapNavigationScreen> {
-  final StreamController<LatLng> _posController =
-      StreamController<LatLng>.broadcast();
   StreamSubscription<Position>? _posSub;
 
   LatLng? _me;
@@ -139,7 +137,13 @@ class _MapNavigationScreenState extends ConsumerState<MapNavigationScreen> {
       setState(() => _me = LatLng(fix.latitude, fix.longitude));
 
       stage = 'routing';
-      final route = await RouteService.fetchRoute(from: _me!, to: _dest);
+      // Ask OSRM for alternatives too: a driver may prefer a slightly longer
+      // route that avoids a jam, a bad road or a toll.
+      final routes =
+          await RouteService.fetchRoutes(from: _me!, to: _dest, alternatives: true);
+      if (!mounted) return;
+      final route =
+          routes.length > 1 ? (await _chooseRoute(routes) ?? routes.first) : routes.first;
       if (!mounted) return;
       setState(() {
         _route = route;
@@ -147,12 +151,11 @@ class _MapNavigationScreenState extends ConsumerState<MapNavigationScreen> {
       });
 
       // Hand the route to the shared guidance controller (maneuvers, off-route
-      // rerouting, voice announcements) — same engine as the ride screen.
+      // rerouting, voice announcements) - same engine as the ride screen.
       ref.read(navigationProvider.notifier).start(
             route: route,
             destination: _dest,
             origin: _me,
-            positions: _posController.stream,
           );
 
       _posSub = Geolocator.getPositionStream(
@@ -163,7 +166,11 @@ class _MapNavigationScreenState extends ConsumerState<MapNavigationScreen> {
       ).listen(
         (p) {
           final ll = LatLng(p.latitude, p.longitude);
-          if (!_posController.isClosed) _posController.add(ll);
+          // Speed comes from the device fix, so the banner can show the
+          // speedometer and warn when the limit is exceeded.
+          ref
+              .read(navigationProvider.notifier)
+              .updatePosition(ll, speedMps: p.speed);
           if (mounted) setState(() => _me = ll);
           _checkArrival(ll);
         },
@@ -208,10 +215,48 @@ class _MapNavigationScreenState extends ConsumerState<MapNavigationScreen> {
   void dispose() {
     VoiceDirectionService.stop();
     _posSub?.cancel();
-    // Closing the stream ends the navigation controller's subscription without
-    // mutating providers mid-teardown (same pattern as the ride screen).
-    _posController.close();
     super.dispose();
+  }
+
+  /// Lets the driver pick between the OSRM alternatives before guidance starts.
+  Future<RouteResult?> _chooseRoute(List<RouteResult> routes) {
+    return showModalBottomSheet<RouteResult>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(20, 0, 20, 8),
+              child: Text('Choose a route',
+                  style:
+                      TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            ),
+            ...routes.take(3).map((r) => ListTile(
+                  leading: const Icon(LucideIcons.navigation, size: 18),
+                  title: Text(
+                      r.isFallback
+                          ? 'Approximate route'
+                          : '${r.etaText} · ${r.distanceText}',
+                      style: const TextStyle(
+                          fontSize: 14, fontWeight: FontWeight.w700)),
+                  subtitle: r.isFallback
+                      ? const Text('Road guidance unavailable',
+                          style: TextStyle(fontSize: 11))
+                      : Text(
+                          r.steps.isEmpty
+                              ? 'No turn-by-turn data'
+                              : '${r.steps.length} maneuvers',
+                          style: const TextStyle(fontSize: 11)),
+                  onTap: () => Navigator.pop(ctx, r),
+                )),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
   }
 
   @override

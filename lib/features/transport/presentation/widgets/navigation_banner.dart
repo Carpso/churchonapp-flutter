@@ -117,6 +117,11 @@ class NavigationBanner extends StatelessWidget {
                     ],
                   ),
                 ),
+                if (state.speedLimitKmh != null || state.currentSpeedKmh != null)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 2),
+                    child: _speedBadge(),
+                  ),
                 IconButton(
                   tooltip: muted ? 'Unmute voice' : 'Mute voice',
                   icon: Icon(
@@ -145,6 +150,12 @@ class NavigationBanner extends StatelessWidget {
                 LucideIcons.alertTriangle,
                 'You are off the route',
               )
+            else if (state.isOverspeed && state.speedLimitKmh != null)
+              _statusStrip(
+                Colors.red.shade700,
+                LucideIcons.gauge,
+                'Slow down — the limit is ${state.speedLimitKmh} km/h',
+              )
             else if (state.error != null)
               _statusStrip(
                 Colors.red.shade700,
@@ -154,6 +165,47 @@ class NavigationBanner extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+
+  /// Speed limit sign (red ring when over) with the live speed underneath.
+  Widget _speedBadge() {
+    final limit = state.speedLimitKmh;
+    final speed = state.currentSpeedKmh;
+    final over = state.isOverspeed;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (limit != null)
+          Container(
+            width: 38,
+            height: 38,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: Colors.white,
+              border: Border.all(
+                  color: over ? Colors.red : Colors.black87, width: 3),
+            ),
+            child: Text(
+              '$limit',
+              style: TextStyle(
+                fontWeight: FontWeight.w900,
+                fontSize: 15,
+                color: over ? Colors.red : Colors.black87,
+              ),
+            ),
+          ),
+        if (speed != null)
+          Text(
+            '${speed.round()}',
+            style: TextStyle(
+              fontSize: 10,
+              fontWeight: FontWeight.w800,
+              color: over ? Colors.red : Colors.grey.shade700,
+            ),
+          ),
+      ],
     );
   }
 
