@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -229,10 +230,21 @@ class _DeepStudySuiteScreenState extends ConsumerState<DeepStudySuiteScreen> {
           SizedBox(
             width: double.infinity,
             child: FilledButton.icon(
-              onPressed: () => Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => const BibleScreen()),
-              ),
+              onPressed: () {
+                // Open the READER ROUTE instead of instantiating a second
+                // BibleScreen widget: the reader is a routed screen (it manages
+                // audio, scroll and book state), and pushing a duplicate
+                // instance on top of the one already in the stack is what made
+                // this button look dead.
+                if (GoRouter.maybeOf(context) != null) {
+                  context.push('/bible');
+                } else {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => const BibleScreen()),
+                  );
+                }
+              },
               icon: const Icon(LucideIcons.bookOpen, size: 16),
               label: const Text('OPEN BIBLE READER'),
               style: FilledButton.styleFrom(
