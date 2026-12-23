@@ -25,6 +25,8 @@ import '../../../core/services/r2_service.dart';
 import '../../finance/data/finance_service.dart';
 import '../../modules/bible_quiz/data/bible_quiz_service.dart';
 import '../../transport/presentation/driver_portal_screen.dart';
+import '../../admin/data/writer_approval_service.dart' show
+  isVerifiedWriterProvider, myWriterApplicationProvider, verifiedSellerIdsProvider;
 import 'package:image_picker/image_picker.dart';
 import 'security_screen.dart';
 import 'camera_settings_screen.dart';
@@ -98,7 +100,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> with AutomaticKee
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      _buildCredentialsRow(profile),
+                      _buildCredentialsRow(profile, ref),
                       const SizedBox(height: 24),
                       _buildActivityCard(context, ref),
                       const SizedBox(height: 24),
@@ -400,6 +402,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> with AutomaticKee
   }
 
   Widget _buildMinistryActions(BuildContext context, WidgetRef ref, UserProfile profile, Tenant? tenant) {
+    // Writer is a VERIFICATION, not a role: an approved writer keeps whatever
+    // seller/leadership role they had.
+    final isVerifiedWriter = ref.watch(isVerifiedWriterProvider).value ?? false;
     return Column(
       children: [
         if (profile.role == 'bishop') ...[
@@ -424,7 +429,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> with AutomaticKee
         if (profile.role == 'rider') ...[
           _buildPremiumItem(context, LucideIcons.bike, "Rider Dashboard", isHighlighted: true, onTap: () => context.push('/rider-dashboard')),
         ],
-        if (profile.role == 'writer') ...[
+        if (isVerifiedWriter) ...[
           _buildPremiumItem(context, LucideIcons.penTool, "Writer Dashboard", isHighlighted: true, onTap: () => context.push('/writer-dashboard')),
         ],
         if (profile.isAdminOrHigher && !profile.isBishop) ...[
@@ -451,6 +456,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> with AutomaticKee
   }
 
   Widget _buildAccountList(BuildContext context, WidgetRef ref, UserProfile profile) {
+    final isVerifiedWriter = ref.watch(isVerifiedWriterProvider).value ?? false;
+    final writerApp = ref.watch(myWriterApplicationProvider).value;
+    final isWriterPending = writerApp?.status == 'pending';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -462,7 +470,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> with AutomaticKee
         if (!profile.isVerified)
           _buildPremiumItem(context, LucideIcons.badgeCheck, "Request Verification", onTap: () => context.push('/request-verification')),
         _buildPremiumItem(context, LucideIcons.trendingUp, "Role Onboarding", onTap: () => context.push('/onboarding/${profile.role}')),
-        if (profile.role != 'writer')
+        if (!isVerifiedWriter && !isWriterPending)
           _buildPremiumItem(context, LucideIcons.penTool, "Apply as Writer", onTap: () => context.push('/apply-writer')),
         const SizedBox(height: 8),
         _buildGroupHeader(context, "PAYMENTS & ORDERS"),
@@ -832,7 +840,18 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> with AutomaticKee
     );
   }
 
-  Widget _buildCredentialsRow(UserProfile profile) {
+  Widget _buildCredentialsRow(UserProfile profile, WidgetRef ref) {
+    // Verification is a SERVER fact, never a role name:
+    //   writer -> writer_applications.status = 'approved'
+    //   seller -> verified_seller_ids() (verified identity + seller activity,
+    //             or the owner of a verified bookshop)
+    // Reading `profile.role` alone is what put a WRITER badge on sellers (and
+    // a SELLER badge on writers).
+    final isVerifiedWriter = ref.watch(isVerifiedWriterProvider).value ?? false;
+    final verifiedSellerIds =
+        ref.watch(verifiedSellerIdsProvider).value ?? const <String>{};
+    final isVerifiedSeller = verifiedSellerIds.contains(profile.id);
+
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       physics: const BouncingScrollPhysics(),
@@ -849,12 +868,22 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> with AutomaticKee
             _buildBadge(LucideIcons.wallet, "TREASURER", Colors.green),
           if (profile.role == 'driver') _buildBadge(LucideIcons.car, "DRIVER", Colors.teal),
           if (profile.role == 'rider') _buildBadge(LucideIcons.bike, "RIDER", Colors.cyan),
-          if (profile.role == 'vendor' || profile.role == 'merchant')
-            _buildBadge(LucideIcons.store, "VENDOR", Colors.indigo),
+          // Seller badges: the entity, not the writer status.
           if (profile.isBookshopStaff)
-            _buildBadge(LucideIcons.bookOpen, "BOOKSHOP", Colors.blue),
+            _buildBadge(
+              LucideIcons.bookOpen,
+              isVerifiedSeller ? "BOOKSHOP VERIFIED" : "BOOKSHOP",
+              isVerifiedSeller ? Colors.blue : Colors.blueGrey,
+            )
+          else if (profile.role == 'vendor' || profile.role == 'merchant' || isVerifiedSeller)
+            _buildBadge(
+              LucideIcons.store,
+              isVerifiedSeller ? "SELLER VERIFIED" : "SELLER",
+              isVerifiedSeller ? Colors.indigo : Colors.blueGrey,
+            ),
           if (profile.isUsher) _buildBadge(LucideIcons.shieldCheck, "USHER", Colors.greenAccent),
-          if (profile.role == 'writer') _buildBadge(LucideIcons.penTool, "WRITER", Theme.of(context).primaryColor.withValues(alpha: 0.7)),
+          if (isVerifiedWriter)
+            _buildBadge(LucideIcons.penTool, "WRITER", Theme.of(context).primaryColor.withValues(alpha: 0.7)),
           if (profile.isSuperadmin) _buildBadge(LucideIcons.zap, "COA TEAM", Colors.redAccent),
           if (profile.coins > 1000) _buildBadge(LucideIcons.star, "STEWARD", Colors.orangeAccent),
         ],

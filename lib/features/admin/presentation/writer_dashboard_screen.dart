@@ -49,19 +49,29 @@ class _WriterDashboardScreenState extends ConsumerState<WriterDashboardScreen> {
       int booksListed = 0;
       int sales = 0;
       try {
+        // A book listing is `book` (the marketplace/book form) OR `bookshop`
+        // (the bookshop dashboard uploads with that preset). Filtering only
+        // 'bookshop' showed 0 books for every writer who listed through the
+        // marketplace.
         final booksRes = await Supabase.instance.client
             .from('marketplace_items')
             .select('id')
             .eq('vendor_id', userId)
-            .eq('category', 'bookshop');
-        booksListed = (booksRes as List).length;
+            .inFilter('category', ['book', 'bookshop']);
+        final bookIds = (booksRes as List).map((r) => r['id']?.toString()).whereType<String>().toSet();
+        booksListed = bookIds.length;
 
-        final soldRes = await Supabase.instance.client
-            .from('order_items')
-            .select('quantity')
-            .eq('vendor_id', userId);
-        for (final row in (soldRes as List)) {
-          sales += (row['quantity'] as num?)?.toInt() ?? 0;
+        // Only BOOK sales belong on a writer dashboard - the old query counted
+        // every item the same person sold.
+        if (bookIds.isNotEmpty) {
+          final soldRes = await Supabase.instance.client
+              .from('order_items')
+              .select('quantity, item_id')
+              .eq('vendor_id', userId)
+              .inFilter('item_id', bookIds.toList());
+          for (final row in (soldRes as List)) {
+            sales += (row['quantity'] as num?)?.toInt() ?? 0;
+          }
         }
       } catch (e) {
         debugPrint('WriterDashboard: sales lookup failed (non-fatal): $e');

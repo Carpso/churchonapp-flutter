@@ -874,17 +874,22 @@ final routerProvider = Provider<GoRouter>((ref) {
         }
 
         // Marketplace (Vendor / Merchant / Bookshop Staff / Employee)
-        if (route == '/vendor-dashboard' || route == '/bookshop-dashboard') {
+        if (route == '/bookshop-dashboard') {
           return user.isBookshopStaff ||
               user.isEmployee ||
               user.role == 'vendor' ||
               user.role == 'merchant';
         }
 
-        // Writer (author / manuscript studio)
-        if (route == '/writer-dashboard') {
-          return user.role == 'writer' || user.isEmployee;
-        }
+        // Seller dashboard: ANY signed-in member may list an item (the
+        // marketplace INSERT policy only requires auth.uid() = vendor_id), so
+        // any member can have sales. The screen reads only their own rows.
+        if (route == '/vendor-dashboard') return true;
+
+        // Writer (author / manuscript studio). Writer status is a
+        // VERIFICATION (an approved writer application), not a role, and the
+        // dashboard only ever reads the signed-in user's own work.
+        if (route == '/writer-dashboard') return true;
 
         // Onboarding routes were UNGUARDED (fell through to `true`) — any
         // authenticated user could open them. Drivers/riders and bookshop

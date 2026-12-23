@@ -131,6 +131,11 @@ class UserProfile {
     'assistant',
     'cashier',
   ].contains(role);
+  /// Any role that sells through the marketplace / a bookshop. Used to decide
+  /// whether to offer the seller surfaces at all - it is NOT verification (see
+  /// `verifiedSellerIdsProvider` for that).
+  bool get isSeller =>
+      isBookshopStaff || role == 'vendor' || role == 'merchant';
   bool get isLeadershipTeam =>
       isAdminOrHigher || role == 'leader' || role == 'department_leader';
   /// Roles the `klips` INSERT policy allows — "Church leaders can create

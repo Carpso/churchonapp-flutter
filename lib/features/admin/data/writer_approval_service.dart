@@ -100,24 +100,17 @@ class WriterApprovalService {
     if (user == null) throw Exception("Not authenticated");
     final adminId = user.id;
 
-    final app = await _supabase.client
-        .from('writer_applications')
-        .select('user_id')
-        .eq('id', applicationId)
-        .maybeSingle();
-
+    // The approval is the WHOLE verification: writer status is derived from
+    // `writer_applications.status = 'approved'` (see `verifiedWriterIdsProvider`
+    // and the `verified_writer_ids()` RPC). Never write `profiles.role` here -
+    // that used to turn a seller (vendor/merchant/bookshop_owner) into a
+    // 'writer' and take their seller dashboard away. The DB trigger
+    // `notify_writer_approved()` had the same bug and is fixed too.
     await _supabase.client.from('writer_applications').update({
       'status': 'approved',
       'reviewed_by': adminId,
       'reviewed_at': DateTime.now().toUtc().toIso8601String(),
     }).eq('id', applicationId);
-
-    if (app != null) {
-      final writerUserId = app['user_id'] as String;
-      await _supabase.client.from('profiles').update({
-        'role': 'writer',
-      }).eq('id', writerUserId);
-    }
   }
 
   Future<void> rejectApplication(String applicationId, {String? reason}) async {
@@ -154,6 +147,17 @@ final isVerifiedWriterProvider = FutureProvider<bool>((ref) async {
   }
 });
 
+/// The signed-in user's own writer application (null when they never applied).
+/// Lets the UI hide "Apply as Writer" while one is pending instead of inviting
+/// a duplicate application.
+final myWriterApplicationProvider = FutureProvider<WriterApplication?>((ref) async {
+  try {
+    return await ref.read(writerApprovalServiceProvider).getMyApplication();
+  } catch (_) {
+    return null;
+  }
+});
+
 /// user_ids of every approved writer, used to badge their marketplace
 /// listings. Calls the `verified_writer_ids()` RPC which returns ONLY user_ids
 /// (raw writer rows are owner/admin-only under RLS, so no PII is exposed).
@@ -161,6 +165,22 @@ final verifiedWriterIdsProvider = FutureProvider<Set<String>>((ref) async {
   try {
     final client = ref.read(supabaseServiceProvider).client;
     final rows = await client.rpc('verified_writer_ids');
+    return (rows as List)
+        .map((r) => (r is Map ? r['user_id'] : r)?.toString() ?? '')
+        .where((e) => e.isNotEmpty)
+        .toSet();
+  } catch (_) {
+    return <String>{};
+  }
+});
+
+/// user_ids of every VERIFIED SELLER (verified identity + a seller role or
+/// listings, or the owner of a verified bookshop). Distinct from writers: a
+/// writer badge on a seller's listing is exactly the misplacement this fixes.
+final verifiedSellerIdsProvider = FutureProvider<Set<String>>((ref) async {
+  try {
+    final client = ref.read(supabaseServiceProvider).client;
+    final rows = await client.rpc('verified_seller_ids');
     return (rows as List)
         .map((r) => (r is Map ? r['user_id'] : r)?.toString() ?? '')
         .where((e) => e.isNotEmpty)

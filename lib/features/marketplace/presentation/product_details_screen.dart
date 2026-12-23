@@ -104,8 +104,17 @@ class ProductDetailsScreen extends ConsumerWidget {
         currentUserId != null && product.vendorId == currentUserId;
     final verifiedWriterIds =
         ref.watch(verifiedWriterIdsProvider).value ?? const <String>{};
-    final isVerifiedWriter =
-        product.vendorId != null && verifiedWriterIds.contains(product.vendorId);
+    final verifiedSellerIds =
+        ref.watch(verifiedSellerIdsProvider).value ?? const <String>{};
+    // Same rule as the marketplace card: a WRITER badge only on a book the
+    // writer wrote; anything else is badged by seller verification.
+    final isBookListing =
+        product.category == 'book' || product.category == 'bookshop';
+    final isVerifiedWriter = isBookListing &&
+        product.vendorId != null &&
+        verifiedWriterIds.contains(product.vendorId);
+    final isVerifiedSeller =
+        product.vendorId != null && verifiedSellerIds.contains(product.vendorId);
     return Scaffold(
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       body: CustomScrollView(
@@ -201,6 +210,23 @@ class ProductDetailsScreen extends ConsumerWidget {
                               Icon(LucideIcons.badgeCheck, color: Colors.white, size: 11),
                               SizedBox(width: 4),
                               Text("VERIFIED WRITER",
+                                  style: TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold)),
+                            ],
+                          ),
+                        ),
+                      ] else if (isVerifiedSeller) ...[
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF4F46E5),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: const Row(
+                            children: [
+                              Icon(LucideIcons.store, color: Colors.white, size: 11),
+                              SizedBox(width: 4),
+                              Text("VERIFIED SELLER",
                                   style: TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold)),
                             ],
                           ),

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:go_router/go_router.dart';
 import '../data/marketplace_service.dart';
 import '../../../core/providers/auth_provider.dart';
 import '../../../core/providers/profile_provider.dart';
@@ -190,6 +191,11 @@ class _PostProductScreenState extends ConsumerState<PostProductScreen> {
   @override
   Widget build(BuildContext context) {
     final isVerifiedWriter = ref.watch(isVerifiedWriterProvider).value ?? false;
+    final verifiedSellerIds =
+        ref.watch(verifiedSellerIdsProvider).value ?? const <String>{};
+    final myUserId = ref.watch(authProvider).user?.id;
+    final isVerifiedSeller =
+        myUserId != null && verifiedSellerIds.contains(myUserId);
     final bookFeePercent =
         (ref.watch(feeConfigProvider).value ?? FeeConfig.defaults)
             .marketplaceBookFeePercent;
@@ -208,10 +214,16 @@ class _PostProductScreenState extends ConsumerState<PostProductScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              if (isVerifiedWriter) ...[
+              // A WRITER banner belongs to a book listing by a verified
+              // writer. Any other listing shows the seller's own status.
+              if (_isBook && isVerifiedWriter) ...[
                 _buildVerifiedWriterBadge(),
                 const SizedBox(height: 20),
+              ] else if (isVerifiedSeller) ...[
+                _buildVerifiedSellerBadge(),
+                const SizedBox(height: 20),
               ],
+              _buildPayoutNotice(),
               _buildSectionHeader("Product Details", LucideIcons.package),
               const SizedBox(height: 20),
               _buildTextField(
@@ -437,6 +449,61 @@ class _PostProductScreenState extends ConsumerState<PostProductScreen> {
             style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w900, letterSpacing: 0.5),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildVerifiedSellerBadge() {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(colors: [Color(0xFF3730A3), Color(0xFF4F46E5)]),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: const Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(LucideIcons.store, color: Colors.white, size: 16),
+          SizedBox(width: 8),
+          Text(
+            "VERIFIED SELLER",
+            style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w900, letterSpacing: 0.5),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Tells the seller WHERE the money for this listing will be sent, and lets
+  /// them fix it before listing. Payouts go to their own number - never the
+  /// church's or the COA treasury.
+  Widget _buildPayoutNotice() {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 20),
+      child: InkWell(
+        onTap: () => context.push('/account-settings'),
+        borderRadius: BorderRadius.circular(12),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: Theme.of(context).colorScheme.surface,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: Colors.grey.withValues(alpha: 0.2)),
+          ),
+          child: Row(
+            children: [
+              Icon(LucideIcons.smartphone, size: 16, color: Theme.of(context).primaryColor),
+              const SizedBox(width: 10),
+              const Expanded(
+                child: Text(
+                  "Your sales are paid to the mobile-money number on your account. Tap to check it.",
+                  style: TextStyle(fontSize: 11.5),
+                ),
+              ),
+              const Icon(LucideIcons.chevronRight, size: 16),
+            ],
+          ),
+        ),
       ),
     );
   }

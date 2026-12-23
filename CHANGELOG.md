@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased - 2026-12-23 (per-entity payout numbers, seller vs writer badges, seller settlement)
+
+**The rule**: the person who SELLS gets paid, the person who WRITES gets the writer badge - and they are not necessarily the same person.
+
+**What was broken**
+- A seller was paid to the shop's `contact` (often the church office) or the owner's personal number; an individual marketplace seller had no payout number at all.
+- `settle_bookshop_sale` looked the shop up by `orders.tenant_id`, which is the **buyer's** church, and wrote **one** ledger row per order - so a multi-seller cart paid only one seller, and a sale across churches was attributed to the wrong one.
+- `notify_writer_approved()` did `UPDATE profiles SET role='writer'`, so an approved writer **lost** `vendor`/`merchant`/`bookshop_owner` and their seller dashboard. The Dart `approveApplication` did the same.
+- Every listing from a verified writer showed a **VERIFIED WRITER** badge, even a non-book item, and sellers had no badge of their own (there was no `verified_seller_ids()`).
+- The seller dashboard showed **gross** `order_items.total_price` as revenue (ignoring the platform's cut and the delivery fee) and its "Recent Orders" read tables a seller cannot see.
+
+**What is implemented** (`20261326_entity_payout_momo_and_seller_verification.sql`, applied live)
+- `profiles.payout_momo_number/payout_network` (the seller) and `bookshops.payout_momo_number/payout_network` (the shop) - separate entities, separate numbers. Editable from Account Settings / the bookshop dashboard.
+- `settle_bookshop_sale` now resolves the seller from `order_items.vendor_id` **per seller**, writes one ledger row + payout task each, prefers the poster's own MoMo (then the shop's, then their phone), and records `no_recipient` instead of a task that can never pay. **No church/COA fallback.**
+- `verified_seller_ids()` mirrors `verified_writer_ids()`; the writer approval trigger no longer touches the role.
+- Badges: WRITER only on a book listing by a verified writer, VERIFIED SELLER otherwise; the profile shows both independently of `profiles.role`.
+- `profiles.is_verified`/`kyc_status` can no longer be written by the member themselves (`profiles_update_own` allowed self-verification).
+
+**Verified live (rolled back)**: a 2-seller order (bookshop seller + individual seller) created 2 ledger rows - bookshop gross 100, commission 10, net 90 to its own MoMo; individual gross 80, commission 0, net 80 to their own MoMo; a second call is idempotent; a seller with no number gets `no_recipient` and no task.
+**Not verified**: a real-money disbursement (needs a live payout).
+
+
 ## Unreleased - 2026-12-23 (bookshop sales cut implemented, marketplace seller payout repaired)
 
 **The rule**: bookshops are free forever - no onboarding fee, no subscription, no plan caps. The platform earns only a **sales cut**.

@@ -527,7 +527,30 @@ async function resolveSettlement(
       if (sale.owner_id && task.user_id !== sale.owner_id) {
         return { error: "not_shop_owner", recipient: "", gross: 0 };
       }
-      const recipient = normalizePhone(task.recipient_phone);
+      let recipient = normalizePhone(task.recipient_phone);
+      if (!/^260\d{9}$/.test(recipient)) {
+        // The task predates the per-entity payout numbers (or the seller had
+        // none when it was created). Resolve the SELLER'S OWN number, then the
+        // shop's. Never a church/COA treasury number - that would pay the
+        // wrong entity.
+        if (sale.owner_id) {
+          const { data: ownerProfile } = await supabase
+            .from("profiles")
+            .select("payout_momo_number, phone_number")
+            .eq("id", sale.owner_id)
+            .maybeSingle();
+          recipient = normalizePhone(ownerProfile?.payout_momo_number)
+            || normalizePhone(ownerProfile?.phone_number);
+        }
+        if (!/^260\d{9}$/.test(recipient) && sale.bookshop_tenant_id) {
+          const { data: shop } = await supabase
+            .from("bookshops")
+            .select("payout_momo_number")
+            .eq("tenant_id", sale.bookshop_tenant_id)
+            .maybeSingle();
+          recipient = normalizePhone(shop?.payout_momo_number);
+        }
+      }
       if (!/^260\d{9}$/.test(recipient)) return { error: "no_recipient", recipient: "", gross: 0 };
       const gross = Math.min(Number(task.gross_amount), Number(sale.net));
       if (!(gross > 0)) return { error: "invalid_gross", recipient: "", gross: 0 };

@@ -16,6 +16,7 @@ import '../../../core/i18n/app_languages.dart';
 import '../../../core/i18n/l10n.dart';
 import '../../auth/presentation/select_church_screen.dart'
     show SelectTenantScreen;
+import '../../bookshop/data/payout_account_service.dart';
 
 class AccountSettingsScreen extends ConsumerStatefulWidget {
   const AccountSettingsScreen({super.key});
@@ -204,6 +205,8 @@ class _AccountSettingsScreenState extends ConsumerState<AccountSettingsScreen> {
             const SizedBox(height: 15),
             _buildLanguageSelector(context),
             const SizedBox(height: 20),
+            _buildPayoutSection(context),
+            const SizedBox(height: 15),
             _buildSwitchTenantTile(context),
             const SizedBox(height: 15),
             _buildActionTile(
@@ -386,6 +389,104 @@ class _AccountSettingsScreenState extends ConsumerState<AccountSettingsScreen> {
         ),
       ),
     );
+  }
+
+  /// The seller's OWN receiving number. Separate from the church's (and from a
+  /// bookshop's) - marketplace payouts go here, never to a church treasury.
+  Widget _buildPayoutSection(BuildContext context) {
+    final payout = ref.watch(myPayoutAccountProvider);
+    return payout.when(
+      loading: () => const SizedBox.shrink(),
+      error: (e, _) => _buildActionTile(
+        icon: LucideIcons.smartphone,
+        title: 'Payout Mobile Money',
+        subtitle: 'Could not load - tap to retry',
+        onTap: () => ref.invalidate(myPayoutAccountProvider),
+      ),
+      data: (account) => _buildActionTile(
+        icon: LucideIcons.smartphone,
+        title: 'Payout Mobile Money',
+        subtitle: account.isConfigured
+            ? account.display
+            : 'Add the number your sales are paid to',
+        onTap: () => _editPayout(account),
+      ),
+    );
+  }
+
+  Future<void> _editPayout(PayoutAccount account) async {
+    final ctrl = TextEditingController(text: account.momoNumber ?? '');
+    var network = (account.network ?? 'mtn').toLowerCase();
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (dialogCtx) => StatefulBuilder(
+        builder: (dialogCtx, setDialogState) => AlertDialog(
+          title: const Text('Payout Mobile Money'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'This is YOUR number. Sales from your listings are paid here - '
+                'never to the church or COA treasury.',
+                style: TextStyle(fontSize: 12),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: ctrl,
+                keyboardType: TextInputType.phone,
+                decoration: const InputDecoration(
+                  hintText: 'e.g. 0971234567',
+                  labelText: 'Mobile money number',
+                ),
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                initialValue: network,
+                decoration: const InputDecoration(labelText: 'Network'),
+                items: const [
+                  DropdownMenuItem(value: 'mtn', child: Text('MTN')),
+                  DropdownMenuItem(value: 'airtel', child: Text('Airtel')),
+                  DropdownMenuItem(value: 'zamtel', child: Text('Zamtel')),
+                ],
+                onChanged: (v) => setDialogState(() => network = v ?? 'mtn'),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogCtx, false),
+              child: const Text('CANCEL'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogCtx, true),
+              child: const Text('SAVE'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (saved != true) return;
+    try {
+      await ref.read(payoutAccountServiceProvider).saveMyPayout(
+            momoNumber: ctrl.text,
+            network: network,
+          );
+      ref.invalidate(myPayoutAccountProvider);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Payout number saved'), backgroundColor: Colors.green),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not save: $e'), backgroundColor: Colors.red),
+        );
+      }
+    } finally {
+      ctrl.dispose();
+    }
   }
 
   Widget _buildActionTile({

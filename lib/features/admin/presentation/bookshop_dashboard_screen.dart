@@ -20,6 +20,7 @@ import 'package:church_on_app/features/auth/presentation/select_church_screen.da
     show SelectTenantScreen;
 import '../../marketplace/presentation/post_product_screen.dart';
 import '../../marketplace/data/marketplace_service.dart';
+import '../../bookshop/data/payout_account_service.dart';
 
 class BookshopDashboardScreen extends ConsumerStatefulWidget {
   const BookshopDashboardScreen({super.key});
@@ -364,6 +365,137 @@ class _BookshopDashboardScreenState extends ConsumerState<BookshopDashboardScree
       .where((p) => ((p['stock'] as num?)?.toInt() ?? 0) < _lowStockThreshold)
       .length;
 
+  /// The shop's OWN payout number and verification state. A bookshop is a
+  /// separate entity from the church: its money must never go to the church's
+  /// treasury number.
+  Widget _buildShopPayoutCard(ThemeData theme) {
+    final async = ref.watch(bookshopPayoutAccountProvider(_tenantId!));
+    final acc = async.value;
+    final verified = acc?.isVerified == true;
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: Colors.grey.withValues(alpha: 0.15)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(verified ? LucideIcons.badgeCheck : LucideIcons.bookOpen,
+                  size: 18, color: verified ? Colors.blue : Colors.grey),
+              const SizedBox(width: 8),
+              Text(
+                verified ? "BOOKSHOP VERIFIED" : "BOOKSHOP",
+                style: TextStyle(
+                  fontWeight: FontWeight.w900, fontSize: 12, letterSpacing: 0.6,
+                  color: verified ? Colors.blue : Colors.grey.shade700,
+                ),
+              ),
+              const Spacer(),
+              TextButton.icon(
+                onPressed: async.isLoading ? null : () => _editShopPayout(acc ?? const PayoutAccount()),
+                icon: const Icon(LucideIcons.pencil, size: 14),
+                label: const Text("EDIT", style: TextStyle(fontSize: 11)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              const Icon(LucideIcons.smartphone, size: 15),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  acc?.isConfigured == true
+                      ? "Payouts to ${acc!.display}"
+                      : "No payout number yet - sales cannot be paid out",
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: acc?.isConfigured == true ? FontWeight.bold : FontWeight.normal,
+                    color: acc?.isConfigured == true ? null : Colors.orange.shade800,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _editShopPayout(PayoutAccount current) async {
+    final ctrl = TextEditingController(text: current.momoNumber ?? '');
+    var network = (current.network ?? 'mtn').toLowerCase();
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (dialogCtx) => StatefulBuilder(
+        builder: (dialogCtx, setDialogState) => AlertDialog(
+          title: const Text('Bookshop Payout Number'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'This is the BOOKSHOP\'s number - separate from the church\'s. '
+                'Book sales are paid here.',
+                style: TextStyle(fontSize: 12),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: ctrl,
+                keyboardType: TextInputType.phone,
+                decoration: const InputDecoration(
+                  labelText: 'Mobile money number',
+                  hintText: 'e.g. 0971234567',
+                ),
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                initialValue: network,
+                decoration: const InputDecoration(labelText: 'Network'),
+                items: const [
+                  DropdownMenuItem(value: 'mtn', child: Text('MTN')),
+                  DropdownMenuItem(value: 'airtel', child: Text('Airtel')),
+                  DropdownMenuItem(value: 'zamtel', child: Text('Zamtel')),
+                ],
+                onChanged: (v) => setDialogState(() => network = v ?? 'mtn'),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogCtx, false), child: const Text('CANCEL')),
+            FilledButton(onPressed: () => Navigator.pop(dialogCtx, true), child: const Text('SAVE')),
+          ],
+        ),
+      ),
+    );
+    if (saved != true) return;
+    try {
+      await ref.read(payoutAccountServiceProvider).saveBookshopPayout(
+            _tenantId!,
+            momoNumber: ctrl.text,
+            network: network,
+          );
+      ref.invalidate(bookshopPayoutAccountProvider(_tenantId!));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Bookshop payout number saved'), backgroundColor: Colors.green),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not save: $e'), backgroundColor: Colors.red),
+        );
+      }
+    } finally {
+      ctrl.dispose();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -421,6 +553,10 @@ class _BookshopDashboardScreenState extends ConsumerState<BookshopDashboardScree
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                       _buildHeader(theme),
                       const SizedBox(height: 20),
+                      if (_tenantId != null) ...[
+                        _buildShopPayoutCard(theme),
+                        const SizedBox(height: 20),
+                      ],
                       _buildRangeBar(theme),
                       const SizedBox(height: 20),
                       _buildStatsGrid(theme),

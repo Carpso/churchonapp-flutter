@@ -150,7 +150,8 @@ class _MarketplaceScreenState extends ConsumerState<MarketplaceScreen> {
     final cartItems = ref.watch(cartProvider);
     final verifiedWriterIds =
         ref.watch(verifiedWriterIdsProvider).value ?? const <String>{};
-    final isVerifiedWriter = ref.watch(isVerifiedWriterProvider).value ?? false;
+    final verifiedSellerIds =
+        ref.watch(verifiedSellerIdsProvider).value ?? const <String>{};
 
     return Scaffold(
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
@@ -160,6 +161,12 @@ class _MarketplaceScreenState extends ConsumerState<MarketplaceScreen> {
           style: const TextStyle(fontWeight: FontWeight.bold),
         ),
         actions: [
+          if (ref.watch(authProvider).user != null)
+            IconButton(
+              icon: const Icon(LucideIcons.wallet),
+              tooltip: 'My sales',
+              onPressed: () => context.push('/vendor-dashboard'),
+            ),
           if (widget.initialCategory == 'bookshop')
             IconButton(
               icon: const Icon(LucideIcons.arrowLeftRight),
@@ -260,6 +267,7 @@ class _MarketplaceScreenState extends ConsumerState<MarketplaceScreen> {
                             return _buildMarketItem(
                               _products[index],
                               verifiedWriterIds,
+                              verifiedSellerIds,
                             );
                           },
                         ),
@@ -277,10 +285,9 @@ class _MarketplaceScreenState extends ConsumerState<MarketplaceScreen> {
                 status: AppStatus.warning);
             return;
           }
-          // Verified writers get a dedicated "Sell a Book" action pre-set to
-          // the BOOK category (physical book or digital/eBook).
-          final bookPreset =
-              _selectedCategory == 'book' || _selectedCategory == 'bookshop' || isVerifiedWriter;
+          // A book listing is a book because of its CATEGORY, never because the
+          // seller happens to be a verified writer.
+          final bookPreset = _selectedCategory == 'book' || _selectedCategory == 'bookshop';
           Navigator.push(
             context,
             MaterialPageRoute(
@@ -291,7 +298,7 @@ class _MarketplaceScreenState extends ConsumerState<MarketplaceScreen> {
          backgroundColor: Theme.of(context).primaryColor,
         icon: Icon(LucideIcons.plus, color: Theme.of(context).colorScheme.onPrimary),
         label: Text(
-          (_selectedCategory == 'bookshop' || isVerifiedWriter) ? "Sell a Book" : "List Item",
+          _selectedCategory == 'bookshop' ? "Sell a Book" : "List Item",
           style: TextStyle(color: Theme.of(context).colorScheme.onPrimary, fontWeight: FontWeight.bold),
         ),
       ),
@@ -424,9 +431,22 @@ class _MarketplaceScreenState extends ConsumerState<MarketplaceScreen> {
     );
   }
 
-  Widget _buildMarketItem(MarketProduct product, Set<String> verifiedWriterIds) {
-    final isVerifiedWriter =
-        product.vendorId != null && verifiedWriterIds.contains(product.vendorId);
+  Widget _buildMarketItem(
+    MarketProduct product,
+    Set<String> verifiedWriterIds,
+    Set<String> verifiedSellerIds,
+  ) {
+    // A WRITER badge only makes sense on something the writer wrote (a book),
+    // and only for a VERIFIED writer. Every other listing is badged by the
+    // seller's own verification - showing a writer badge there was the
+    // misplacement being fixed.
+    final isBookListing =
+        product.category == 'book' || product.category == 'bookshop';
+    final isVerifiedWriter = isBookListing &&
+        product.vendorId != null &&
+        verifiedWriterIds.contains(product.vendorId);
+    final isVerifiedSeller =
+        product.vendorId != null && verifiedSellerIds.contains(product.vendorId);
     return GestureDetector(
       onTap: () {
         Navigator.push(context, MaterialPageRoute(builder: (context) => ProductDetailsScreen(product: product)));
@@ -469,6 +489,22 @@ class _MarketplaceScreenState extends ConsumerState<MarketplaceScreen> {
                         Icon(LucideIcons.badgeCheck, color: Colors.white, size: 12),
                         SizedBox(width: 4),
                         Text("VERIFIED WRITER", style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
+                      ],
+                    ),
+                  ),
+                )
+              else if (isVerifiedSeller)
+                Positioned(
+                  top: 10,
+                  left: 10,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(color: const Color(0xFF4F46E5), borderRadius: BorderRadius.circular(8)),
+                    child: const Row(
+                      children: [
+                        Icon(LucideIcons.store, color: Colors.white, size: 12),
+                        SizedBox(width: 4),
+                        Text("VERIFIED SELLER", style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
                       ],
                     ),
                   ),

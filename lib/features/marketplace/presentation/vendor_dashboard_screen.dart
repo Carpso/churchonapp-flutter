@@ -7,14 +7,17 @@ import 'package:church_on_app/features/marketplace/presentation/post_product_scr
 import 'package:church_on_app/features/marketplace/data/marketplace_service.dart';
 import 'package:church_on_app/core/widgets/app_image.dart';
 import 'package:church_on_app/core/providers/auth_provider.dart';
-import 'package:church_on_app/features/admin/data/order_service.dart';
 import 'package:church_on_app/features/admin/data/writer_approval_service.dart';
+import 'package:church_on_app/features/bookshop/data/payout_account_service.dart';
 
 final vendorStatsProvider = FutureProvider<Map<String, dynamic>>((ref) async {
   final userId = ref.watch(authProvider).user?.id;
-  if (userId == null) return {'products': 0, 'active': 0, 'orders': 0, 'revenue': 0.0};
+  if (userId == null) {
+    return {'products': 0, 'active': 0, 'orders': 0, 'revenue': 0.0, 'paid': 0.0, 'commission': 0.0};
+  }
 
-  final products = await Supabase.instance.client
+  final client = Supabase.instance.client;
+  final products = await client
       .from('marketplace_items')
       .select('id, status')
       .eq('vendor_id', userId);
@@ -23,22 +26,55 @@ final vendorStatsProvider = FutureProvider<Map<String, dynamic>>((ref) async {
   final totalProducts = productList.length;
   final activeListings = productList.where((p) => p['status'] == 'active').length;
 
-  final orderItems = await Supabase.instance.client
-      .from('order_items')
-      .select('order_id, total_price')
-      .eq('vendor_id', userId);
+  // Money comes from the SERVER-SIDE ledger (`bookshop_sales`), never from the
+  // gross `order_items.total_price`. Order items ignore the platform's sales
+  // cut and the delivery fee, so the old figure was money the seller never
+  // received.
+  List<dynamic> sales = const [];
+  try {
+    sales = await client
+        .from('bookshop_sales')
+        .select('order_id, gross, commission, net, status')
+        .eq('owner_id', userId) as List;
+  } catch (e) {
+    debugPrint('[VendorDashboard] sales ledger unavailable: $e');
+  }
 
-  final itemsList = (orderItems as List);
-  final orderIds = itemsList.map((o) => o['order_id'] as String).toSet();
-  final totalOrders = orderIds.length;
-  final totalRevenue = itemsList.fold<double>(0, (sum, item) => sum + (item['total_price'] as num).toDouble());
+  double sum(Iterable<dynamic> rows, String key) => rows.fold<double>(
+      0, (acc, r) => acc + (((r as Map)[key] as num?)?.toDouble() ?? 0));
+
+  final orderIds = sales
+      .map((s) => (s as Map)['order_id']?.toString())
+      .whereType<String>()
+      .toSet();
+  final paidSales = sales.where((s) => (s as Map)['status'] == 'paid');
 
   return {
     'products': totalProducts,
     'active': activeListings,
-    'orders': totalOrders,
-    'revenue': totalRevenue,
+    'orders': orderIds.length,
+    'revenue': sum(sales, 'net'),
+    'paid': sum(paidSales, 'net'),
+    'commission': sum(sales, 'commission'),
   };
+});
+
+/// The seller's own settlement rows (the ledger the payout engine pays from).
+final vendorSalesProvider = FutureProvider<List<Map<String, dynamic>>>((ref) async {
+  final userId = ref.watch(authProvider).user?.id;
+  if (userId == null) return [];
+  try {
+    final data = await Supabase.instance.client
+        .from('bookshop_sales')
+        .select('id, order_id, gross, commission, net, status, created_at')
+        .eq('owner_id', userId)
+        .order('created_at', ascending: false)
+        .limit(20);
+    return (data as List).cast<Map<String, dynamic>>();
+  } catch (e) {
+    debugPrint('[VendorDashboard] sales list failed: $e');
+    return [];
+  }
 });
 
 final vendorProductsProvider = FutureProvider<List<Map<String, dynamic>>>((ref) async {
@@ -54,37 +90,6 @@ final vendorProductsProvider = FutureProvider<List<Map<String, dynamic>>>((ref) 
       .eq('vendor_id', userId)
       .order('created_at', ascending: false);
   return (data as List).cast<Map<String, dynamic>>();
-});
-
-final vendorRecentOrdersProvider = FutureProvider<List<Map<String, dynamic>>>((ref) async {
-  final userId = ref.watch(authProvider).user?.id;
-  if (userId == null) return [];
-
-  final orderItemsData = await Supabase.instance.client
-      .from('order_items')
-      .select('order_id, total_price, item_name, item_id, unit_price, quantity')
-      .eq('vendor_id', userId);
-
-  if ((orderItemsData as List).isEmpty) return [];
-
-  final orderIds = orderItemsData.map((o) => o['order_id'] as String).toSet().toList();
-  if (orderIds.isEmpty) return [];
-
-  final ordersData = await Supabase.instance.client
-      .from('orders')
-      .select('id, user_id, tenant_id, status, total_amount, delivery_fee, platform_fee, payment_reference, payment_status, shipping_address, contact_phone, notes, created_at')
-      .filter('id', 'in', '(${orderIds.join(",")})')
-      .order('created_at', ascending: false)
-      .limit(10);
-
-  return (ordersData as List).map((o) {
-    final order = Order.fromMap(o);
-    final items = orderItemsData
-        .where((oi) => oi['order_id'] == o['id'])
-        .map((oi) => OrderItem.fromMap(oi))
-        .toList();
-    return {'order': order, 'items': items};
-  }).toList();
 });
 
 class VendorDashboardScreen extends ConsumerStatefulWidget {
@@ -144,25 +149,22 @@ class _VendorDashboardScreenState extends ConsumerState<VendorDashboardScreen> {
   Widget build(BuildContext context) {
     final statsAsync = ref.watch(vendorStatsProvider);
     final productsAsync = ref.watch(vendorProductsProvider);
-    final ordersAsync = ref.watch(vendorRecentOrdersProvider);
+    final ordersAsync = ref.watch(vendorSalesProvider);
     final isVerifiedWriter = ref.watch(isVerifiedWriterProvider).value ?? false;
+    final myId = ref.watch(authProvider).user?.id;
+    final verifiedSellerIds =
+        ref.watch(verifiedSellerIdsProvider).value ?? const <String>{};
+    final isVerifiedSeller = myId != null && verifiedSellerIds.contains(myId);
+    final payoutAsync = ref.watch(myPayoutAccountProvider);
     final theme = Theme.of(context);
 
     return Scaffold(
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       appBar: AppBar(
-        title: const Text("Vendor Dashboard", style: TextStyle(fontWeight: FontWeight.bold)),
+        title: const Text("Seller Dashboard", style: TextStyle(fontWeight: FontWeight.bold)),
         backgroundColor: Theme.of(context).scaffoldBackgroundColor,
         elevation: 0,
         actions: [
-          if (isVerifiedWriter)
-            IconButton(
-              tooltip: "Sell a Book",
-              icon: const Icon(LucideIcons.bookOpen),
-              onPressed: () {
-                Navigator.push(context, MaterialPageRoute(builder: (_) => const PostProductScreen(initialCategory: 'book')));
-              },
-            ),
           IconButton(
             icon: const Icon(LucideIcons.plus),
             onPressed: () {
@@ -175,22 +177,26 @@ class _VendorDashboardScreenState extends ConsumerState<VendorDashboardScreen> {
         onRefresh: () async {
           ref.invalidate(vendorStatsProvider);
           ref.invalidate(vendorProductsProvider);
-          ref.invalidate(vendorRecentOrdersProvider);
+          ref.invalidate(vendorSalesProvider);
+          ref.invalidate(myPayoutAccountProvider);
+          ref.invalidate(verifiedSellerIdsProvider);
         },
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(20),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              _buildSellerIdentity(isVerifiedSeller, isVerifiedWriter, payoutAsync),
+              const SizedBox(height: 20),
               statsAsync.when(
                 data: (stats) => _buildStatsGrid(stats),
                 loading: () => const Center(child: CircularProgressIndicator()),
-                error: (e, _) => _buildStatsGrid({'products': 0, 'active': 0, 'orders': 0, 'revenue': 0.0}),
+                error: (e, _) => _buildStatsGrid({'products': 0, 'active': 0, 'orders': 0, 'revenue': 0.0, 'commission': 0.0, 'paid': 0.0}),
               ),
               const SizedBox(height: 30),
               Text("Quick Actions", style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: theme.colorScheme.onSurface)),
               const SizedBox(height: 15),
-              _buildQuickActions(isVerifiedWriter),
+              _buildQuickActions(),
               const SizedBox(height: 30),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -214,14 +220,14 @@ class _VendorDashboardScreenState extends ConsumerState<VendorDashboardScreen> {
                 error: (e, _) => const Text("Error loading products"),
               ),
               const SizedBox(height: 30),
-              Text("Recent Orders", style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: theme.colorScheme.onSurface)),
+              Text("Recent Sales", style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: theme.colorScheme.onSurface)),
               const SizedBox(height: 15),
               ordersAsync.when(
-                data: (orders) => orders.isEmpty
+                data: (sales) => sales.isEmpty
                     ? _buildEmptyOrders()
-                    : Column(children: orders.take(5).map((o) => _buildOrderCard(o)).toList()),
+                    : Column(children: sales.take(8).map((s) => _buildSaleCard(s)).toList()),
                 loading: () => const Center(child: CircularProgressIndicator()),
-                error: (e, _) => const Text("Error loading orders"),
+                error: (e, _) => const Text("Error loading sales"),
               ),
             ],
           ),
@@ -240,8 +246,8 @@ class _VendorDashboardScreenState extends ConsumerState<VendorDashboardScreen> {
       children: [
         _buildStatCard("Total Products", "${stats['products']}", LucideIcons.package, Theme.of(context).primaryColor),
         _buildStatCard("Active Listings", "${stats['active']}", LucideIcons.checkCircle, Colors.green),
-        _buildStatCard("Total Orders", "${stats['orders']}", LucideIcons.shoppingCart, Colors.orange),
-        _buildStatCard("Total Revenue", "K ${(stats['revenue'] as num).toStringAsFixed(0)}", LucideIcons.coins, Colors.amber),
+        _buildStatCard("Sales", "${stats['orders']}", LucideIcons.shoppingCart, Colors.orange),
+        _buildStatCard("Net Earned", "K ${((stats['revenue'] as num?) ?? 0).toStringAsFixed(0)}", LucideIcons.coins, Colors.amber),
       ],
     );
   }
@@ -267,15 +273,107 @@ class _VendorDashboardScreenState extends ConsumerState<VendorDashboardScreen> {
     );
   }
 
-  Widget _buildQuickActions(bool isVerifiedWriter) {
+  /// Who the seller is and where their money goes. Verification is a server
+  /// fact (`verified_seller_ids()` / approved writer application), never a role
+  /// name, and the payout number is the seller's OWN.
+  Widget _buildSellerIdentity(
+    bool isVerifiedSeller,
+    bool isVerifiedWriter,
+    AsyncValue<PayoutAccount> payoutAsync,
+  ) {
+    final payout = payoutAsync.value;
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.05), blurRadius: 10)],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                isVerifiedSeller ? LucideIcons.badgeCheck : LucideIcons.store,
+                size: 18,
+                color: isVerifiedSeller ? Colors.indigo : Colors.grey,
+              ),
+              const SizedBox(width: 8),
+              Text(
+                isVerifiedSeller ? "VERIFIED SELLER" : "SELLER",
+                style: TextStyle(
+                  fontWeight: FontWeight.w900,
+                  fontSize: 12,
+                  letterSpacing: 0.6,
+                  color: isVerifiedSeller ? Colors.indigo : Colors.grey.shade700,
+                ),
+              ),
+              if (isVerifiedWriter) ...[
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF7C3AED).withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Text("WRITER",
+                      style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF7C3AED))),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 12),
+          InkWell(
+            onTap: () => context.push('/account-settings'),
+            borderRadius: BorderRadius.circular(12),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: Colors.grey.shade100,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Row(
+                children: [
+                  const Icon(LucideIcons.smartphone, size: 16),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text("Payout Mobile Money",
+                            style: TextStyle(fontSize: 11, color: Colors.grey, fontWeight: FontWeight.bold)),
+                        Text(
+                          payout?.isConfigured == true ? payout!.display : 'Not set - tap to add',
+                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Icon(LucideIcons.chevronRight, size: 16),
+                ],
+              ),
+            ),
+          ),
+          if (!isVerifiedSeller) ...[
+            const SizedBox(height: 10),
+            Text(
+              "Seller verification comes from your verified identity (KYC) or a verified bookshop.",
+              style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildQuickActions() {
     return Row(
       children: [
-        if (isVerifiedWriter) ...[
-          Expanded(child: _buildActionButton(LucideIcons.bookOpen, "Sell a Book", () {
-            Navigator.push(context, MaterialPageRoute(builder: (_) => const PostProductScreen(initialCategory: 'book')));
-          })),
-          const SizedBox(width: 10),
-        ],
+        Expanded(child: _buildActionButton(LucideIcons.bookOpen, "Sell a Book", () {
+          Navigator.push(context, MaterialPageRoute(builder: (_) => const PostProductScreen(initialCategory: 'book')));
+        })),
+        const SizedBox(width: 10),
         Expanded(child: _buildActionButton(LucideIcons.plus, "Add Product", () {
           Navigator.push(context, MaterialPageRoute(builder: (_) => const PostProductScreen()));
         })),
@@ -285,8 +383,9 @@ class _VendorDashboardScreenState extends ConsumerState<VendorDashboardScreen> {
         })),
         const SizedBox(width: 10),
         // Vendors have no separate shop record — their public shop identity is
-        // their profile (name/avatar shown as vendor_name on their listings).
-        Expanded(child: _buildActionButton(LucideIcons.store, "Edit Shop", () {
+        // their profile (name/avatar shown as vendor_name on their listings),
+        // and Account Settings holds their payout number.
+        Expanded(child: _buildActionButton(LucideIcons.store, "Shop Settings", () {
           context.push('/account-settings');
         })),
       ],
@@ -399,14 +498,19 @@ class _VendorDashboardScreenState extends ConsumerState<VendorDashboardScreen> {
     );
   }
 
-  Widget _buildOrderCard(Map<String, dynamic> orderData) {
-    final order = orderData['order'] as Order;
-    final items = orderData['items'] as List<OrderItem>;
-    final statusColor = order.status == 'delivered'
+  Widget _buildSaleCard(Map<String, dynamic> sale) {
+    final status = (sale['status'] ?? 'pending').toString();
+    final statusColor = status == 'paid'
         ? Colors.green
-        : order.status == 'cancelled'
+        : status == 'failed'
             ? Colors.red
-            : Colors.orange;
+            : status == 'no_recipient'
+                ? Colors.orange
+                : Colors.blueGrey;
+    final net = (sale['net'] as num?)?.toDouble() ?? 0;
+    final commission = (sale['commission'] as num?)?.toDouble() ?? 0;
+    final orderId = (sale['order_id'] ?? '').toString();
+    final shortId = orderId.length >= 8 ? orderId.substring(0, 8).toUpperCase() : orderId;
 
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
@@ -432,12 +536,13 @@ class _VendorDashboardScreenState extends ConsumerState<VendorDashboardScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  "Order #${order.id.substring(0, 8).toUpperCase()}",
+                  "Order #$shortId",
                   style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  "${items.length} item(s) \u00b7 K ${order.totalAmount.toStringAsFixed(0)}",
+                  "You earned K ${net.toStringAsFixed(2)}"
+                  "${commission > 0 ? ' \u00b7 platform fee K ${commission.toStringAsFixed(2)}' : ''}",
                   style: TextStyle(color: Colors.grey, fontSize: 12),
                 ),
               ],
@@ -450,7 +555,7 @@ class _VendorDashboardScreenState extends ConsumerState<VendorDashboardScreen> {
               borderRadius: BorderRadius.circular(10),
             ),
             child: Text(
-              order.status.toUpperCase(),
+              status.replaceAll('_', ' ').toUpperCase(),
               style: TextStyle(color: statusColor, fontSize: 11, fontWeight: FontWeight.bold),
             ),
           ),
