@@ -6,6 +6,7 @@ import 'package:google_sign_in/google_sign_in.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../config/env.dart';
 import '../services/fresh_auth_header.dart';
+import '../services/device_info_service.dart';
 import '../services/tenant_service.dart';
 
 /// Roles that must enroll MFA before using the app.
@@ -287,8 +288,8 @@ class AuthNotifier extends Notifier<AuthState> {
           await _client.from('login_history').insert({
             'user_id': uid,
             'status': 'success',
-            'device_info': 'Flutter App',
-            'user_agent': 'ChurchOnApp/Flutter',
+            'device_info': await DeviceInfoService.describe(),
+            'user_agent': await DeviceInfoService.userAgent(),
           });
         }
       } catch (logErr) {
@@ -419,8 +420,8 @@ class AuthNotifier extends Notifier<AuthState> {
           await _client.from('login_history').insert({
             'user_id': uid,
             'status': 'success',
-            'device_info': 'Flutter App (Google)',
-            'user_agent': 'ChurchOnApp/Flutter',
+            'device_info': await DeviceInfoService.describe(),
+            'user_agent': '${await DeviceInfoService.userAgent()} · Google sign-in',
           });
         }
       } catch (logErr) {

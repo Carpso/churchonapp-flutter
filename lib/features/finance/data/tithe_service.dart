@@ -89,7 +89,11 @@ class TitheService {
       }
 
       if (card == null) {
-        throw StateError('Could not issue your tithe card. Please retry.');
+        // Never fall through to a silent `null` - the screen renders that as
+        // "Tithe Card Not Ready" with no reason and no way forward.
+        throw StateError(
+            'Could not issue your tithe card (no card row and provisioning '
+            'was refused). Please retry, or contact your church admin.');
       }
 
       final records = await _client
@@ -185,7 +189,10 @@ class TitheService {
     required String? memberId,
     Map<String, dynamic>? profile,
   }) async {
-    if (memberId == null || memberId.isEmpty) return null;
+    if (memberId == null || memberId.isEmpty) {
+      throw StateError(
+          'Your member code could not be resolved, so a tithe card cannot be issued. Please retry.');
+    }
     final name = (profile?['full_name']?.toString().trim().isNotEmpty ?? false)
         ? profile!['full_name'].toString().trim()
         : (_client.auth.currentUser?.userMetadata?['full_name']?.toString() ??
@@ -208,6 +215,7 @@ class TitheService {
       'updated_at': DateTime.now().toIso8601String(),
     };
 
+    Object? insertError;
     try {
       final created = await _client
           .from('tithe_cards')
@@ -217,6 +225,7 @@ class TitheService {
       if (created != null) return Map<String, dynamic>.from(created as Map);
     } catch (e) {
       // Race/unique-conflict safe: fetch the row if another path created it.
+      insertError = e;
       debugPrint('TitheService: provision insert failed, refetching: $e');
     }
 
@@ -226,7 +235,10 @@ class TitheService {
         .eq('tenant_id', tenantId)
         .eq('user_id', userId)
         .maybeSingle();
-    return existing == null ? null : Map<String, dynamic>.from(existing as Map);
+    if (existing != null) return Map<String, dynamic>.from(existing as Map);
+
+    // Surface WHY instead of returning null (the screen showed "Not Ready").
+    throw StateError('Could not create your tithe card: $insertError');
   }
 
   Future<List<TitheRecord>> getTitheHistory(String userId, {int limit = 20}) async {

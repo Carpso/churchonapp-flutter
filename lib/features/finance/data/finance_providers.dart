@@ -26,7 +26,11 @@ final currentTitheCardProvider = FutureProvider.autoDispose<TitheCard?>((ref) as
   final tenant = ref.watch(currentTenantProvider);
   if (tenant == null) return null;
   final user = Supabase.instance.client.auth.currentUser;
-  if (user == null) return null;
+  if (user == null) {
+    // Returning null rendered as "Tithe Card Not Ready" - indistinguishable
+    // from a missing card. An expired session is a different problem.
+    throw StateError('Your session has expired. Please sign in again to see your tithe card.');
+  }
   final service = ref.watch(titheServiceProvider);
   return service.getTitheCard(tenant.id, user.id);
 });

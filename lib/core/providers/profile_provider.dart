@@ -96,8 +96,14 @@ class UserProfile {
     );
   }
 
-  bool get isSuperadmin => role == 'superadmin';
-  bool get isEmployee => role == 'coa_employee' || role == 'superadmin';
+  // `super_admin` and `employee` are the LEGACY spellings of superadmin and
+  // coa_employee (renamed in 20260848). The server's is_platform_staff() still
+  // accepts them, so the client must too - otherwise a legacy COA account is
+  // treated as a plain member and every staff action (e.g. deleting a social
+  // post) disappears from the UI while the database would allow it.
+  bool get isSuperadmin => role == 'superadmin' || role == 'super_admin';
+  bool get isEmployee =>
+      role == 'coa_employee' || role == 'employee' || isSuperadmin;
   bool get isBishopOrHigher =>
       role == 'bishop' ||
       role == 'apostle' ||
@@ -427,7 +433,9 @@ class ProfileNotifier extends Notifier<AsyncValue<UserProfile?>> {
         // must NEVER be overridden or demoted by tenant-scoped role_assignments.
         final isPlatformRole =
             profileData['role'] == 'superadmin' ||
-            profileData['role'] == 'coa_employee';
+            profileData['role'] == 'super_admin' ||
+            profileData['role'] == 'coa_employee' ||
+            profileData['role'] == 'employee';
         if (!isPlatformRole &&
             effectiveTenantId != null &&
             effectiveTenantId.isNotEmpty &&

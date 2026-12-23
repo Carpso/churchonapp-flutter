@@ -16,6 +16,7 @@ import 'package:church_on_app/features/bible/presentation/deep_study_suite_scree
 import 'package:church_on_app/core/widgets/kael_explain_sheet.dart';
 import 'package:church_on_app/core/providers/tab_selection_provider.dart';
 import 'package:church_on_app/core/providers/profile_provider.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:church_on_app/features/media/presentation/transcript_status_chip.dart';
 import 'package:church_on_app/features/modules/live_streaming/data/service_recording_upload.dart';
 
@@ -759,6 +760,47 @@ class _SermonLibraryScreenState extends ConsumerState<SermonLibraryScreen>
     );
   }
 
+  /// COA removal of a sermon. The row is moved to the server recycle bin
+  /// (`coa_bin_row`) instead of being destroyed, so it can be restored.
+  Future<void> _binSermon(Sermon sermon) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Remove this sermon?'),
+        content: Text('"${sermon.title}" will be moved to the Recycle Bin, where the COA team can restore it.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('CANCEL')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('REMOVE', style: TextStyle(color: Colors.red)),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      final res = await Supabase.instance.client.rpc('coa_bin_row', params: {
+        'p_table': 'sermons',
+        'p_id': sermon.id,
+        'p_reason': 'Removed by COA from the Sermons tab',
+      });
+      final map = res is Map ? Map<String, dynamic>.from(res) : <String, dynamic>{};
+      if (map['ok'] != true) {
+        throw Exception((map['reason'] ?? 'failed').toString().replaceAll('_', ' '));
+      }
+      await _loadSermons();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Moved to the Recycle Bin'), backgroundColor: Colors.green),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not remove: $e'), backgroundColor: Colors.red),
+      );
+    }
+  }
+
   Widget _buildSermonCard(Sermon sermon) {
     final theme = Theme.of(context);
     final muted = theme.colorScheme.onSurfaceVariant;
@@ -825,6 +867,25 @@ class _SermonLibraryScreenState extends ConsumerState<SermonLibraryScreen>
                             color: AppConstants.sunflowerYellow,
                             filled: true,
                             dense: true,
+                          ),
+                        ),
+                      // COA moderation: never a hard delete - the row goes to
+                      // the server recycle bin where it can be restored.
+                      if (ref.watch(profileProvider).value?.isEmployee == true)
+                        Positioned(
+                          top: 10,
+                          right: 10,
+                          child: Material(
+                            color: Colors.black45,
+                            shape: const CircleBorder(),
+                            child: InkWell(
+                              customBorder: const CircleBorder(),
+                              onTap: () => _binSermon(sermon),
+                              child: const Padding(
+                                padding: EdgeInsets.all(8),
+                                child: Icon(LucideIcons.trash2, color: Colors.white, size: 16),
+                              ),
+                            ),
                           ),
                         ),
                       Positioned(

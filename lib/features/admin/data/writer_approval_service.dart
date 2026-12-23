@@ -1,4 +1,5 @@
 import 'package:church_on_app/core/services/supabase_service.dart';
+import 'package:church_on_app/features/events/data/event_service.dart' show AuthRequiredException;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 class WriterApplication {
@@ -81,9 +82,10 @@ class WriterApprovalService {
     String? phone,
     String? reason,
     String? writingSamplesUrl,
+    int? termsVersion,
   }) async {
     final user = _supabase.client.auth.currentUser;
-    if (user == null) throw Exception("Not authenticated");
+    if (user == null) throw AuthRequiredException('Sign in to apply');
     final userId = user.id;
     await _supabase.client.from('writer_applications').insert({
       'user_id': userId,
@@ -92,6 +94,9 @@ class WriterApprovalService {
       'phone': phone,
       'reason': reason,
       'writing_samples_url': writingSamplesUrl,
+      // Which version of the terms the applicant actually agreed to.
+      'terms_version': termsVersion,
+      'terms_accepted_at': DateTime.now().toUtc().toIso8601String(),
     });
   }
 
@@ -139,13 +144,15 @@ final pendingWriterApplicationsProvider = FutureProvider<List<WriterApplication>
 /// `writer_applications.status = 'approved'`. Reuses the existing writer
 /// approval flow — no separate verification mechanism.
 final isVerifiedWriterProvider = FutureProvider<bool>((ref) async {
+  // ONE request: derive from the application provider instead of fetching the
+  // same row again (two independent fetches flashed different states).
   try {
-    final app = await ref.read(writerApprovalServiceProvider).getMyApplication();
+    final app = await ref.watch(myWriterApplicationProvider.future);
     return app?.status == 'approved';
   } catch (_) {
     return false;
   }
-});
+}, retry: (_, __) => null);
 
 /// The signed-in user's own writer application (null when they never applied).
 /// Lets the UI hide "Apply as Writer" while one is pending instead of inviting

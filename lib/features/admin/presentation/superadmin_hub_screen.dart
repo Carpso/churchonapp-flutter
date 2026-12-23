@@ -69,6 +69,9 @@ import 'platform_analytics_screen.dart';
 import 'expansion_leads_screen.dart';
 import 'webview_analytics_screen.dart';
 import 'bookshop_verification_screen.dart';
+import 'recycle_bin_screen.dart';
+import 'seller_approval_screen.dart';
+import 'application_terms_admin_screen.dart';
 import 'turnover_tax_ledger_screen.dart';
 import '../../../features/modules/bible_quiz/presentation/quiz_event_host_screen.dart';
 import '../../../features/modules/bible_quiz/presentation/quiz_tournament_admin_screen.dart';
@@ -1155,6 +1158,15 @@ class _SuperadminHubScreenState extends ConsumerState<SuperadminHubScreen> {
             }),
             _buildGlobalAction(LucideIcons.badgeCheck, "Bookshop Verification", "Verify a bookshop (drives the seller badge)", Colors.blue, () {
               Navigator.push(context, MaterialPageRoute(builder: (_) => const BookshopVerificationScreen()));
+            }),
+            _buildGlobalAction(LucideIcons.archive, "Recycle Bin", "Restore or permanently delete removed content", Colors.brown, () {
+              Navigator.push(context, MaterialPageRoute(builder: (_) => const RecycleBinScreen()));
+            }),
+            _buildGlobalAction(LucideIcons.store, "Seller Verification", "Review seller applications & grant the verified badge", Colors.indigo, () {
+              Navigator.push(context, MaterialPageRoute(builder: (_) => const SellerApprovalScreen()));
+            }),
+            _buildGlobalAction(LucideIcons.scrollText, "Application Terms", "Edit the terms writers, sellers & drivers accept", Colors.deepOrange, () {
+              Navigator.push(context, MaterialPageRoute(builder: (_) => const ApplicationTermsAdminScreen()));
             }),
             _buildGlobalAction(LucideIcons.receipt, "Turnover Tax Ledger", "ZRA turnover tax tracking", Colors.brown, () {
               Navigator.push(context, MaterialPageRoute(builder: (_) => const TurnoverTaxLedgerScreen()));

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:church_on_app/features/admin/data/writer_approval_service.dart';
+import 'package:church_on_app/features/admin/presentation/widgets/terms_acceptance.dart';
 
 class WriterApplicationScreen extends ConsumerStatefulWidget {
   const WriterApplicationScreen({super.key});
@@ -19,6 +20,7 @@ class _WriterApplicationScreenState extends ConsumerState<WriterApplicationScree
   final _samplesC = TextEditingController();
   bool _isSubmitting = false;
   bool _agreedToTerms = false;
+  int? _termsVersion;
 
   @override
   void dispose() {
@@ -167,20 +169,14 @@ class _WriterApplicationScreenState extends ConsumerState<WriterApplicationScree
             const SizedBox(height: 24),
             Container(height: 1, color: Colors.grey.shade200),
             const SizedBox(height: 24),
-            Row(
-              children: [
-                Checkbox(
-                  value: _agreedToTerms,
-                  onChanged: (v) => setState(() => _agreedToTerms = v ?? false),
-                  activeColor: theme.primaryColor,
-                ),
-                Expanded(
-                  child: Text(
-                    'I confirm that the information provided is accurate and I agree to the writer guidelines.',
-                    style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
-                  ),
-                ),
-              ],
+            TermsAcceptance(
+              termsKey: 'writer',
+              accepted: _agreedToTerms,
+              activeColor: theme.primaryColor,
+              onChanged: (accepted, version) => setState(() {
+                _agreedToTerms = accepted;
+                _termsVersion = version;
+              }),
             ),
             const SizedBox(height: 20),
             SizedBox(
@@ -239,6 +235,7 @@ class _WriterApplicationScreenState extends ConsumerState<WriterApplicationScree
         phone: _phoneC.text.trim(),
         reason: _reasonC.text.trim(),
         writingSamplesUrl: _samplesC.text.trim(),
+        termsVersion: _termsVersion,
       );
       ref.invalidate(_myWriterApplicationProvider);
       if (mounted) {

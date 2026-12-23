@@ -178,6 +178,10 @@ import 'package:church_on_app/features/admin/presentation/feature_toggles_screen
 import 'package:church_on_app/features/admin/presentation/platform_analytics_screen.dart';
 import 'package:church_on_app/features/admin/presentation/webview_analytics_screen.dart';
 import 'package:church_on_app/features/admin/presentation/bookshop_verification_screen.dart';
+import 'package:church_on_app/features/admin/presentation/recycle_bin_screen.dart';
+import 'package:church_on_app/features/admin/presentation/seller_approval_screen.dart';
+import 'package:church_on_app/features/admin/presentation/application_terms_admin_screen.dart';
+import 'package:church_on_app/features/marketplace/presentation/seller_application_screen.dart';
 import 'package:church_on_app/features/admin/presentation/product_analytics_screen.dart';
 import 'package:church_on_app/features/admin/presentation/ai_health_screen.dart';
 import 'package:church_on_app/features/admin/presentation/tenant_owners_screen.dart';
@@ -849,6 +853,17 @@ final routerProvider = Provider<GoRouter>((ref) {
 
         // Bookshop verification console (COA team only; the RPC re-checks).
         if (route == '/bookshop-verification') {
+          return user.isEmployee;
+        }
+
+        // Recycle bin: COA-only (the table's SELECT policy is staff-only too).
+        if (route == '/recycle-bin') {
+          return user.isEmployee;
+        }
+
+        // Seller verification review + the editable application terms: COA only
+        // (the RPCs re-check server-side).
+        if (route == '/seller-approval' || route == '/application-terms') {
           return user.isEmployee;
         }
 
@@ -2220,6 +2235,22 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/bookshop-verification',
         builder: (context, state) => const BookshopVerificationScreen(),
+      ),
+      GoRoute(
+        path: '/recycle-bin',
+        builder: (context, state) => const RecycleBinScreen(),
+      ),
+      GoRoute(
+        path: '/seller-approval',
+        builder: (context, state) => const SellerApprovalScreen(),
+      ),
+      GoRoute(
+        path: '/application-terms',
+        builder: (context, state) => const ApplicationTermsAdminScreen(),
+      ),
+      GoRoute(
+        path: '/apply-seller',
+        builder: (context, state) => const SellerApplicationScreen(),
       ),
       GoRoute(
         path: '/product-analytics',

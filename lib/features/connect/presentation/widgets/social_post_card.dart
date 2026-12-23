@@ -263,11 +263,7 @@ class _SocialPostCardState extends ConsumerState<SocialPostCard> with SingleTick
     // COA team (superadmin / coa_employee) moderates EVERYONE's posts —
     // including other tenants'. RLS enforces it server-side
     // (`20261287_staff_moderate_social_posts`); the menu mirrors it here.
-    final viewerRole = ref.watch(profileProvider).value?.role ?? '';
-    final isStaff = viewerRole == 'superadmin' ||
-        viewerRole == 'super_admin' ||
-        viewerRole == 'coa_employee' ||
-        viewerRole == 'employee';
+    final isStaff = ref.watch(profileProvider).value?.isEmployee ?? false;
     final canDelete = isOwner || isStaff;
     final theme = Theme.of(context);
     return Container(

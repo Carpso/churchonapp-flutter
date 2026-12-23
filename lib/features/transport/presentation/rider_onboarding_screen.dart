@@ -8,6 +8,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:church_on_app/core/providers/auth_provider.dart';
 import 'package:church_on_app/core/providers/profile_provider.dart';
 import 'package:church_on_app/features/give/presentation/widgets/momo_phone_input_widget.dart';
+import 'package:church_on_app/features/admin/presentation/widgets/terms_acceptance.dart';
 
 class RiderOnboardingScreen extends ConsumerStatefulWidget {
   const RiderOnboardingScreen({super.key});
@@ -46,6 +47,8 @@ class _RiderOnboardingScreenState extends ConsumerState<RiderOnboardingScreen> {
   /// otherwise the same person could file several and be reviewed twice.
   String? _existingStatus;
   bool _isSubmitting = false;
+  bool _acceptedTerms = false;
+  int? _termsVersion;
 
   /// The fleet role this application is for. Motorbikes and bicycles are the
   /// `rider` fleet, cars and vans are `driver` - the approval screen honours
@@ -165,6 +168,15 @@ class _RiderOnboardingScreenState extends ConsumerState<RiderOnboardingScreen> {
       );
       return;
     }
+    if (!_acceptedTerms) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please accept the driver/rider terms before submitting.'),
+          backgroundColor: Colors.orange,
+        ),
+      );
+      return;
+    }
     setState(() => _isSubmitting = true);
     try {
       final client = Supabase.instance.client;
@@ -273,6 +285,8 @@ class _RiderOnboardingScreenState extends ConsumerState<RiderOnboardingScreen> {
         'payout_number': _payoutNumber,
         // The approval screen grants THIS role (motorbike/bicycle = rider).
         'requested_role': _requestedRole,
+        'terms_version': _termsVersion,
+        'terms_accepted_at': DateTime.now().toUtc().toIso8601String(),
         'status': 'pending',
       });
 
@@ -841,6 +855,15 @@ decoration: BoxDecoration(
               _buildReviewRow("Vehicle", _vehicleType.toUpperCase()),
               _buildReviewRow("Plate", _licensePlate.isEmpty ? "ABC 123" : _licensePlate),
               _buildReviewRow("Payout", _payoutNumber.isEmpty ? "Not set" : '$_payoutNumber (${_payoutOperator.toUpperCase()})'),
+              const SizedBox(height: 12),
+              TermsAcceptance(
+                termsKey: 'driver',
+                accepted: _acceptedTerms,
+                onChanged: (accepted, version) => setState(() {
+                  _acceptedTerms = accepted;
+                  _termsVersion = version;
+                }),
+              ),
             ],
           ),
         )

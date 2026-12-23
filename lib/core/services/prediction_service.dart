@@ -267,12 +267,18 @@ final predictionServiceProvider = Provider<PredictionService>((ref) {
 });
 
 final spiritualPredictionProvider = FutureProvider.autoDispose<SpiritualPrediction>((ref) async {
-  final profileAsync = ref.watch(profileProvider);
-  final user = profileAsync.value;
-  final userId = user?.id ?? Supabase.instance.client.auth.currentUser?.id ?? '';
+  // Watch ONLY the user id: watching the whole profile AsyncValue re-ran this
+  // on every profile emission (and while loading), which showed up as a card
+  // that never stopped refreshing.
+  final userId = ref.watch(profileProvider.select((p) => p.value?.id)) ??
+      Supabase.instance.client.auth.currentUser?.id ??
+      '';
   final service = ref.watch(predictionServiceProvider);
   return service.calculatePrediction(userId);
-});
+  // Riverpod 3 retries a failed provider up to 10x with backoff by default.
+  // A failing query (RLS, a drifted column) therefore looked like an endless
+  // refresh loop. Fail once and let the card show its error state.
+}, retry: (_, __) => null);
 
 class SpiritualPredictorCard extends ConsumerWidget {
   const SpiritualPredictorCard({super.key});
@@ -282,6 +288,7 @@ class SpiritualPredictorCard extends ConsumerWidget {
     final predictionAsync = ref.watch(spiritualPredictionProvider);
 
     return predictionAsync.when(
+      skipLoadingOnRefresh: true,
       data: (pred) => Container(
         decoration: BoxDecoration(
           gradient: const LinearGradient(

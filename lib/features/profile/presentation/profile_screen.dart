@@ -449,6 +449,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> with AutomaticKee
         ],
         if (profile.role == 'bookshop_owner')
           _buildPremiumItem(context, LucideIcons.store, "Set Up Bookshop", onTap: () => context.push('/bookshop-onboarding')),
+        _buildPremiumItem(context, LucideIcons.store, "Apply as Seller", trailing: "VERIFY", onTap: () => context.push('/apply-seller')),
         _buildPremiumItem(context, LucideIcons.calendar, "Yearly Program Planner", onTap: () => context.push('/year-planner')),
         _buildPremiumItem(context, LucideIcons.plusCircle, "Register Your Church", onTap: () => context.push('/register-church')),
       ],
@@ -1141,6 +1142,7 @@ class _GrowthIndexChart extends ConsumerWidget {
     final predictionAsync = ref.watch(spiritualPredictionProvider);
 
     return predictionAsync.when(
+      skipLoadingOnRefresh: true,
       data: (prediction) {
         final series = prediction.weeklyEngagement;
         final hasData = series.any((v) => v > 0);
@@ -1209,8 +1211,10 @@ class _GrowthIndexChart extends ConsumerWidget {
                 ),
               ),
             ),
-            duration: const Duration(milliseconds: 600),
-            curve: Curves.easeOutCubic,
+            // No implicit animation: fl_chart restarts it on EVERY rebuild (a
+            // new LineChartData instance each build), which read as the card
+            // flickering/refreshing in a loop.
+            duration: Duration.zero,
           ),
         );
       },

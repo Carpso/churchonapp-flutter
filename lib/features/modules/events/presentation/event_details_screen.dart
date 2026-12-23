@@ -20,6 +20,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/timezone.dart' as tz;
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:church_on_app/features/events/data/event_ticketing_service.dart';
+import 'package:church_on_app/features/events/data/event_stream_service.dart';
 import 'package:church_on_app/features/modules/events/presentation/buy_ticket_screen.dart';
 import 'package:church_on_app/features/modules/events/presentation/ticket_tier_manager_screen.dart';
 import 'event_host_dashboard.dart';
@@ -198,6 +199,9 @@ class _EventDetailsScreenState extends ConsumerState<EventDetailsScreen> {
                         );
                       },
                     ),
+
+                    // 1b. Live stream for this event (ticketed or open).
+                    _buildLiveStreamSection(event),
 
                     // 2. Shared Event Resources (Materials & Booklet Program)
                     FutureBuilder<List<Map<String, dynamic>>>(
@@ -447,6 +451,238 @@ class _EventDetailsScreenState extends ConsumerState<EventDetailsScreen> {
         ),
       ),
     );
+  }
+
+  /// Live stream attached to this event.
+  ///
+  /// Ticketing and streaming used to be disconnected: an event could sell
+  /// tickets while the stream had no event, and a ticketed stream had no way to
+  /// be watched from the event page. This is the bridge - the host links a
+  /// stream, viewers are checked by `stream_watch_access` (ticket / member /
+  /// public) and sent to the player.
+  Widget _buildLiveStreamSection(Map<String, dynamic> event) {
+    final eventId = event['id']?.toString() ?? '';
+    if (eventId.isEmpty) return const SizedBox.shrink();
+    final link = ref.watch(eventStreamLinkProvider(eventId)).value;
+    // Deliberately NOT profileProvider: reading the auth/profile providers
+    // instantiates AuthNotifier (and its timer) on a screen that otherwise
+    // needs no session, and the server already enforces who may link a stream
+    // (`set_stream_event` checks authorship + platform staff).
+    final signedIn = Supabase.instance.client.auth.currentUser != null;
+    final theme = Theme.of(context);
+
+    if (link == null) {
+      if (!signedIn) return const SizedBox.shrink();
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 20),
+        child: Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: theme.colorScheme.surface,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: Colors.grey.withValues(alpha: 0.2)),
+          ),
+          child: Row(
+            children: [
+              Icon(LucideIcons.radio, size: 18, color: theme.colorScheme.onSurfaceVariant),
+              const SizedBox(width: 10),
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('LIVE STREAM', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, letterSpacing: 1)),
+                    Text('No stream linked to this event yet', style: TextStyle(fontSize: 11, color: Colors.grey)),
+                  ],
+                ),
+              ),
+              TextButton(
+                onPressed: () => _pickStreamForEvent(eventId, event),
+                child: const Text('LINK'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final access = ref.watch(eventWatchAccessProvider(link.id)).value;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 20),
+      child: Container(
+        padding: const EdgeInsets.all(18),
+        decoration: BoxDecoration(
+          color: theme.colorScheme.surface,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: theme.primaryColor.withValues(alpha: 0.35)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(link.isLive ? LucideIcons.radio : LucideIcons.video,
+                    size: 18, color: link.isLive ? Colors.red : theme.primaryColor),
+                const SizedBox(width: 8),
+                const Text('LIVE STREAM',
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, letterSpacing: 1)),
+                const Spacer(),
+                if (link.isTicketed)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                        color: Colors.amber.withValues(alpha: 0.2),
+                        borderRadius: BorderRadius.circular(8)),
+                    child: const Text('TICKETED',
+                        style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold)),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(link.title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+            Text(
+              link.isLive ? 'Live now' : link.status.toUpperCase(),
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.bold,
+                color: link.isLive ? Colors.red : Colors.grey,
+              ),
+            ),
+            const SizedBox(height: 12),
+            if (access == null)
+              const LinearProgressIndicator(minHeight: 2)
+            else if (access.allowed)
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  onPressed: () => context.push('/live-player?id=${link.id}'),
+                  icon: const Icon(LucideIcons.play, size: 16),
+                  label: const Text('WATCH LIVE'),
+                ),
+              )
+            else ...[
+              Text(access.message, style: const TextStyle(fontSize: 12, color: Colors.grey)),
+              const SizedBox(height: 8),
+              if (access.reason == 'ticket_required')
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: () => context.push('/events/$eventId/tickets'),
+                    icon: const Icon(LucideIcons.ticket, size: 16),
+                    label: const Text('GET A TICKET'),
+                  ),
+                )
+              else if (access.reason == 'not_authenticated')
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: () => context.push('/login?redirect=/events'),
+                    icon: const Icon(LucideIcons.logIn, size: 16),
+                    label: const Text('SIGN IN'),
+                  ),
+                ),
+            ],
+            if (signedIn) ...[
+              const Divider(height: 24),
+              Row(
+                children: [
+                  TextButton(
+                    onPressed: () => _setStreamTicketed(eventId, link),
+                    child: Text(link.isTicketed ? 'MAKE OPEN' : 'REQUIRE TICKET',
+                        style: const TextStyle(fontSize: 11)),
+                  ),
+                  const Spacer(),
+                  TextButton(
+                    onPressed: () => _unlinkStream(eventId, link.id),
+                    child: const Text('UNLINK',
+                        style: TextStyle(fontSize: 11, color: Colors.red)),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _pickStreamForEvent(String eventId, Map<String, dynamic> event) async {
+    final streams = await ref.read(myStreamsProvider.future);
+    if (!mounted) return;
+    if (streams.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('You have no live stream yet. Start one from Live Streaming first.')));
+      return;
+    }
+    final price = (event['price'] as num?)?.toDouble() ?? 0;
+    final selected = await showModalBottomSheet<EventStreamLink>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            const Padding(
+              padding: EdgeInsets.all(16),
+              child: Text('LINK A LIVE STREAM',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+            ),
+            ...streams.map((s) => ListTile(
+                  leading: Icon(s.isLive ? LucideIcons.radio : LucideIcons.video,
+                      color: s.isLive ? Colors.red : null),
+                  title: Text(s.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  subtitle: Text('${s.status.toUpperCase()}${s.eventId != null ? ' · linked to another event' : ''}',
+                      style: const TextStyle(fontSize: 11)),
+                  onTap: () => Navigator.pop(ctx, s),
+                )),
+          ],
+        ),
+      ),
+    );
+    if (selected == null || !mounted) return;
+    await _linkStream(eventId, selected.id, ticketed: price > 0);
+  }
+
+  Future<void> _linkStream(String eventId, String streamId, {required bool ticketed}) async {
+    try {
+      await ref.read(eventStreamServiceProvider).link(
+            streamId: streamId,
+            eventId: eventId,
+            ticketed: ticketed,
+          );
+      ref.invalidate(eventStreamLinkProvider(eventId));
+      ref.invalidate(eventWatchAccessProvider(streamId));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Live stream linked'), backgroundColor: Colors.green));
+      }
+    } catch (e) {
+      if (!mounted) return;
+      final msg = e.toString();
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(msg.contains('ticketing_requires_plan')
+            ? 'Ticketed streaming needs the Gold plan or higher.'
+            : 'Could not link the stream: $msg'),
+        backgroundColor: Colors.red,
+      ));
+    }
+  }
+
+  Future<void> _setStreamTicketed(String eventId, EventStreamLink link) =>
+      _linkStream(eventId, link.id, ticketed: !link.isTicketed);
+
+  Future<void> _unlinkStream(String eventId, String streamId) async {
+    try {
+      await ref.read(eventStreamServiceProvider).link(streamId: streamId);
+      ref.invalidate(eventStreamLinkProvider(eventId));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Live stream unlinked')));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Could not unlink: $e'), backgroundColor: Colors.red));
+      }
+    }
   }
 
   Widget _buildReminderButton(BuildContext context) {
