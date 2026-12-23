@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased - 2026-12-23 (ride-to-church preset, ticketing exercised end to end)
+
+- **Ride to church**: a `To my church` chip on the ride request screen sets the destination to the tenant's registered pin (and reverse-geocodes it into the drop-off address), so a member no longer has to find their church on the map to book a ride to it. It says so plainly when the church has no coordinates.
+- **Ticketing verified with real data** (`supabase/tests/event_ticketing_test.sql`, rolled back): 12 assertions covering inventory, reserve anchored on a confirmed `coa_payments` row, oversell rejection (`sold_out`), QR validation (checks in, second scan is idempotent), transfer (retires the original and issues a NEW valid ticket to the recipient), refund (ticket refunded + refund row), and the waitlist.
+- **Verified**: `flutter analyze lib` clean, 26 transport tests pass.
+
 ## Unreleased - 2026-12-23 (map driver aids, tithe card, pastor messaging, dashboards, member IDs)
 
 **Maps**

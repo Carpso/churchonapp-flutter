@@ -10,6 +10,7 @@ import 'dart:async';
 import 'package:universal_io/io.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:church_on_app/core/providers/profile_provider.dart';
+import 'package:church_on_app/core/services/tenant_service.dart';
 import 'package:church_on_app/core/services/r2_service.dart';
 import 'package:church_on_app/core/theme/app_theme.dart';
 import 'package:church_on_app/features/finance/presentation/lipila_payment_gateway.dart';
@@ -74,6 +75,35 @@ class _RideRequestScreenState extends ConsumerState<RideRequestScreen> {
       _detectCurrentLocation();
       _resumeActiveRequest();
     });
+  }
+
+  /// One tap: destination = my church (the tenant's registered map pin), so a
+  /// member does not have to find the church on the map to book a ride to it.
+  Future<void> _useMyChurchAsDestination() async {
+    final tenant = ref.read(currentTenantProvider);
+    final lat = tenant?.latitude;
+    final lng = tenant?.longitude;
+    if (tenant == null || lat == null || lng == null) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('Your church has no location on the map yet.')));
+      }
+      return;
+    }
+    final point = LatLng(lat, lng);
+    final token = ++_pinResolveToken; // cancel any stale reverse-geocode
+    setState(() {
+      _destLatLng = point;
+      _dropoffController.text = tenant.name;
+    });
+    try {
+      final street = await _resolvePlaceName(point);
+      if (mounted && token == _pinResolveToken && street.isNotEmpty) {
+        setState(() => _dropoffController.text = '${tenant.name} · $street');
+      }
+    } catch (e) {
+      debugPrint('Could not resolve the church address: $e');
+    }
   }
 
   Future<void> _resumeActiveRequest() async {
@@ -538,8 +568,18 @@ class _RideRequestScreenState extends ConsumerState<RideRequestScreen> {
                         child: SingleChildScrollView(
                           child: Column(
                             children: [
-                              PickupDropoffInputs(
-                                pickupController: _pickupController,
+                              Align(
+                                alignment: Alignment.centerLeft,
+                                child: ActionChip(
+                                  avatar: const Icon(LucideIcons.church,
+                                      size: 14),
+                                  label: const Text('To my church',
+                                      style: TextStyle(fontSize: 11)),
+                                  onPressed: _useMyChurchAsDestination,
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              PickupDropoffInputs(                                pickupController: _pickupController,
                                 dropoffController: _dropoffController,
                                 itemDescController: _itemDescController,
                                 selectedCategory: pricing.selectedCategory,
