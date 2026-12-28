@@ -38,6 +38,7 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
   /// ONLY (never in the list). Tapping one toasts "not registered yet".
   List<Map<String, dynamic>> _osmChurches = [];
   bool _loading = true;
+  bool _showList = true;
   Position? _currentPosition;
   String _currentCountry = "Zambia";
   /// Max distance (km) for the "nearby" list filter when location is known.
@@ -108,9 +109,29 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
     }
   }
 
-  /// Full refresh: re-fetch tenants/nearby using the current (already-granted)
-  /// location. Does NOT re-show the location disclosure prompt.
+  /// Full refresh: re-fetch tenants/nearby using the device's current location
+  /// (not a stale/saved position). Does NOT re-show the location disclosure
+  /// prompt.
   Future<void> _refreshAll() async {
+    try {
+      final position = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.medium,
+          timeLimit: Duration(seconds: 10),
+        ),
+      );
+      if (mounted) {
+        setState(() {
+          _currentPosition = position;
+          _currentCountry = detectCountryFromCoordinates(
+            position.latitude,
+            position.longitude,
+          );
+        });
+      }
+    } catch (e) {
+      debugPrint('Refresh location failed (non-fatal): $e');
+    }
     await _fetchTenants();
     if (_currentPosition != null) {
       await _fetchNearbyChurches();
@@ -628,9 +649,27 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
 
   Widget _buildTenantList(bool isSuperadmin) {
     final theme = Theme.of(context);
+    if (!_showList) {
+      return Positioned(
+        left: 20,
+        right: 20,
+        bottom: 24,
+        child: SafeArea(
+          top: false,
+          child: Center(
+            child: FilledButton.icon(
+              onPressed: () => setState(() => _showList = true),
+              icon: const Icon(Icons.list_alt),
+              label: const Text('Show church / bookshop list'),
+            ),
+          ),
+        ),
+      );
+    }
     return Align(
       alignment: Alignment.bottomCenter,
-      child: Container(
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
         height: 380,
         decoration: BoxDecoration(
           color: theme.colorScheme.surface,
@@ -644,14 +683,29 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
         ),
         child: Column(
           children: [
-            Container(
-              margin: const EdgeInsets.symmetric(vertical: 15),
-              width: 50,
-              height: 5,
-              decoration: BoxDecoration(
-                color: theme.colorScheme.onSurface.withValues(alpha: 0.2),
-                borderRadius: BorderRadius.circular(10),
-              ),
+            Row(
+              children: [
+                const SizedBox(width: 48),
+                Expanded(
+                  child: Center(
+                    child: Container(
+                      margin: const EdgeInsets.symmetric(vertical: 15),
+                      width: 50,
+                      height: 5,
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.onSurface.withValues(alpha: 0.2),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Hide list to view map',
+                  onPressed: () => setState(() => _showList = false),
+                  icon: const Icon(Icons.map_outlined),
+                ),
+                const SizedBox(width: 8),
+              ],
             ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 25, vertical: 10),
@@ -1012,23 +1066,19 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
                         height: 50,
                         fit: BoxFit.cover,
                         errorWidget: (context, url) {
-                          return Icon(
-                            isBookshop ? Icons.store : Icons.church,
-                            color: isRegistered
-                                ? theme.primaryColor
-                                : theme.colorScheme.onSurface.withValues(
-                                    alpha: 0.5,
-                                  ),
+                          return Image.asset(
+                            'assets/app_logo.png',
+                            width: 50,
+                            height: 50,
+                            fit: BoxFit.cover,
                           );
                         },
                       )
-                    : Icon(
-                        isBookshop ? Icons.store : Icons.church,
-                        color: isRegistered
-                            ? theme.primaryColor
-                            : theme.colorScheme.onSurface.withValues(
-                                alpha: 0.5,
-                              ),
+                    : Image.asset(
+                        'assets/app_logo.png',
+                        width: 50,
+                        height: 50,
+                        fit: BoxFit.cover,
                       ),
               ),
             ),

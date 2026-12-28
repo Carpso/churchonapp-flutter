@@ -2118,10 +2118,17 @@ class _AnimatedPinState extends State<_AnimatedPin> with SingleTickerProviderSta
   }
 
   Widget _fallbackIcon() {
-    return Container(
-      color: widget.color.withValues(alpha: 0.12),
-      child: Icon(widget.isBookshop ? LucideIcons.store : LucideIcons.church,
-          color: widget.color, size: 22),
+    // Default logo per entity type when no custom logo is set.
+    return Image.asset(
+      'assets/app_logo.png',
+      width: 40,
+      height: 40,
+      fit: BoxFit.cover,
+      errorBuilder: (_, __, ___) => Container(
+        color: widget.color.withValues(alpha: 0.12),
+        child: Icon(widget.isBookshop ? LucideIcons.store : LucideIcons.church,
+            color: widget.color, size: 22),
+      ),
     );
   }
 }
