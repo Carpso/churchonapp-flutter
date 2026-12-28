@@ -1053,7 +1053,7 @@ class _StreamAdminScreenState extends ConsumerState<StreamAdminScreen> {
           SizedBox(height: 8),
           Text(
             '• Use a stable WiFi connection for best quality\n'
-            '• 720p is recommended for most viewers\n'
+            '• 360p is the default (mobile-first); 480p for paid plans\n'
             '• Test your stream before going live\n'
             '• Keep the app open during the entire service\n'
             '• The app adapts quality to each viewer\'s speed',
@@ -1247,7 +1247,7 @@ class _StreamAdminScreenState extends ConsumerState<StreamAdminScreen> {
               child: const Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('Recommended for best (1080p) quality:',
+                  Text('Recommended for best quality (360p/480p mobile-first):',
                       style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
                   SizedBox(height: 4),
                   Text(

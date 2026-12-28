@@ -688,15 +688,14 @@ class _LiveStreamStudioScreenState extends ConsumerState<LiveStreamStudioScreen>
 
   /// Capture height for this broadcast.
   ///
-  /// 360p is the DEFAULT even on a paid plan (a 2-3 h service at 360p costs a
-  /// fraction of the data, battery and heat of 720p/1080p, on the uplink AND on
-  /// the local recording). HD is an explicit opt-in, and the plan's max quality
-  /// is the ceiling: Silver 360p, Gold 720p, Platinum 1080p.
+  /// 360p is the DEFAULT everywhere (mobile-first). Paid plans may opt into
+  /// 480p. 720p/1080p are reserved for future expansion and hidden for now.
+  /// Ceiling: Silver 360p, Gold 480p, Platinum 480p (for now).
   int get _captureHeight {
     if (!_hd) return _kDefaultQuality;
     final max = _entitlement?.maxQuality ?? _kDefaultQuality;
-    if (max >= 1080) return 1080;
-    if (max >= 720) return 720;
+    // Future: 720p/1080p (Platinum+). Hidden for now; cap at 480p.
+    if (max >= 480) return 480;
     return _kDefaultQuality;
   }
 
@@ -704,6 +703,7 @@ class _LiveStreamStudioScreenState extends ConsumerState<LiveStreamStudioScreen>
     final base = switch (_captureHeight) {
       1080 => <String, dynamic>{'width': 1920, 'height': 1080, 'frameRate': 30},
       720 => <String, dynamic>{'width': 1280, 'height': 720, 'frameRate': 24},
+      480 => <String, dynamic>{'width': 854, 'height': 480, 'frameRate': 24},
       _ => <String, dynamic>{'width': 640, 'height': 360, 'frameRate': 20},
     };
     final id = _selectedDeviceId;
@@ -2622,16 +2622,16 @@ class _LiveStreamStudioScreenState extends ConsumerState<LiveStreamStudioScreen>
     );
   }
 
-  /// Label for the HD chip: the plan's ceiling (Gold 720p, Platinum 1080p).
+  /// Label for the HD chip. 720p/1080p hidden for now (future Platinum+).
+  /// Currently paid plans are capped to 480p.
   String get _hdLabel {
     final max = _entitlement?.maxQuality ?? 360;
-    if (max >= 1080) return 'FHD 1080p';
-    if (max >= 720) return 'HD 720p';
-    return 'HD';
+    if (max >= 480) return 'HD 480p';
+    return 'HD 480p';
   }
 
-  /// One capture-quality pill. HD is locked (with a "(plan)" hint) for
-  /// churches not on a paid plan — 360p is everyone's default.
+  /// One capture-quality pill. HD is locked for non-paid plans.
+  /// 360p default everywhere; 480p available for paid plans now.
   Widget _qualityChip(
     BuildContext context, {
     required String label,

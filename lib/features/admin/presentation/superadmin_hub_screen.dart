@@ -431,7 +431,7 @@ class _SuperadminHubScreenState extends ConsumerState<SuperadminHubScreen> {
           'p_weekly_minutes': limits.liveStreamMinutesPerWeek,
           'p_max_viewers': 1000,
           'p_retention_days': 90,
-          'p_max_quality': 1080,
+          'p_max_quality': 480,
         });
       } catch (streamErr) {
         debugPrint('Streaming plan activation failed (non-fatal): $streamErr');
