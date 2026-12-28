@@ -260,7 +260,7 @@ class _SermonPlayerScreenState extends ConsumerState<SermonPlayerScreen> {
   Future<void> _bootstrapPlayer() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      _preferAudioOnly = prefs.getBool(_audioOnlyPrefKey) ?? false;
+      _preferAudioOnly = prefs.getBool('sermon_audio_only_pref_${widget.sermon.id}') ?? false;
     } catch (e) {
       debugPrint('Audio-only preference load failed (non-fatal): $e');
     }
@@ -338,7 +338,7 @@ class _SermonPlayerScreenState extends ConsumerState<SermonPlayerScreen> {
     _preferAudioOnly = !_preferAudioOnly;
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool(_audioOnlyPrefKey, _preferAudioOnly);
+      await prefs.setBool('sermon_audio_only_pref_${widget.sermon.id}', _preferAudioOnly);
     } catch (e) {
       debugPrint('Audio-only preference save failed (non-fatal): $e');
     }
@@ -366,13 +366,13 @@ class _SermonPlayerScreenState extends ConsumerState<SermonPlayerScreen> {
 
     // A playable VIDEO source is any non-empty URL that is not an audio file:
     // a YouTube link, a Cloudflare Stream HLS manifest, or an R2/direct MP4.
-    // When video_url is missing we fall back to the R2 master archive.
+    // When video_url is missing we fall back to the R2 master archive. A
+    // recording/stream is video-first - never demote it to audio just because
+    // an audio_url field is also present.
     String videoSource = '';
     if (videoUrl.isNotEmpty && !_looksLikeAudio(videoUrl)) {
       videoSource = videoUrl;
-    } else if (audioUrl.isEmpty &&
-        archiveUrl.isNotEmpty &&
-        !_looksLikeAudio(archiveUrl)) {
+    } else if (archiveUrl.isNotEmpty && !_looksLikeAudio(archiveUrl)) {
       videoSource = archiveUrl;
     }
     _hasVideoSource = videoSource.isNotEmpty;

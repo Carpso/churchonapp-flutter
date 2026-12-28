@@ -114,6 +114,42 @@ class _ChurchBrandingScreenState extends ConsumerState<ChurchBrandingScreen> {
                   ? () => _removeImage('logo')
                   : null,
             ),
+            const SizedBox(height: 28),
+            Text(
+              'CHURCH LOCATION / MAP PIN',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w900,
+                letterSpacing: 1.2,
+                color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: theme.colorScheme.outlineVariant.withValues(alpha: 0.5)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Pin: ${tenant?.latitude != null && tenant?.longitude != null ? '${tenant!.latitude!.toStringAsFixed(5)}, ${tenant.longitude!.toStringAsFixed(5)}' : 'not set'}',
+                    style: TextStyle(fontSize: 12, color: theme.colorScheme.onSurface.withValues(alpha: 0.6)),
+                  ),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: () => _editLocation(tenant),
+                      icon: const Icon(LucideIcons.mapPin),
+                      label: const Text('Edit location / pin'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ],
         ),
       ),
@@ -441,6 +477,73 @@ class _ChurchBrandingScreenState extends ConsumerState<ChurchBrandingScreen> {
           AppErrorView.friendlyMessage(e),
           status: AppStatus.error,
         );
+      }
+    }
+  }
+
+  Future<void> _editLocation(Tenant? tenant) async {
+    if (tenant == null) return;
+    final addressCtrl = TextEditingController();
+    final latCtrl = TextEditingController(text: tenant.latitude?.toString() ?? '');
+    final lngCtrl = TextEditingController(text: tenant.longitude?.toString() ?? '');
+    try {
+      final row = await Supabase.instance.client
+          .from('churches')
+          .select('address, location')
+          .eq('id', tenant.id)
+          .maybeSingle();
+      addressCtrl.text = (row?['address'] ?? row?['location'] ?? '').toString();
+    } catch (_) {}
+    if (!mounted) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Edit church location'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: addressCtrl,
+              decoration: const InputDecoration(labelText: 'Address / location name'),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: latCtrl,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
+              decoration: const InputDecoration(labelText: 'Latitude'),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: lngCtrl,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
+              decoration: const InputDecoration(labelText: 'Longitude'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final lat = double.tryParse(latCtrl.text.trim());
+    final lng = double.tryParse(lngCtrl.text.trim());
+    try {
+      await Supabase.instance.client.from('churches').update({
+        'address': addressCtrl.text.trim(),
+        'location': addressCtrl.text.trim(),
+        'latitude': lat,
+        'longitude': lng,
+        'updated_at': DateTime.now().toIso8601String(),
+      }).eq('id', tenant.id);
+      await ref.read(currentTenantProvider.notifier).reload();
+      if (mounted) {
+        showAppSnackBar(context, 'Location updated.', status: AppStatus.success);
+      }
+    } catch (e) {
+      if (mounted) {
+        showAppSnackBar(context, AppErrorView.friendlyMessage(e), status: AppStatus.error);
       }
     }
   }
