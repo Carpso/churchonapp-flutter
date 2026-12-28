@@ -10,6 +10,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:intl/intl.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:church_on_app/core/providers/profile_provider.dart';
+import 'package:church_on_app/core/services/tenant_service.dart';
 import 'package:church_on_app/core/widgets/shimmer_loader.dart';
 import 'package:church_on_app/core/widgets/app_error_view.dart';
 import 'package:church_on_app/core/widgets/premium_ui.dart';
@@ -496,6 +497,104 @@ class _BookshopDashboardScreenState extends ConsumerState<BookshopDashboardScree
     }
   }
 
+  Widget _buildLocationCard(ThemeData theme) {
+    final tenant = ref.watch(currentTenantProvider);
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: theme.colorScheme.outlineVariant.withValues(alpha: 0.5)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Pin: ${tenant?.latitude != null && tenant?.longitude != null ? '${tenant!.latitude!.toStringAsFixed(5)}, ${tenant.longitude!.toStringAsFixed(5)}' : 'not set'}',
+            style: TextStyle(fontSize: 12, color: theme.colorScheme.onSurface.withValues(alpha: 0.6)),
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: () => _editLocation(),
+              icon: const Icon(LucideIcons.mapPin),
+              label: const Text('Edit location / pin'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _editLocation() async {
+    final tenantId = _tenantId;
+    if (tenantId == null || tenantId.isEmpty) return;
+    final tenant = ref.read(currentTenantProvider);
+    final addressCtrl = TextEditingController();
+    final latCtrl = TextEditingController(text: tenant?.latitude?.toString() ?? '');
+    final lngCtrl = TextEditingController(text: tenant?.longitude?.toString() ?? '');
+    try {
+      final row = await Supabase.instance.client
+          .from('bookshops')
+          .select('address, location')
+          .eq('tenant_id', tenantId)
+          .maybeSingle();
+      addressCtrl.text = (row?['address'] ?? row?['location'] ?? '').toString();
+    } catch (_) {}
+    if (!mounted) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Edit bookshop location'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: addressCtrl,
+              decoration: const InputDecoration(labelText: 'Address / location name'),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: latCtrl,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
+              decoration: const InputDecoration(labelText: 'Latitude'),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: lngCtrl,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
+              decoration: const InputDecoration(labelText: 'Longitude'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final lat = double.tryParse(latCtrl.text.trim());
+    final lng = double.tryParse(lngCtrl.text.trim());
+    try {
+      await Supabase.instance.client.from('bookshops').update({
+        'address': addressCtrl.text.trim(),
+        'location': addressCtrl.text.trim(),
+        'latitude': lat,
+        'longitude': lng,
+        'updated_at': DateTime.now().toIso8601String(),
+      }).eq('tenant_id', tenantId);
+      await ref.read(currentTenantProvider.notifier).reload();
+      if (mounted) {
+        showAppSnackBar(context, 'Location updated.', status: AppStatus.success);
+      }
+    } catch (e) {
+      if (mounted) {
+        showAppSnackBar(context, AppErrorView.friendlyMessage(e), status: AppStatus.error);
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -552,6 +651,8 @@ class _BookshopDashboardScreenState extends ConsumerState<BookshopDashboardScree
                     padding: const EdgeInsets.all(20),
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                       _buildHeader(theme),
+                      const SizedBox(height: 20),
+                      _buildLocationCard(theme),
                       const SizedBox(height: 20),
                       if (_tenantId != null) ...[
                         _buildShopPayoutCard(theme),
