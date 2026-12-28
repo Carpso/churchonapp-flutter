@@ -1043,7 +1043,7 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
                         child: Text(
                           tenant['name'] ?? 'Unknown',
                           overflow: TextOverflow.ellipsis,
-                          maxLines: 2,
+                          maxLines: 3,
                           style: TextStyle(
                             fontWeight: FontWeight.bold,
                             fontSize: 14,
@@ -1058,18 +1058,24 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
                     ],
                   ),
                   const SizedBox(height: 3),
-                  Row(
+                  Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 6,
+                    runSpacing: 4,
                     children: [
-                      Text(
-                        isBookshop
-                            ? 'Bookshop'
-                            : (tenant['address'] ?? 'Zambia'),
-                        overflow: TextOverflow.ellipsis,
-                        maxLines: 1,
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: theme.colorScheme.onSurface.withValues(
-                            alpha: 0.5,
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 180),
+                        child: Text(
+                          isBookshop
+                              ? 'Bookshop'
+                              : (tenant['address'] ?? 'Zambia'),
+                          overflow: TextOverflow.ellipsis,
+                          maxLines: 1,
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: theme.colorScheme.onSurface.withValues(
+                              alpha: 0.5,
+                            ),
                           ),
                         ),
                       ),
@@ -1141,34 +1147,43 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
             ),
             if (isRegistered || isBookshop)
               Column(
+                mainAxisSize: MainAxisSize.min,
                 children: [
                   IconButton(
                     icon: Icon(Icons.directions, size: 20, color: theme.primaryColor),
                     tooltip: "Directions",
                     onPressed: () => _showDirections(tenant),
                   ),
-                  Icon(Icons.check_circle, size: 16, color: Colors.green),
+                  const Icon(Icons.check_circle, size: 16, color: Colors.green),
                 ],
               )
             else
-              GestureDetector(
-                onTap: () => _showRegisterSheet(tenant),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: Colors.amber.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: Colors.amber),
-                  ),
-                  child: Text(
-                    "Coming Soon — Tap to Register",
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: Colors.orange.shade800,
-                      fontWeight: FontWeight.bold,
+              Flexible(
+                flex: 0,
+                child: GestureDetector(
+                  onTap: () => _showRegisterSheet(tenant),
+                  child: Container(
+                    constraints: const BoxConstraints(maxWidth: 120),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.amber.withValues(alpha: 0.15),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: Colors.amber),
+                    ),
+                    child: Text(
+                      "Coming Soon\nTap to Register",
+                      textAlign: TextAlign.center,
+                      maxLines: 2,
+                      softWrap: true,
+                      style: TextStyle(
+                        fontSize: 10,
+                        height: 1.2,
+                        color: Colors.orange.shade800,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
                   ),
                 ),
@@ -1785,7 +1800,7 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
             previousType != null && previousType != tenantObj.type;
         if (redirect != null && redirect.isNotEmpty) {
           context.go(Uri.decodeComponent(redirect));
-        } else if (!typeChanged && Navigator.of(context).canPop()) {
+        } else if (!kIsWeb && !typeChanged && Navigator.of(context).canPop()) {
           // Same entity type: returning to the previous screen is seamless.
           Navigator.of(context).pop();
         } else {
