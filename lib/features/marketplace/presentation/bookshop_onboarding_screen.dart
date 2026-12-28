@@ -139,7 +139,7 @@ class _BookshopOnboardingScreenState extends ConsumerState<BookshopOnboardingScr
   }
 
   Future<void> _showSuccessDialog(String? inviteCode, String? tenantId) async {
-    final trialDays = widgetRemoteConfig(ref).getInt('subscription_trial_days', 30);
+    final trialDays = widgetRemoteConfig(ref).getInt('subscription_trial_days', 14);
     final inviteLink = inviteCode != null
         ? 'https://churchonapp.carpsosolutions.store/join?code=$inviteCode'
         : null;

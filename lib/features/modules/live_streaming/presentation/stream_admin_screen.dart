@@ -687,7 +687,7 @@ class _StreamAdminScreenState extends ConsumerState<StreamAdminScreen> {
           ),
           SizedBox(height: 8),
           Text(
-            'Your church is on a 30-day free trial with:',
+            'Your church is on a 14-day free trial with:',
             style: TextStyle(fontSize: 13),
           ),
           SizedBox(height: 4),

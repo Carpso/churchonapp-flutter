@@ -85,8 +85,8 @@ class RemoteConfig {
 
   // ── Domain helpers ───────────────────────────────────────────────────
 
-  /// Length of the free trial granted to a new church (30 days default).
-  int get trialDurationDays => getInt('subscription_trial_days', 30);
+  /// Length of the free trial granted to a new church (14 days / 2 weeks default).
+  int get trialDurationDays => getInt('subscription_trial_days', 14);
 
   /// Length of a paid subscription renewal (365 days default).
   int get renewalDurationDays => getInt('subscription_renewal_days', 365);

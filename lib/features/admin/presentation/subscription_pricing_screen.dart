@@ -71,7 +71,7 @@ class _SubscriptionPricingScreenState extends ConsumerState<SubscriptionPricingS
     {'key': 'quiz_lease_fee_usd', 'label': 'Quiz Lease Fee (USD)', 'default': '50'},
     {'key': 'quiz_lease_fee_cc', 'label': 'Quiz Engine Lease Fee (CC)', 'default': '1500'},
     {'key': 'quiz_pass_cc_per_zmw', 'label': 'Pass CC rate (CC per K1)', 'default': '1.0'},
-    {'key': 'subscription_trial_days', 'label': 'Trial Length (days)', 'default': '30'},
+    {'key': 'subscription_trial_days', 'label': 'Trial Length (days)', 'default': '14'},
     {'key': 'subscription_renewal_days', 'label': 'Paid Renewal Length (days)', 'default': '365'},
     {'key': 'platinum_promo_days', 'label': 'Free Platinum Promo (days)', 'default': '30'},
     {'key': 'subscription_manual_payment_days', 'label': 'Manual Subscribe Grant (days)', 'default': '30'},

@@ -861,7 +861,7 @@ class LandingScreen extends ConsumerWidget {
                       goldText,
                       "$onboardingText one-time setup",
                       [
-                        "30-day free trial",
+                        "14-day free trial",
                         "Gold $goldText • Platinum $platinumText",
                         "One-time $onboardingText onboarding fee after the trial",
                         "Digital Tithes & Offerings",

@@ -159,7 +159,7 @@ class Tenant {
 
   String? get announcement => settings?['announcement']?.toString();
 
-  /// Trial period starts when church is created (30 days).
+  /// Trial period starts when church is created (14 days / 2 weeks).
   bool get isInTrialPeriod {
     if (subscriptionEndsAt == null) return false;
     return DateTime.now().isBefore(subscriptionEndsAt!);
