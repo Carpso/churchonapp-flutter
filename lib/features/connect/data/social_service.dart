@@ -52,6 +52,9 @@ class SocialPost {
   /// When set, this post is a REPOST of another post (its id).
   final String? repostOf;
 
+  /// Optional text-post background preset key (e.g. "theme", "sunset").
+  final String? backgroundStyle;
+
   SocialPost({
     required this.id,
     required this.userId,
@@ -71,6 +74,7 @@ class SocialPost {
     this.viewsCount = 0,
     this.repostCount = 0,
     this.repostOf,
+    this.backgroundStyle,
   });
 
   factory SocialPost.fromMap(Map<String, dynamic> map) {
@@ -108,6 +112,7 @@ class SocialPost {
       viewsCount: (map['views_count'] as num?)?.toInt() ?? 0,
       repostCount: (map['repost_count'] as num?)?.toInt() ?? 0,
       repostOf: map['repost_of']?.toString(),
+      backgroundStyle: map['background_style']?.toString(),
     );
   }
 }
@@ -301,8 +306,9 @@ class SocialService {
     String? mediaUrl,
     List<String>? images,
     String? mediaType,
+    String? backgroundStyle,
   }) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) throw Exception("User not authenticated");
 
     final profile = await _client
@@ -311,18 +317,22 @@ class SocialService {
         .eq('id', user.id)
         .maybeSingle();
 
-    await _client.from('social_posts').insert({
+    final payload = <String, dynamic>{
       'user_id': user.id,
       'content': content,
       'media_url': mediaUrl,
       'images': images ?? [],
       'media_type': mediaType,
       'tenant_id': profile?['tenant_id'],
-    });
+    };
+    if (backgroundStyle != null && backgroundStyle.isNotEmpty) {
+      payload['background_style'] = backgroundStyle;
+    }
+    await _client.from('social_posts').insert(payload);
   }
 
   Future<bool> hasLiked(String postId) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return false;
     try {
       final res = await _client
@@ -338,7 +348,7 @@ class SocialService {
   }
 
   Future<bool> toggleLike(String postId) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return false;
 
     try {
@@ -385,7 +395,7 @@ class SocialService {
   }
 
   Future<bool> isSaved(String postId) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return false;
     try {
       final res = await _client
@@ -401,7 +411,7 @@ class SocialService {
   }
 
   Future<bool> toggleSave(String postId) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return false;
     try {
       final existing = await _client
@@ -459,7 +469,7 @@ class SocialService {
   }
 
   Future<void> addComment(String postId, String content) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return;
 
     await _client.from('social_comments').insert({
@@ -514,7 +524,7 @@ class SocialService {
   }
 
   Future<void> updatePost(String postId, {String? content}) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) throw Exception("Not authenticated");
     await _client
         .from('social_posts')
@@ -524,7 +534,7 @@ class SocialService {
   }
 
   Future<void> deletePost(String postId) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) throw Exception("Not authenticated");
     // Child cleanup is BEST-EFFORT: RLS lets a member delete only their own
     // likes/comments, and FK cascade removes the rest with the post. A staff
@@ -554,7 +564,7 @@ class SocialService {
   }
 
   bool isPostOwner(SocialPost post) {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     return user != null && user.id == post.userId;
   }
 
@@ -615,7 +625,7 @@ final socialPostsProvider = StreamProvider<List<SocialPost>>((ref) async* {
   final filter = ref.watch(socialFilterProvider);
   final client = Supabase.instance.client;
 
-  final userId = client.auth.currentUser?.id;
+  final userId = (client.auth.currentUser ?? client.auth.currentSession?.user)?.id;
   String? tenantId;
   if (filter == SocialFeedFilter.church || filter == SocialFeedFilter.friends) {
     if (userId != null) {

@@ -54,7 +54,7 @@ class _SocialPostCardState extends ConsumerState<SocialPostCard> with SingleTick
   /// Counts a view (server dedupes to one per user per post).
   Future<void> _recordView() async {
     // Views are recorded for signed-in members only (the RPC needs a session).
-    if (Supabase.instance.client.auth.currentUser == null) return;
+    if ((Supabase.instance.client.auth.currentUser ?? Supabase.instance.client.auth.currentSession?.user) == null) return;
     try {
       await Supabase.instance.client
           .rpc('record_post_view', params: {'p_post_id': widget.post.id});
@@ -468,13 +468,11 @@ class _SocialPostCardState extends ConsumerState<SocialPostCard> with SingleTick
                 if (widget.post.content != null && widget.post.content!.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 12),
-                    child: Text(
-                      widget.post.content!,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        fontSize: 14,
-                        height: 1.45,
-                        color: theme.colorScheme.onSurface,
-                      ),
+                    child: _PostTextBody(
+                      content: widget.post.content!,
+                      backgroundStyle: widget.post.backgroundStyle,
+                      hasMedia: widget.post.images.isNotEmpty ||
+                          (widget.post.mediaUrl != null && widget.post.mediaUrl!.isNotEmpty),
                     ),
                   ),
                 SocialPostActions(
@@ -878,6 +876,75 @@ class _SocialPostActionsState extends ConsumerState<SocialPostActions> {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _PostTextBody extends StatelessWidget {
+  const _PostTextBody({
+    required this.content,
+    this.backgroundStyle,
+    this.hasMedia = false,
+  });
+  final String content;
+  final String? backgroundStyle;
+  final bool hasMedia;
+
+  static const Map<String, List<Color>> _bgPresets = {
+    'sunrise': [Color(0xFFFFDA03), Color(0xFFFFA000)],
+    'ocean': [Color(0xFF0F766E), Color(0xFF38BDF8)],
+    'royal': [Color(0xFF312E81), Color(0xFF7C3AED)],
+    'rose': [Color(0xFFBE123C), Color(0xFFF97316)],
+    'forest': [Color(0xFF14532D), Color(0xFF22C55E)],
+    'night': [Color(0xFF0F172A), Color(0xFF334155)],
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final styleKey = (backgroundStyle ?? '').trim();
+    final useBg = !hasMedia && styleKey.isNotEmpty;
+    if (!useBg) {
+      return Text(
+        content,
+        style: theme.textTheme.bodyMedium?.copyWith(
+          fontSize: 14,
+          height: 1.45,
+          color: theme.colorScheme.onSurface,
+        ),
+      );
+    }
+
+    List<Color> colors;
+    if (styleKey == 'theme') {
+      colors = [theme.colorScheme.primary, theme.colorScheme.secondary];
+    } else {
+      colors = _bgPresets[styleKey] ?? const [Color(0xFF0F172A), Color(0xFF334155)];
+    }
+
+    return Container(
+      width: double.infinity,
+      constraints: const BoxConstraints(minHeight: 180),
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 28),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: colors,
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      alignment: Alignment.center,
+      child: Text(
+        content,
+        textAlign: TextAlign.center,
+        style: theme.textTheme.titleMedium?.copyWith(
+          fontSize: 22,
+          height: 1.35,
+          color: Colors.white,
+          fontWeight: FontWeight.w800,
+        ),
+      ),
     );
   }
 }

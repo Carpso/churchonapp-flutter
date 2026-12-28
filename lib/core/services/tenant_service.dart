@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -296,10 +298,15 @@ class TenantService {
 
         if (type == 'bookshop') {
           try {
-            final shop = await _client
+            var shop = await _client
                 .from('bookshops')
                 .select()
                 .eq('tenant_id', id)
+                .maybeSingle();
+            shop ??= await _client
+                .from('bookshops')
+                .select()
+                .eq('id', id)
                 .maybeSingle();
             if (shop != null) {
               return Tenant.fromMap({
@@ -313,9 +320,17 @@ class TenantService {
           } catch (e) {
             debugPrint('Error loading bookshop branding: $e');
           }
+          // Preserve bookshop type even if the detail row is missing.
+          return Tenant.fromMap({
+            ...tenantData,
+            'id': id,
+            'tenant_id': id,
+            'slug': id,
+            'type': 'bookshop',
+          });
         }
 
-        return Tenant.fromMap({...tenantData, 'id': id, 'slug': id});
+        return Tenant.fromMap({...tenantData, 'id': id, 'slug': id, 'type': type});
       }
 
       // Repair old installations that persisted bookshops.id instead of the
@@ -608,46 +623,43 @@ class CurrentTenantNotifier extends Notifier<Tenant?> {
       await prefs.setString('selected_tenant_id', tenant.id);
       await prefs.setString('selected_tenant_name', tenant.name);
       await prefs.setString('selected_tenant_type', tenant.type);
-      final user = Supabase.instance.client.auth.currentUser;
-      if (user != null && tenant.id.isNotEmpty) {
-        try {
-          // ONE server-side switch: `set_active_tenant` moves the profile to
-          // this tenancy AND re-scopes the role to it (a pastor of church A is
-          // a plain member in church B unless assigned there). Writing
-          // `tenant_id` directly left church A's role in place.
-          final isUuid = RegExp(
-            r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
-          ).hasMatch(tenant.id);
-          if (isUuid) {
-            // Bounded: a slow/unreachable RPC must never freeze the selection
-            // screen. The choice is already stored locally, and the profile
-            // sync can finish on a later call.
-            final res = await Supabase.instance.client
-                .rpc('set_active_tenant', params: {'p_tenant_id': tenant.id})
-                .timeout(const Duration(seconds: 10));
-            debugPrint('[Tenant] active tenant switched: $res');
-          } else {
-            // Legacy non-UUID tenant ids (seed data): role scoping is not
-            // enforced for them, keep the old behaviour.
-            await Supabase.instance.client
-                .from('profiles')
-                .update({'tenant_id': tenant.id})
-                .eq('id', user.id);
-          }
-        } catch (e) {
-          debugPrint('Error updating profile tenant_id on setTenant: $e');
-        }
-      }
     } else {
       await prefs.remove('selected_tenant_id');
       await prefs.remove('selected_tenant_type');
+      await prefs.remove('selected_tenant_name');
     }
-    // Publish state LAST, after prefs + the profiles write. Anything watching
-    // currentTenantProvider (ProfileNotifier's fetch, the router) then reads a
-    // DB row that already matches this tenant — a racing profile fetch can no
-    // longer see the old tenant and "correct" the selection backwards, which
-    // used to oscillate church <-> bookshop forever.
+    // Publish the local choice immediately so the UI/router can move without
+    // waiting on the network. The explicit-switch window
+    // (isExplicitSwitchFresh) prevents a racing profile refetch from
+    // "correcting" this back to the old DB tenant while the server sync runs.
     state = tenant;
+
+    // Best-effort server sync (never block selection/navigation on it).
+    if (tenant != null) {
+      final user = Supabase.instance.client.auth.currentUser;
+      if (user != null && tenant.id.isNotEmpty) {
+        unawaited(Future<void>(() async {
+          try {
+            final isUuid = RegExp(
+              r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+            ).hasMatch(tenant.id);
+            if (isUuid) {
+              final res = await Supabase.instance.client
+                  .rpc('set_active_tenant', params: {'p_tenant_id': tenant.id})
+                  .timeout(const Duration(seconds: 10));
+              debugPrint('[Tenant] active tenant switched: $res');
+            } else {
+              await Supabase.instance.client
+                  .from('profiles')
+                  .update({'tenant_id': tenant.id})
+                  .eq('id', user.id);
+            }
+          } catch (e) {
+            debugPrint('Error updating profile tenant_id on setTenant: $e');
+          }
+        }));
+      }
+    }
   }
 }
 

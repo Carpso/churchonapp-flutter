@@ -500,7 +500,9 @@ $migrations = @(
   "20261334_trial_period_14_days.sql",
   "20261335_coa_channel_toggles.sql",
   "20261336_bill_payments.sql",
-  "20261337_payout_fees_and_bank_details.sql"
+  "20261337_payout_fees_and_bank_details.sql",
+  "20261338_bank_account_approval_audit.sql",
+  "20261339_social_post_background_style.sql"
 )
 
 

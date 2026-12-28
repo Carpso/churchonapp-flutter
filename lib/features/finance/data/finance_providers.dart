@@ -11,7 +11,8 @@ final titheServiceProvider = Provider<TitheService>((ref) {
 });
 
 final titheCardProvider = FutureProvider.autoDispose.family<TitheCard?, String>((ref, tenantId) async {
-  final user = Supabase.instance.client.auth.currentUser;
+  final client = Supabase.instance.client;
+  final user = client.auth.currentUser ?? client.auth.currentSession?.user;
   if (user == null) return null;
   final service = ref.watch(titheServiceProvider);
   return service.getTitheCard(tenantId, user.id);
@@ -25,7 +26,8 @@ final titheHistoryProvider = FutureProvider.autoDispose.family<List<TitheRecord>
 final currentTitheCardProvider = FutureProvider.autoDispose<TitheCard?>((ref) async {
   final tenant = ref.watch(currentTenantProvider);
   if (tenant == null) return null;
-  final user = Supabase.instance.client.auth.currentUser;
+  final client = Supabase.instance.client;
+  final user = client.auth.currentUser ?? client.auth.currentSession?.user;
   if (user == null) {
     // Returning null rendered as "Tithe Card Not Ready" - indistinguishable
     // from a missing card. An expired session is a different problem.

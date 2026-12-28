@@ -55,6 +55,7 @@ class _CreateSocialPostScreenState extends ConsumerState<CreateSocialPostScreen>
   List<_PickedImage> _selectedImages = [];
   _ComposerMedia? _media;
   String _postType = "Social"; // Social, Testimony, Prayer
+  String _backgroundStyle = 'theme';
 
   void _setMedia(_ComposerMedia media) {
     setState(() {
@@ -244,12 +245,14 @@ class _CreateSocialPostScreenState extends ConsumerState<CreateSocialPostScreen>
       final mediaUrl = singleMediaUrl ??
           (uploadedUrls.isNotEmpty ? uploadedUrls.first : null);
       if (_postType == "Social") {
+        final hasMedia = mediaUrl != null || uploadedUrls.isNotEmpty;
         await ref.read(socialServiceProvider).createPost(
           content: _controller.text,
           mediaUrl: mediaUrl,
           images: uploadedUrls,
           mediaType: singleMediaType ??
               (uploadedUrls.isNotEmpty ? 'image' : 'text'),
+          backgroundStyle: hasMedia ? null : _backgroundStyle,
         );
         ref.invalidate(socialPostsProvider);
       } else if (_postType == "Testimony") {
@@ -328,6 +331,38 @@ class _CreateSocialPostScreenState extends ConsumerState<CreateSocialPostScreen>
         _controller.text = text;
         setState(() {});
       },
+    );
+  }
+
+  static const Map<String, List<Color>> _bgPresets = {
+    'theme': [],
+    'sunrise': [Color(0xFFFFDA03), Color(0xFFFFA000)],
+    'ocean': [Color(0xFF0F766E), Color(0xFF38BDF8)],
+    'royal': [Color(0xFF312E81), Color(0xFF7C3AED)],
+    'rose': [Color(0xFFBE123C), Color(0xFFF97316)],
+    'forest': [Color(0xFF14532D), Color(0xFF22C55E)],
+    'night': [Color(0xFF0F172A), Color(0xFF334155)],
+  };
+
+  BoxDecoration? _composerBg(ThemeData theme) {
+    final hasMedia = _selectedImages.isNotEmpty || _media != null;
+    if (_postType != 'Social' || hasMedia) return null;
+    final key = _backgroundStyle;
+    if (key == 'theme') {
+      return BoxDecoration(
+        gradient: LinearGradient(
+          colors: [theme.colorScheme.primary, theme.colorScheme.secondary],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(16),
+      );
+    }
+    final colors = _bgPresets[key];
+    if (colors == null || colors.isEmpty) return null;
+    return BoxDecoration(
+      gradient: LinearGradient(colors: colors, begin: Alignment.topLeft, end: Alignment.bottomRight),
+      borderRadius: BorderRadius.circular(16),
     );
   }
 
@@ -560,14 +595,61 @@ class _CreateSocialPostScreenState extends ConsumerState<CreateSocialPostScreen>
                   ],
                 ),
               ),
+            if (_postType == 'Social' && _selectedImages.isEmpty && _media == null) ...[
+              SizedBox(
+                height: 44,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  children: [
+                    for (final entry in _bgPresets.entries)
+                      GestureDetector(
+                        onTap: () => setState(() => _backgroundStyle = entry.key),
+                        child: Container(
+                          width: 36,
+                          height: 36,
+                          margin: const EdgeInsets.only(right: 10),
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            gradient: entry.key == 'theme'
+                                ? LinearGradient(colors: [Theme.of(context).colorScheme.primary, Theme.of(context).colorScheme.secondary])
+                                : (entry.value.isEmpty ? null : LinearGradient(colors: entry.value)),
+                            color: entry.value.isEmpty && entry.key != 'theme' ? Colors.grey.shade300 : null,
+                            border: Border.all(
+                              color: _backgroundStyle == entry.key ? Colors.black : Colors.transparent,
+                              width: 2,
+                            ),
+                          ),
+                          child: entry.key == 'theme'
+                              ? const Icon(Icons.auto_awesome, size: 16, color: Colors.white)
+                              : null,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 8),
+            ],
             Expanded(
-              child: TextField(
-                controller: _controller,
-                maxLines: null,
-                style: const TextStyle(fontSize: 18),
-                decoration: InputDecoration(
-                  hintText: _hintText,
-                  border: InputBorder.none,
+              child: Container(
+                width: double.infinity,
+                padding: _composerBg(Theme.of(context)) != null ? const EdgeInsets.all(20) : EdgeInsets.zero,
+                decoration: _composerBg(Theme.of(context)),
+                child: TextField(
+                  controller: _controller,
+                  maxLines: null,
+                  style: TextStyle(
+                    fontSize: _composerBg(Theme.of(context)) != null ? 24 : 18,
+                    fontWeight: _composerBg(Theme.of(context)) != null ? FontWeight.w700 : FontWeight.normal,
+                    color: _composerBg(Theme.of(context)) != null ? Colors.white : Theme.of(context).colorScheme.onSurface,
+                  ),
+                  textAlign: _composerBg(Theme.of(context)) != null ? TextAlign.center : TextAlign.start,
+                  decoration: InputDecoration(
+                    hintText: _hintText,
+                    hintStyle: TextStyle(
+                      color: _composerBg(Theme.of(context)) != null ? Colors.white70 : null,
+                    ),
+                    border: InputBorder.none,
+                  ),
                 ),
               ),
             ),
