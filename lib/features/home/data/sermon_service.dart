@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:church_on_app/core/services/tenant_service.dart';
 
 class Sermon {
   final String id;
@@ -84,16 +85,14 @@ class SermonService {
       final hasCategory = category != null && category.isNotEmpty;
       final hasTenant = tenantId != null && tenantId.isNotEmpty;
 
-      // Apply the category AND tenant filters together. Tenant scoping is
-      // INCLUSIVE of `tenant_id IS NULL` (church-wide / global sermons such as
-      // recorded services) — an exclusive `.eq('tenant_id', …)` hid them for
-      // members whose own tenant had few/older sermons.
-      var query = _client.from('sermons').select();
+      // Tenant sermons are STRICTLY scoped to the selected church. Members see
+      // other churches' sermons by switching churches (same as other
+      // tenant-scoped content). Church social is the only cross-church feed.
+      // No tenant => no sermons (never leak cross-tenant content).
+      if (!hasTenant) return [];
+      var query = _client.from('sermons').select().eq('tenant_id', tenantId);
       if (hasCategory) {
         query = query.eq('category', category);
-      }
-      if (hasTenant) {
-        query = query.or('tenant_id.eq.$tenantId,tenant_id.is.null');
       }
 
       final response = await query
@@ -107,7 +106,7 @@ class SermonService {
     }
   }
 
-  /// Single sermon by id — used by the `/sermon/:id` deep link (push
+  /// Single sermon by id - used by the `/sermon/:id` deep link (push
   /// notifications, share links, mini-player "back to source").
   Future<Sermon?> fetchSermonById(String id) async {
     try {
@@ -128,18 +127,20 @@ class SermonService {
   /// must never block playback.
   Future<void> recordView(String sermonId) async {
     try {
-      if (_client.auth.currentUser == null) return;
+      if ((_client.auth.currentUser ?? _client.auth.currentSession?.user) == null) return;
       await _client.rpc('record_sermon_view', params: {'p_sermon_id': sermonId});
     } catch (e) {
       debugPrint('recordView failed (non-fatal): $e');
     }
   }
 
-  Future<List<String>> fetchCategories() async {
+  Future<List<String>> fetchCategories({String? tenantId}) async {
+    if (tenantId == null || tenantId.isEmpty) return const [];
     try {
       final response = await _client
           .from('sermons')
           .select('category')
+          .eq('tenant_id', tenantId)
           .limit(300);
       final categories = (response as List)
           .map((r) => (r['category'] ?? '').toString())
@@ -155,7 +156,7 @@ class SermonService {
   }
 
   Future<void> reactToSermon(String sermonId, String type, {String? content}) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) {
       debugPrint('SermonService: No authenticated user');
       throw Exception('You must be logged in to react to sermons');
@@ -224,7 +225,7 @@ class SermonService {
   }
 
   Future<bool> hasUserReacted(String sermonId, String type) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return false;
     try {
       final existing = await _client
@@ -287,19 +288,21 @@ class SermonService {
     return out;
   }
 
-  Future<List<Sermon>> searchSermons(String query) async {
+  Future<List<Sermon>> searchSermons(String query, {String? tenantId}) async {
+    if (tenantId == null || tenantId.isEmpty) return [];
     try {
       final response = await _client
           .from('sermons')
           .select()
+          .eq('tenant_id', tenantId)
           .textSearch('fts', query, config: 'english')
           .order('created_at', ascending: false);
-      
       return (response as List).map((s) => Sermon.fromMap(s)).toList();
     } catch (e) {
       final response = await _client
           .from('sermons')
           .select()
+          .eq('tenant_id', tenantId)
           .or('title.ilike.%$query%,preacher.ilike.%$query%')
           .order('created_at', ascending: false);
       return (response as List).map((s) => Sermon.fromMap(s)).toList();
@@ -310,7 +313,8 @@ class SermonService {
 final sermonServiceProvider = Provider((ref) => SermonService(Supabase.instance.client));
 
 final latestSermonsProvider = FutureProvider.autoDispose<List<Sermon>>((ref) async {
-  return ref.watch(sermonServiceProvider).fetchLatestSermons(limit: 1);
+  final tenantId = ref.watch(currentTenantProvider)?.id;
+  return ref.watch(sermonServiceProvider).fetchLatestSermons(limit: 1, tenantId: tenantId);
 });
 
 final sermonInsightsProvider = StreamProvider.family<List<Map<String, dynamic>>, String>((ref, sermonId) {

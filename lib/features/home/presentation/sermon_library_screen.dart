@@ -90,7 +90,8 @@ class _SermonLibraryScreenState extends ConsumerState<SermonLibraryScreen>
 
   Future<void> _loadCategories() async {
     final service = ref.read(sermonServiceProvider);
-    final dbCategories = await service.fetchCategories();
+    final tenantId = ref.read(currentTenantProvider)?.id;
+    final dbCategories = await service.fetchCategories(tenantId: tenantId);
     if (mounted) {
       setState(() {
         _categories = dbCategories.isEmpty
@@ -102,10 +103,12 @@ class _SermonLibraryScreenState extends ConsumerState<SermonLibraryScreen>
 
   Future<void> _loadSermons() async {
     final service = ref.read(sermonServiceProvider);
+    final tenantId = ref.read(currentTenantProvider)?.id;
     final requestId = ++_requestId;
     try {
       final batch = await service.fetchLatestSermons(
         category: _selectedCategory == "All" ? null : _selectedCategory,
+        tenantId: tenantId,
       );
       if (mounted && requestId == _requestId) {
         setState(() {
@@ -133,10 +136,12 @@ class _SermonLibraryScreenState extends ConsumerState<SermonLibraryScreen>
     setState(() => _isLoadingMore = true);
     try {
       final service = ref.read(sermonServiceProvider);
+      final tenantId = ref.read(currentTenantProvider)?.id;
       final more = await service.fetchLatestSermons(
         offset: _offset + _limit,
         limit: _limit,
         category: _selectedCategory == "All" ? null : _selectedCategory,
+        tenantId: tenantId,
       );
       if (mounted) {
         setState(() {
@@ -161,6 +166,16 @@ class _SermonLibraryScreenState extends ConsumerState<SermonLibraryScreen>
         _reloadSilently();
       }
     });
+    // Switching church/bookshop must reload sermons for the new tenant.
+    ref.listen<String?>(
+      currentTenantProvider.select((t) => t?.id),
+      (prev, next) {
+        if (prev != next) {
+          _loadCategories();
+          _refresh();
+        }
+      },
+    );
     final tenant = ref.watch(currentTenantProvider);
     final liveStatus = tenant != null
         ? ref.watch(liveStatusProvider(tenant.id)).value
