@@ -1835,32 +1835,30 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
 
       await tenantNotifier.setTenant(tenantObj);
 
-      if (!mounted) return;
-      ref.invalidate(profileProvider);
-
-      // Courtesy notification only: it used to be awaited (an Edge Function
-      // round trip) BEFORE navigating, which is what made the screen look
-      // frozen. Fire and forget.
+      // Courtesy notification only (fire-and-forget).
       _notifyNewMember(tenantObj);
 
-      if (mounted) {
-        navBarNotifier.show();
-        final redirect = GoRouterState.of(context).uri.queryParameters['redirect'];
-        final typeChanged =
-            previousType != null && previousType != tenantObj.type;
-        if (redirect != null && redirect.isNotEmpty) {
-          context.go(Uri.decodeComponent(redirect));
-        } else if (!kIsWeb && !typeChanged && Navigator.of(context).canPop()) {
-          // Same entity type: returning to the previous screen is seamless.
-          Navigator.of(context).pop();
-        } else {
-          // The entity TYPE changed (or there is nothing to pop): land on the
-          // surface that belongs to it. Popping back into a church screen with
-          // a bookshop tenant active is the "wrong home" bounce users see when
-          // interchanging between bookshop and church.
-          context.go(tenantObj.isBookshop ? '/bookshop' : '/');
-        }
+      if (!mounted) return;
+      navBarNotifier.show();
+      final redirect = GoRouterState.of(context).uri.queryParameters['redirect'];
+      final typeChanged =
+          previousType != null && previousType != tenantObj.type;
+      final target = (redirect != null && redirect.isNotEmpty)
+          ? Uri.decodeComponent(redirect)
+          : (tenantObj.isBookshop ? '/bookshop' : '/');
+
+      // Release the spinner before navigation so the UI never appears frozen.
+      if (mounted) setState(() => _loading = false);
+
+      if (!kIsWeb && redirect == null && !typeChanged && Navigator.of(context).canPop()) {
+        Navigator.of(context).pop();
+      } else {
+        context.go(target);
       }
+
+      // Refresh profile after navigation is scheduled.
+      ref.invalidate(profileProvider);
+      return;
     } catch (e, stack) {
       debugPrint('TENANT SELECTION ERROR: $e');
       debugPrint("TENANT ERROR: $e\n$stack");
