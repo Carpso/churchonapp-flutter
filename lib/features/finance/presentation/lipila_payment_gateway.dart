@@ -11,6 +11,7 @@ import 'package:church_on_app/features/finance/data/payment_state.dart';
 import 'package:church_on_app/features/give/presentation/widgets/momo_phone_input_widget.dart';
 import 'package:church_on_app/features/give/presentation/widgets/payment_status_overlay.dart';
 import 'package:church_on_app/core/config/fee_config.dart';
+import 'package:church_on_app/core/config/remote_config.dart';
 import 'package:church_on_app/core/services/currency_service.dart';
 import 'package:church_on_app/core/utils/money.dart';
 
@@ -84,13 +85,19 @@ class _LipilaPaymentGatewayState extends ConsumerState<LipilaPaymentGateway> {
   FeeConfig get _fees =>
       ref.read(feeConfigProvider).value ?? FeeConfig.defaults;
   bool get _isCard => _method == _PayMethod.card;
+
+  /// COA-controlled channel toggle (Subscription Pricing): the Card option
+  /// only appears/processes when the COA team enables card collection.
+  /// Defaults OFF, so Mobile Money stays the only method until enabled.
+  bool get _cardEnabled =>
+      widgetRemoteConfig(ref).getBool('card_collection_enabled', false);
   double get _platformFee => _fees.platformFee(widget.amount, isCard: _isCard);
   double get _totalCharged => widget.amount + _platformFee;
 
   @override
   void initState() {
     super.initState();
-    if (widget.startWithCard) _method = _PayMethod.card;
+    if (widget.startWithCard && _cardEnabled) _method = _PayMethod.card;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final profileValue = ref.read(profileProvider).value;
       if (profileValue != null) {
@@ -116,7 +123,7 @@ class _LipilaPaymentGatewayState extends ConsumerState<LipilaPaymentGateway> {
   }
 
   void _initiatePayment() {
-    if (_method == _PayMethod.mobileMoney) {
+    if (_method == _PayMethod.mobileMoney || !_cardEnabled) {
       _initiateMomoPayment();
     } else {
       _initiateCardPayment();
@@ -355,17 +362,18 @@ class _LipilaPaymentGatewayState extends ConsumerState<LipilaPaymentGateway> {
 
   Widget _buildMethodToggle(ThemeData theme) {
     return SegmentedButton<_PayMethod>(
-      segments: const [
-        ButtonSegment(
+      segments: [
+        const ButtonSegment(
           value: _PayMethod.mobileMoney,
           icon: Icon(LucideIcons.smartphone, size: 18),
           label: Text('Mobile Money'),
         ),
-        ButtonSegment(
-          value: _PayMethod.card,
-          icon: Icon(LucideIcons.creditCard, size: 18),
-          label: Text('Card'),
-        ),
+        if (_cardEnabled)
+          const ButtonSegment(
+            value: _PayMethod.card,
+            icon: Icon(LucideIcons.creditCard, size: 18),
+            label: Text('Card'),
+          ),
       ],
       selected: {_method},
       onSelectionChanged: (s) => setState(() => _method = s.first),

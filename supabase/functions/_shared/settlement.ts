@@ -837,7 +837,7 @@ const PLATFORM_INCOME_CATEGORIES = new Set([
   "subscription", "meeting_subscription", "onboarding", "sms", "quiz_lease",
   "quiz_engine_lease", "quiz_tournament_pass", "quiz", "ad", "ad_promotion",
   "job", "job_promotion", "coins", "coin_purchase", "bookshop", "platform_fee",
-  "airtime", "promo_code",
+  "airtime", "promo_code", "bill_payment",
 ]);
 
 export async function ensurePayoutTaskForPayment(

@@ -1015,6 +1015,8 @@ class _GivingScreenState extends ConsumerState<GivingScreen> with AutomaticKeepA
       (LucideIcons.scrollText, "My Pledges", "Track promises", '/my-pledges', brand.withValues(alpha: 0.6)),
       (LucideIcons.creditCard, "Tithe Card", "Physical giving card", '/tithe-card', Colors.amber),
       (LucideIcons.bellRing, "Transaction Alerts", "Monitor giving activity", '/alerts', Colors.deepOrange),
+      if (widgetRemoteConfig(ref).getBool('bill_payment_enabled', false))
+        (LucideIcons.receipt, "Bills", "ZESCO, water, airtime & TV", '/bills', Colors.indigo),
       (LucideIcons.wallet, "Wallet", "Manage funds", '/wallet', Colors.green),
       if (isLeader)
         (LucideIcons.landmark, "Baskets", "Manage & report offerings", '/offering-baskets', Colors.teal),

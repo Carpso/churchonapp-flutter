@@ -497,7 +497,9 @@ $migrations = @(
     "20261331_application_terms_and_seller_verification.sql"
     "20261332_login_history_device_context.sql"
     "20261333_kyc_status_request_guard.sql"
-  "20261334_trial_period_14_days.sql"
+  "20261334_trial_period_14_days.sql",
+  "20261335_coa_channel_toggles.sql",
+  "20261336_bill_payments.sql"
 )
 
 

@@ -28,6 +28,7 @@ import 'package:church_on_app/features/connect/presentation/church_social_profil
 import 'package:church_on_app/features/connect/presentation/followers_screen.dart';
 import 'package:church_on_app/features/connect/presentation/saved_posts_screen.dart';
 import 'package:church_on_app/features/finance/presentation/giving_screen.dart';
+import 'package:church_on_app/features/finance/presentation/bill_payment_screen.dart';
 import 'package:church_on_app/features/profile/presentation/profile_screen.dart';
 import 'package:church_on_app/features/modules/jobs/presentation/jobs_portal_screen.dart';
 import 'package:church_on_app/features/modules/jobs/presentation/job_details_screen.dart';
@@ -1685,6 +1686,10 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/buy-coins',
         builder: (context, state) => const BuyCoinsScreen(),
+      ),
+      GoRoute(
+        path: '/bills',
+        builder: (context, state) => const BillPaymentScreen(),
       ),
       GoRoute(
         path: '/payout-request',
