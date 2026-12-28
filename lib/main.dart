@@ -57,6 +57,25 @@ import 'core/services/navigation_service.dart';
 import 'core/services/screenshot_service.dart';
 import 'core/widgets/screenshot_share_sheet.dart';
 
+/// Expected, recoverable errors that must never be reported as FATAL
+/// crashes (they dominated Crashlytics trending: AuthRetryable token-refresh
+/// DNS failures while offline, map-tile "Cancelled" on camera moves, and
+/// realtime websocket drops). They are recorded non-fatally for visibility.
+bool _isBenignExpectedError(Object error) {
+  final type = error.runtimeType.toString().toLowerCase();
+  final msg = error.toString().toLowerCase();
+  if (type.contains('authretryable')) return true;
+  if (msg.trim() == 'cancelled') return true;
+  if (type.contains('realtimesubscribeexception')) return true;
+  if (type.contains('auth') &&
+      (msg.contains('failed host lookup') ||
+          msg.contains('socketexception') ||
+          msg.contains('network'))) {
+    return true;
+  }
+  return false;
+}
+
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
@@ -116,7 +135,15 @@ void main() async {
       }
       FlutterError.onError = (FlutterErrorDetails details) {
         FlutterError.presentError(details);
-        FirebaseCrashlytics.instance.recordFlutterFatalError(details);
+        if (_isBenignExpectedError(details.exception)) {
+          FirebaseCrashlytics.instance.recordError(
+            details.exception,
+            details.stack,
+            fatal: false,
+          );
+        } else {
+          FirebaseCrashlytics.instance.recordFlutterFatalError(details);
+        }
         debugPrint('FlutterError: ${details.exception}');
       };
       PlatformDispatcher.instance.onError = (error, stack) {
@@ -127,7 +154,8 @@ void main() async {
           debugPrint('Ignored stale web auth callback: $error');
           return true;
         }
-        FirebaseCrashlytics.instance.recordError(error, stack, fatal: true);
+        FirebaseCrashlytics.instance
+            .recordError(error, stack, fatal: !_isBenignExpectedError(error));
         debugPrint('Global Dispatcher Error: $error');
         debugPrint('Stack: $stack');
         return true;
@@ -475,7 +503,12 @@ class _ChurchOnAppState extends ConsumerState<ChurchOnApp> with WidgetsBindingOb
 
     final container = ProviderScope.containerOf(context, listen: false);
     final notifService = container.read(notificationServiceProvider);
-    await notifService.init();
+    try {
+      await notifService.init();
+    } catch (e) {
+      // Notification bootstrap must never take the app down at startup.
+      debugPrint('Notification init failed (non-fatal): $e');
+    }
 
     // SharedPreferences for providers that must survive a restart.
     //

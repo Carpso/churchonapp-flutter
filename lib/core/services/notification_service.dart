@@ -86,11 +86,18 @@ class NotificationService {
       onDidReceiveNotificationResponse: _onNotificationTap,
     );
 
-    // Request permissions on Android 13+
-    await _plugin
-        .resolvePlatformSpecificImplementation<
-            AndroidFlutterLocalNotificationsPlugin>()
-        ?.requestNotificationsPermission();
+    // Request permissions on Android 13+. Guarded: the plugin dereferences
+    // the host Activity, which can still be null when init races app startup
+    // (Crashlytics NPE on requestNotificationsPermission). Permission is
+    // re-requested from settings/FCM flows, so missing it here is non-fatal.
+    try {
+      await _plugin
+          .resolvePlatformSpecificImplementation<
+              AndroidFlutterLocalNotificationsPlugin>()
+          ?.requestNotificationsPermission();
+    } catch (e) {
+      debugPrint('Notification permission request skipped (non-fatal): $e');
+    }
 
     await _createChannels();
   }
@@ -999,7 +1006,7 @@ class NotificationService {
   }
 
   Future<bool> _isChannelEnabled(String channelId) async {
-    final uid = _client.auth.currentUser?.id;
+    final uid = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
     if (uid == null) return true;
     final now = DateTime.now();
     if (_prefCacheAt == null || now.difference(_prefCacheAt!) > _prefCacheTtl) {

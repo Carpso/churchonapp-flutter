@@ -246,7 +246,7 @@ class _ReceiptScreenState extends ConsumerState<ReceiptScreen> {
           ),
           const SizedBox(height: 4),
           Text(
-            "Powered by Church On App & Lenco",
+            "Powered by Church On App",
             style: TextStyle(color: Colors.white54, fontSize: 11),
           ),
           const SizedBox(height: 16),
@@ -255,7 +255,7 @@ class _ReceiptScreenState extends ConsumerState<ReceiptScreen> {
             children: [
               _badge("Bank of Zambia"),
               const SizedBox(width: 8),
-              _badge("Lenco"),
+              _badge("Secure Payment"),
               const SizedBox(width: 8),
               _badge("COA"),
             ],
@@ -360,7 +360,7 @@ class _ReceiptScreenState extends ConsumerState<ReceiptScreen> {
             pw.SizedBox(height: 24),
             pw.Center(
               child: pw.Text(
-                "Regulated by Bank of Zambia via Lenco",
+                "Regulated by Bank of Zambia",
                 style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey),
               ),
             ),

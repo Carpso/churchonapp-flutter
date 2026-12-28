@@ -345,7 +345,7 @@ class _LipilaPaymentGatewayState extends ConsumerState<LipilaPaymentGateway> {
               const SizedBox(height: 20),
               Center(
                 child: Text(
-                  'Secure payments powered by Lenco',
+                  'Secure payments powered by Church On App',
                   style: TextStyle(
                     color: theme.colorScheme.onSurface.withValues(alpha: 0.5),
                     fontSize: 11,

@@ -342,7 +342,7 @@ class _CoaMissionsDonateScreenState extends ConsumerState<CoaMissionsDonateScree
                   _buildInfoItem("Platform Sustainability", "Keeping Church On App free for all users"),
                   const SizedBox(height: 15),
                   const Text(
-                    "Payments are processed securely via Lenco Mobile Money (MTN/Airtel/Zamtel). A 1% platform fee is retained for transaction processing. Regulated by Bank of Zambia.",
+                    "Payments are processed securely via Mobile Money (MTN/Airtel/Zamtel). A 1% platform fee is retained for transaction processing. Regulated by Bank of Zambia.",
                     style: TextStyle(color: Colors.grey, fontSize: 11),
                     textAlign: TextAlign.center,
                   ),

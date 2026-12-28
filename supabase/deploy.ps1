@@ -499,7 +499,8 @@ $migrations = @(
     "20261333_kyc_status_request_guard.sql"
   "20261334_trial_period_14_days.sql",
   "20261335_coa_channel_toggles.sql",
-  "20261336_bill_payments.sql"
+  "20261336_bill_payments.sql",
+  "20261337_payout_fees_and_bank_details.sql"
 )
 
 

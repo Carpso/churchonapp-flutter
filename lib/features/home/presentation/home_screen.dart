@@ -45,7 +45,7 @@ import 'package:church_on_app/core/utils/responsive.dart';
 
 final unreadCountProvider = StreamProvider.autoDispose<int>((ref) {
   final supabase = Supabase.instance.client;
-  final user = supabase.auth.currentUser;
+  final user = supabase.auth.currentUser ?? supabase.auth.currentSession?.user;
   if (user == null) return Stream.value(0);
 
   return supabase
@@ -90,6 +90,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   }
 
   Future<void> _initPostAuthServices() async {
+    // Run critical data prefetch exactly once per app session; returning to
+    // Home does not re-trigger a burst of 4 simultaneous network calls.
+    if (_postAuthInitRunThisSession) return;
+    _postAuthInitRunThisSession = true;
+
     final user = Supabase.instance.client.auth.currentUser;
     if (user == null) return;
     if (!mounted) return;
@@ -126,6 +131,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   /// every re-created Home showed the dialog again and again - the "blinks to
   /// the welcome page and back" loop.
   static bool _welcomeShownThisRun = false;
+
+  /// Guards against re-fetching all critical data every time Home is recreated
+  /// (it is AutomaticKeepAliveClientMixin, but tab switches still rebuild).
+  static bool _postAuthInitRunThisSession = false;
 
   Future<void> _showWelcomeOverlay() async {
     if (_welcomeShownThisRun) return;
@@ -420,17 +429,21 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         bottom: false,
         child: RefreshIndicator(
           onRefresh: () async {
+            // Capture the container BEFORE the await: `ref` is unsafe after
+            // unmount (tab switch/tenant change mid-refresh crashed with
+            // "Using ref when unmounted"). Container methods stay safe.
+            final container = ProviderScope.containerOf(context, listen: false);
             // Refresh IN PLACE. Never invalidate the profile (or reset the
             // tenant) — that drops them to a loading state and flashes the
             // whole home header while the drag spinner is still showing.
-            ref.read(profileProvider.notifier).refresh();
-            await ref.read(currentTenantProvider.notifier).reload();
+            container.read(profileProvider.notifier).refresh();
+            await container.read(currentTenantProvider.notifier).reload();
             // Re-fetch feed content. These are consumed with
             // `skipLoadingOnRefresh: true`, so their cards stay on screen
             // (no shimmer flash) until fresh data arrives.
-            ref.invalidate(latestSermonsProvider);
-            ref.invalidate(publicNewsProvider);
-            ref.invalidate(productsProvider);
+            container.invalidate(latestSermonsProvider);
+            container.invalidate(publicNewsProvider);
+            container.invalidate(productsProvider);
           },
           child: CustomScrollView(
             controller: _scrollCtrl,
@@ -539,7 +552,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                               const HomeNews(),
                             ],
                           ),
-                          SizedBox(height: 80 + bottomInset),
+                          SizedBox(height: 120 + bottomInset),
                         ]),
                       ),
               ),
@@ -566,7 +579,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
             ),
             child: const Icon(LucideIcons.sparkles, size: 18),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 18),
           FloatingActionButton(
             heroTag: 'homeFab',
             tooltip: 'Create new post',

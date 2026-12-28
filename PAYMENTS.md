@@ -160,6 +160,8 @@ Resolved **server-side**, in this order. A designated recipient is re-validated
 Fees are remote-configurable in `platform_settings`. Never send a raw amount to
 `lipila-payout`.
 
+**COA-income guarantees (audited 2026-12-28):** every category the app charges for is explicitly in `PLATFORM_INCOME_CATEGORIES` (incl. the exact client names `onboarding_fee`, `sms_credits`, `top_up`, `game_pass`, `bill_payment`) so a confirmed collection can never spawn a payout task to a tenant. Event tickets deduct `event_commission_percent` **server-side** in `resolveSettlement` (conferences exempt, via `events.type`); ride/delivery deduct `business_cut_percent` server-side; bookshop sales record commission in the `bookshop_sales` ledger (`settle_bookshop_sale`) and disburse only the net. `payout_tasks.coa_fee` is recorded at claim time for every source and `sweepPlatformFees` sweeps those fees (non-`church_payout`) together with `church_withdrawals.coa_fee` to `coa_settlement_phone`. Optional channels are COA-toggled via `platform_settings` (default off): `card_collection_enabled` (gateway Card option → legacy `lipila-card-collect`), `bank_disbursement_enabled` (bank rails not built yet; tenants can pre-record bank details in Payment Accounts), `bill_payment_enabled` (Give tab → Bills). **Never name the gateway in public UI** (screens, receipts, legal pages, site) — say "secure payment gateway" / "mobile money".
+
 ### Double-pay protection
 
 - `payout_tasks` is atomically claimed `pending → processing` (guards concurrent

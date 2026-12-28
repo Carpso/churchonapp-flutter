@@ -385,7 +385,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
 
       setState(() {
         _paymentPhase = _PaymentPhase.initiating;
-        _paymentStatusMessage = "Connecting to Lenco Gateway...";
+        _paymentStatusMessage = "Connecting to payment gateway...";
       });
 
       final response = await supabase.functions.invoke('lenco-collect', body: {

@@ -262,7 +262,7 @@ class _SupportHubScreenState extends ConsumerState<SupportHubScreen> {
               "Go to Profile > Wallet and tap BUY CC.",
               "Choose a coin package (100 CC = K10 up to 2500 CC = K150).",
               "Select your payment method: MTN MoMo, Airtel Money, or Card.",
-              "Complete the payment via the secure Lenco gateway.",
+              "Complete the payment via the secure payment gateway.",
               "Coins are credited instantly to your balance."
             ],
             actionLabel: "Buy Coins",
@@ -583,7 +583,7 @@ class _SupportHubScreenState extends ConsumerState<SupportHubScreen> {
 
   Widget _buildTicketsList(ThemeData theme) {
     final client = Supabase.instance.client;
-    final user = client.auth.currentUser;
+    final user = client.auth.currentUser ?? client.auth.currentSession?.user;
     if (user == null) {
       return Container(
         padding: const EdgeInsets.all(30),
@@ -744,7 +744,7 @@ class _SupportHubScreenState extends ConsumerState<SupportHubScreen> {
 
   Widget _buildDisputesList(ThemeData theme) {
     final client = Supabase.instance.client;
-    final user = client.auth.currentUser;
+    final user = client.auth.currentUser ?? client.auth.currentSession?.user;
     if (user == null) {
       return _buildEmptyState(theme, LucideIcons.userCheck, "Please log in to see your disputes.");
     }

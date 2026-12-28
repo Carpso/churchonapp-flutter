@@ -39,6 +39,7 @@ export interface SettlementConfig {
   minFeeKwacha: number;
   businessCutPercent: number;
   retryBackoffMinutes: number;
+  eventCommissionPercent: number;
 }
 
 export interface SettlementResult {
@@ -59,6 +60,7 @@ export async function loadSettlementConfig(
     minFeeKwacha: 3.0,
     businessCutPercent: 0.1,
     retryBackoffMinutes: 30,
+    eventCommissionPercent: 0.1,
   };
   const { data } = await supabase.from("platform_settings").select("key, value");
   for (const row of data ?? []) {
@@ -69,6 +71,9 @@ export async function loadSettlementConfig(
     else if (row.key === "min_fee_kwacha") cfg.minFeeKwacha = v;
     else if (row.key === "business_cut_percent") cfg.businessCutPercent = v;
     else if (row.key === "payout_retry_backoff_minutes") cfg.retryBackoffMinutes = v;
+    else if (row.key === "event_commission_percent") {
+      cfg.eventCommissionPercent = Math.min(Math.max(v, 0), 0.9);
+    }
   }
   return cfg;
 }
@@ -321,7 +326,31 @@ async function resolveSettlement(
       }
       if (!recipient) return { error: "no_recipient", recipient: "", gross: 0 };
 
-      const gross = Math.min(Number(task.gross_amount), confirmedAmount);
+      let gross = Math.min(Number(task.gross_amount), confirmedAmount);
+      // Server-side platform commission (previously display-only on the
+      // client, so organizers were paid the full confirmed amount).
+      // Conferences are fee-free; anything else pays event_commission_percent.
+      let commissionPct = cfg.eventCommissionPercent;
+      try {
+        const { data: ord } = await supabase
+          .from("event_ticket_orders")
+          .select("event_id")
+          .eq("payment_ref", task.payment_ref)
+          .maybeSingle();
+        if (ord?.event_id) {
+          const { data: evRow } = await supabase
+            .from("events")
+            .select("type")
+            .eq("id", ord.event_id)
+            .maybeSingle();
+          if (String(evRow?.type ?? "").toLowerCase() === "conference") {
+            commissionPct = 0;
+          }
+        }
+      } catch { /* default commission applies */ }
+      if (commissionPct > 0) {
+        gross = Math.round(gross * (1 - commissionPct) * 100) / 100;
+      }
       if (!(gross > 0)) return { error: "invalid_gross", recipient: "", gross: 0 };
       return { recipient, gross };
     }
@@ -612,6 +641,8 @@ async function disburse(
       status: "processing",
       payout_ref: payoutRef,
       net_amount: net,
+      coa_fee: coaFee,
+      lipila_fee: lipilaFee,
       recipient_phone: recipient,
       attempt_count: (task.attempt_count ?? 0) + 1,
       updated_at: nowIso,
@@ -838,6 +869,9 @@ const PLATFORM_INCOME_CATEGORIES = new Set([
   "quiz_engine_lease", "quiz_tournament_pass", "quiz", "ad", "ad_promotion",
   "job", "job_promotion", "coins", "coin_purchase", "bookshop", "platform_fee",
   "airtime", "promo_code", "bill_payment",
+  // Exact client category names (2026-12-28 audit): these were only safe by
+  // being unclassified. Explicit platform income, never a payout task.
+  "onboarding_fee", "sms_credits", "top_up", "game_pass",
 ]);
 
 export async function ensurePayoutTaskForPayment(
@@ -921,7 +955,7 @@ export async function ensurePayoutTaskForPayment(
       String(meta.organizer_momo_phone ?? meta.organizer_phone ?? meta.phone ?? ""),
     );
     if (organizerPhone) insert.recipient_phone = organizerPhone;
-    // event source uses the client-computed commission cap in resolveSettlement
+    // event commission is deducted server-side in resolveSettlement
   }
 
   const { error } = await supabase.from("payout_tasks").insert(insert);
@@ -1224,7 +1258,16 @@ export async function sweepPlatformFees(
     .from("church_withdrawals")
     .select("coa_fee")
     .in("status", ["processing", "paid"]);
-  const earned = (earnedRows ?? []).reduce((s, r) => s + Number(r.coa_fee ?? 0), 0);
+  let earned = (earnedRows ?? []).reduce((s, r) => s + Number(r.coa_fee ?? 0), 0);
+  // COA payout fees deducted on non-church_payout tasks (giving/event/order/
+  // ride...) — recorded on payout_tasks at claim time (migration 20261337).
+  const { data: taskFeeRows } = await supabase
+    .from("payout_tasks")
+    .select("coa_fee")
+    .in("status", ["processing", "paid"])
+    .neq("source", "church_payout")
+    .not("coa_fee", "is", null);
+  earned += (taskFeeRows ?? []).reduce((s, r) => s + Number(r.coa_fee ?? 0), 0);
 
   const { data: settledRows } = await supabase
     .from("fee_sweeps")

@@ -1507,7 +1507,14 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/call',
         builder: (context, state) {
-          final call = state.extra as CallSession;
+          // Deep links / push taps land here with no `extra` — a hard cast
+          // crashed ('Null' is not a subtype of 'CallSession').
+          final call = state.extra as CallSession?;
+          if (call == null) {
+            return const Scaffold(
+              body: Center(child: Text('No active call')),
+            );
+          }
           if (call.status == CallStatus.dialing) {
             return IncomingCallScreen(callSession: call);
           }

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Notification icons are referenced by NAME at runtime via
+     flutter_local_notifications ('@drawable/ic_notif_*'), which the resource
+     shrinker cannot see from code — without this keep list R8 strips them in
+     release builds and showing a notification crashes with invalid_icon. -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@drawable/ic_notif_chat,@drawable/ic_notif_payment,@drawable/ic_notif_general,@drawable/ic_notif_event,@drawable/ic_notif_prayer,@drawable/ic_notif_klip,@drawable/ic_notif_quiz,@drawable/ic_notif_volunteers,@drawable/ic_notif_role,@drawable/ic_notif_job,@drawable/ic_notif_ride,@drawable/ic_notif_worship" />

@@ -985,7 +985,7 @@ class _RideRequestScreenState extends ConsumerState<RideRequestScreen> {
       if (ride.status == 'cancelled') {
         if (mounted) setState(() => _pendingRequestId = null);
         final byMe = ride.cancelledBy != null &&
-            ride.cancelledBy == Supabase.instance.client.auth.currentUser?.id;
+            ride.cancelledBy == (Supabase.instance.client.auth.currentUser ?? Supabase.instance.client.auth.currentSession?.user)?.id;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(byMe ? "Request cancelled." : "This request was cancelled."),
@@ -1137,7 +1137,7 @@ class _RideRequestScreenState extends ConsumerState<RideRequestScreen> {
       if (delivery.status == 'cancelled') {
         if (mounted) setState(() => _pendingRequestId = null);
         final byMe = delivery.cancelledBy != null &&
-            delivery.cancelledBy == Supabase.instance.client.auth.currentUser?.id;
+            delivery.cancelledBy == (Supabase.instance.client.auth.currentUser ?? Supabase.instance.client.auth.currentSession?.user)?.id;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(byMe ? "Request cancelled." : "This cargo request was cancelled."),
@@ -1878,7 +1878,7 @@ class _RideRequestScreenState extends ConsumerState<RideRequestScreen> {
       },
       {
         "q": "How does pricing work?",
-        "a": "Rides: K15 base + K10/km — you can negotiate the final fare with your driver. Deliveries: fixed rate (K7.50 base + K5/km) — no negotiation, the price shown is final. Processing fee: 1% COA (min K3) + K0.48 Lenco. Minimum fare: K30 for both rides and deliveries."
+        "a": "Rides: K15 base + K10/km — you can negotiate the final fare with your driver. Deliveries: fixed rate (K7.50 base + K5/km) — no negotiation, the price shown is final. Processing fee: 1% COA (min K3) + K0.48 gateway. Minimum fare: K30 for both rides and deliveries."
       },
       {
         "q": "Is it safe?",

@@ -59,22 +59,34 @@ class _ScriptureAudioButtonState extends ConsumerState<ScriptureAudioButton> {
     _mapped = false;
     _playing = false;
 
+    // Capture providers BEFORE any await: `ref` is unsafe after the widget
+    // unmounts mid-await (Crashlytics: Bad state using "ref" after unmount).
+    final tts = ref.read(audioBibleServiceProvider);
+    Future<String>? liveFuture;
     final direct = widget.text?.trim();
     String? text = (direct == null || direct.isEmpty) ? null : direct;
     if (text == null) {
+      liveFuture = ref.read(bibleReferenceTextProvider(widget.reference).future);
+    }
+    if (liveFuture != null) {
       try {
-        final live = await ref
-            .read(bibleReferenceTextProvider(widget.reference).future);
+        final live = await liveFuture;
         if (live.trim().isNotEmpty) text = live;
       } catch (_) {
         return;
       }
     }
 
+    if (!mounted) return;
     if (text == null || text.trim().isEmpty) return;
 
-    final tts = ref.read(audioBibleServiceProvider);
-    await tts.initialize();
+    try {
+      await tts.initialize();
+    } catch (e) {
+      debugPrint('ScriptureAudioButton: TTS init failed (non-fatal): $e');
+      return;
+    }
+    if (!mounted) return;
     _ttsText = text;
     _mapped = true;
     _ttsSub = tts.speechStateStream.listen((p) {

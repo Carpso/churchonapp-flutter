@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'package:church_on_app/core/config/app_constants.dart';
+import 'package:church_on_app/core/config/remote_config.dart';
 import 'package:church_on_app/core/providers/profile_provider.dart';
 import 'package:church_on_app/core/services/tenant_service.dart';
 import 'package:church_on_app/core/theme/app_theme.dart';
@@ -60,6 +62,120 @@ class _ChurchPaymentAccountsScreenState
 
   bool _busy = false;
   String? _error;
+
+  // ── Bank disbursement setup (COA toggle: bank_disbursement_enabled) ──
+  // Tenants pick their bank from the Zambian bank list and record the account
+  // that disbursements should use. Stored on the churches row (migration
+  // 20261337); settlement bank rails read it only when the toggle is on.
+  static const _zambianBanks = [
+    'ZANACO Bank',
+    'Stanbic Bank Zambia',
+    'FNB Zambia',
+    'Standard Chartered Bank',
+    'Absa Bank Zambia',
+    'Atlas Mara Bank',
+    'Access Bank Zambia',
+    'Bank of China (Zambia)',
+    'Industrial and Commercial Bank of China',
+    'Indo Zambia Bank',
+    'Investrust Bank',
+    'FINCA Zambia',
+    'Cavmont Bank',
+    'Ecobank Zambia',
+    'United Bank for Africa (UBA)',
+    'National Savings and Credit Bank (NATSAVE)',
+    'Zambia National Building Society (ZNBS)',
+    'Other',
+  ];
+  String? _bankName;
+  final _bankAccountNameCtrl = TextEditingController();
+  final _bankAccountNumberCtrl = TextEditingController();
+  bool _bankLoaded = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadBank();
+  }
+
+  @override
+  void dispose() {
+    _bankAccountNameCtrl.dispose();
+    _bankAccountNumberCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadBank() async {
+    final churchId = _churchId;
+    if (churchId == null || churchId.isEmpty) return;
+    try {
+      final client = Supabase.instance.client;
+      var row = await client
+          .from('churches')
+          .select('bank_name, bank_account_name, bank_account_number')
+          .eq('tenant_id', churchId)
+          .maybeSingle();
+      row ??= await client
+          .from('churches')
+          .select('bank_name, bank_account_name, bank_account_number')
+          .eq('id', churchId)
+          .maybeSingle();
+      if (!mounted || row == null) return;
+      setState(() {
+        _bankName = row?['bank_name']?.toString();
+        _bankAccountNameCtrl.text = row?['bank_account_name']?.toString() ?? '';
+        _bankAccountNumberCtrl.text =
+            row?['bank_account_number']?.toString() ?? '';
+        _bankLoaded = true;
+      });
+    } catch (e) {
+      debugPrint('Bank details load failed (non-fatal): $e');
+    }
+  }
+
+  Future<void> _saveBank() async {
+    final churchId = _churchId;
+    if (churchId == null || churchId.isEmpty) {
+      _snack('Select your church first.');
+      return;
+    }
+    final accountName = _bankAccountNameCtrl.text.trim();
+    final accountNumber = _bankAccountNumberCtrl.text.trim();
+    if (_bankName == null) {
+      _snack('Choose your bank.');
+      return;
+    }
+    if (accountName.isEmpty) {
+      _snack('Enter the account name.');
+      return;
+    }
+    if (!RegExp(r'^\d{5,}$').hasMatch(accountNumber.replaceAll(' ', ''))) {
+      _snack('Enter a valid bank account number.');
+      return;
+    }
+    await _run(() async {
+      final client = Supabase.instance.client;
+      final payload = {
+        'bank_name': _bankName,
+        'bank_account_name': accountName,
+        'bank_account_number': accountNumber.replaceAll(' ', ''),
+      };
+      var rows = await client
+          .from('churches')
+          .update(payload)
+          .eq('tenant_id', churchId)
+          .select('id');
+      if (rows.isEmpty) {
+        rows = await client
+            .from('churches')
+            .update(payload)
+            .eq('id', churchId)
+            .select('id');
+      }
+      if (rows.isEmpty) throw Exception('Church record not found.');
+    });
+    if (mounted) _snack('Bank account saved.');
+  }
 
   ChurchPaymentAccountsService get _service =>
       ref.read(churchPaymentAccountsServiceProvider);
@@ -277,6 +393,11 @@ Future<void> _reload() async {
               if (accounts.isNotEmpty) ...[
                 const SizedBox(height: 18),
                 _explainer(theme),
+              ],
+              if (widgetRemoteConfig(ref)
+                  .getBool('bank_disbursement_enabled', false)) ...[
+                const SizedBox(height: 18),
+                _bankSection(theme, canManage: canManage),
               ],
             ],
           ),
@@ -684,6 +805,84 @@ Future<void> _reload() async {
               color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
             ),
           ),
+        ],
+      ),
+    );
+  }
+
+  /// Bank account for disbursements. Only shown when the COA team enables
+  /// bank disbursement (`bank_disbursement_enabled`); tenants pick their bank
+  /// from the Zambian bank list and record the account once — settlement then
+  /// pays that account instead of (or alongside) the mobile-money number.
+  Widget _bankSection(ThemeData theme, {required bool canManage}) {
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
+        borderRadius: BorderRadius.circular(22),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(LucideIcons.landmark, size: 18, color: theme.primaryColor),
+              const SizedBox(width: 8),
+              const Text('BANK ACCOUNT',
+                  style: TextStyle(fontWeight: FontWeight.w900, fontSize: 12)),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            _bankLoaded && _bankName != null
+                ? 'Disbursements can be paid to your $_bankName account below.'
+                : 'Choose your bank and record the account disbursements should use.',
+            style: TextStyle(
+                color: theme.colorScheme.onSurface.withValues(alpha: 0.65),
+                fontSize: 13),
+          ),
+          const SizedBox(height: 14),
+          DropdownButtonFormField<String>(
+            initialValue: _zambianBanks.contains(_bankName) ? _bankName : null,
+            decoration: const InputDecoration(
+              labelText: 'Bank',
+              border: OutlineInputBorder(),
+            ),
+            items: [
+              for (final b in _zambianBanks)
+                DropdownMenuItem(value: b, child: Text(b)),
+            ],
+            onChanged: canManage
+                ? (v) => setState(() => _bankName = v)
+                : null,
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _bankAccountNameCtrl,
+            enabled: canManage,
+            decoration: const InputDecoration(
+              labelText: 'Account name',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _bankAccountNumberCtrl,
+            enabled: canManage,
+            keyboardType: TextInputType.number,
+            decoration: const InputDecoration(
+              labelText: 'Account number',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          if (canManage) ...[
+            const SizedBox(height: 14),
+            FilledButton.icon(
+              onPressed: _busy ? null : _saveBank,
+              icon: const Icon(LucideIcons.save),
+              label: const Text('SAVE BANK ACCOUNT'),
+            ),
+          ],
         ],
       ),
     );

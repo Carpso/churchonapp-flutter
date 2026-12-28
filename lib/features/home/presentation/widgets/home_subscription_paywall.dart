@@ -435,7 +435,7 @@ class _LipilaSubscriptionSheetState extends ConsumerState<_LipilaSubscriptionShe
               const SizedBox(height: 8),
               Center(
                 child: Text(
-                  "Secure payment via Lenco. A PIN prompt will be sent to your phone.",
+                  "Secure payment via mobile money. A PIN prompt will be sent to your phone.",
                   style: TextStyle(fontSize: 11, color: Colors.grey.shade500),
                 ),
               ),
@@ -526,7 +526,7 @@ class _PlanSelectionScreen extends ConsumerWidget {
 
   void _selectPlan(BuildContext context, WidgetRef ref, TenantPlan plan) async {
     final client = Supabase.instance.client;
-    final user = client.auth.currentUser;
+    final user = client.auth.currentUser ?? client.auth.currentSession?.user;
     if (user == null) return;
 
     final tenantId = ref.read(currentTenantProvider)?.id;
@@ -670,7 +670,7 @@ class _PlanCard extends StatelessWidget {
           _featureRow(context, "Viewers (fair use)", plan == TenantPlan.platinum ? "5,000" : plan == TenantPlan.gold ? "1,000" : "100"),
           _featureRow(context, "Service Replays", plan == TenantPlan.platinum ? "180 days" : plan == TenantPlan.gold ? "90 days" : "7 days"),
           _featureRow(context, "Support", limits.supportLevel),
-          _featureRow(context, "Platform Fee", "COA + Lenco fees apply"),
+          _featureRow(context, "Platform Fee", "Platform fees apply"),
           const SizedBox(height: 16),
           SizedBox(
             width: double.infinity,
