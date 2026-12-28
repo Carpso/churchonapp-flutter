@@ -62,7 +62,7 @@ class StreamEngagementService {
 
   /// My own mute/ban state for this stream (null when never moderated).
   Stream<Map<String, dynamic>?> watchMyModeration(String streamId) {
-    final userId = _client.auth.currentUser?.id;
+    final userId = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
     if (userId == null) return Stream.value(null);
     return _client
         .from('stream_chat_moderation')
@@ -126,7 +126,7 @@ class StreamEngagementService {
   Future<void> resolveReport(String reportId, String status) async {
     await _client
         .from('stream_chat_reports')
-        .update({'status': status, 'reviewed_by': _client.auth.currentUser?.id, 'updated_at': DateTime.now().toUtc().toIso8601String()})
+        .update({'status': status, 'reviewed_by': (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id, 'updated_at': DateTime.now().toUtc().toIso8601String()})
         .eq('id', reportId);
   }
 
@@ -195,7 +195,7 @@ class StreamEngagementService {
     final clean = word.trim().toLowerCase();
     if (clean.isEmpty) return;
     await _client.from('stream_chat_blocklist').upsert(
-      {'tenant_id': tenantId, 'word': clean, 'added_by': _client.auth.currentUser?.id},
+      {'tenant_id': tenantId, 'word': clean, 'added_by': (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id},
       onConflict: 'tenant_id,word',
       ignoreDuplicates: true,
     );

@@ -132,7 +132,7 @@ class ChurchPayoutService {
   /// Trigger the settlement engine now (runs enqueue + payout processing).
   /// `lipila-settle` verifies the caller is a superadmin / coa_employee.
   Future<Map<String, dynamic>> runSettlementNow() async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) throw Exception('Not authenticated');
     final res = await _client.functions.invoke('lipila-settle', body: const {});
     return (res.data as Map?)?.cast<String, dynamic>() ?? const {};

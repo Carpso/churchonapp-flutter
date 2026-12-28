@@ -114,7 +114,7 @@ class OfflineGivingQueue {
     try {
       final queue = await _readQueue();
       if (queue.isEmpty) return 0;
-      final user = _client.auth.currentUser;
+      final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
       if (user == null) return 0;
 
       int synced = 0;

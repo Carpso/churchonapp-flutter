@@ -73,7 +73,7 @@ class ChatService {
   ChatService(this._client);
 
   Stream<List<ChatMessage>> streamMessages(String otherUserId) {
-    final currentUserId = _client.auth.currentUser?.id;
+    final currentUserId = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
     if (currentUserId == null) return Stream.value([]);
 
     final sortedIds = [currentUserId, otherUserId]..sort();
@@ -119,7 +119,7 @@ class ChatService {
   }
 
   Stream<List<ChatMessage>> streamGroupMessages(String groupId) {
-    final currentUserId = _client.auth.currentUser?.id;
+    final currentUserId = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
     if (currentUserId == null) return Stream.value([]);
 
     return _client
@@ -170,7 +170,7 @@ class ChatService {
     String? replyToId,
     String? replyToText,
   }) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) throw Exception("Not authenticated");
     try {
       await _client.from('messages').insert({
@@ -217,7 +217,7 @@ class ChatService {
     String? replyToId,
     String? replyToText,
   }) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) throw Exception("Not authenticated");
     final sortedIds = [user.id, receiverId]..sort();
     final conversationId = '${sortedIds[0]}_${sortedIds[1]}';
@@ -262,7 +262,7 @@ class ChatService {
   /// Updates both is_read and read_count for backward compatibility with the
   /// chat bubble's double-tick logic (readCount >0 or isRead true => blue ticks).
   Future<void> markAsRead(String senderId) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return;
     try {
       await _client
@@ -279,7 +279,7 @@ class ChatService {
   /// Mark all unread messages in the current conversation (1-1 or group) as read.
   /// Called automatically when the chat screen is open and new messages arrive.
   Future<void> markConversationAsRead(String otherUserId) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return;
     try {
       await _client
@@ -295,7 +295,7 @@ class ChatService {
 
   /// Fetch church members for DM list, scoped to user's tenant
   Future<List<Map<String, dynamic>>> fetchChurchMembers({int limit = 30, String? tenantId}) async {
-    final currentUserId = _client.auth.currentUser?.id;
+    final currentUserId = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
     if (currentUserId == null) return [];
     try {
       var query = _client
@@ -354,7 +354,7 @@ class ChatService {
   final Map<String, StreamController<bool>> _typingControllers = {};
 
   Stream<bool> typingStream(String otherUserId) {
-    final currentUserId = _client.auth.currentUser?.id;
+    final currentUserId = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
     if (currentUserId == null) return const Stream.empty();
     final sortedIds = [currentUserId, otherUserId]..sort();
     final channelName = 'typing_${sortedIds[0]}_${sortedIds[1]}';
@@ -371,7 +371,7 @@ class ChatService {
   }
 
   Future<void> setTyping(String otherUserId, bool isTyping) async {
-    final currentUserId = _client.auth.currentUser?.id;
+    final currentUserId = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
     if (currentUserId == null) return;
     final sortedIds = [currentUserId, otherUserId]..sort();
     final channelName = 'typing_${sortedIds[0]}_${sortedIds[1]}';

@@ -76,7 +76,7 @@ class _JoinChurchScreenState extends ConsumerState<JoinChurchScreen> {
     setState(() => _joining = true);
     try {
       final client = Supabase.instance.client;
-      final user = client.auth.currentUser;
+      final user = client.auth.currentUser ?? client.auth.currentSession?.user;
       if (user == null) {
         context.go('/signup');
         return;

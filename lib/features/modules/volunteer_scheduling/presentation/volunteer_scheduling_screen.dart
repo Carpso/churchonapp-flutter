@@ -85,7 +85,7 @@ class VolunteerService {
           'start_time': startDateTime.toIso8601String(),
           'end_time': endDateTime.toIso8601String(),
           'spots_needed': spotsNeeded,
-          'created_by': _client.auth.currentUser?.id,
+          'created_by': (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id,
         })
         .select()
         .single();
@@ -153,7 +153,7 @@ final volunteerSlotsProvider = FutureProvider.family<List<Map<String, dynamic>>,
 
 final myVolunteerSignUpsProvider = FutureProvider<List<Map<String, dynamic>>>((ref) async {
   final service = ref.watch(volunteerServiceProvider);
-  final userId = Supabase.instance.client.auth.currentUser?.id;
+  final userId = (Supabase.instance.client.auth.currentUser ?? Supabase.instance.client.auth.currentSession?.user)?.id;
   if (userId == null) return [];
   return service.getMySignUps(userId);
 });
@@ -418,7 +418,7 @@ class _SlotCard extends ConsumerWidget {
 
   void _signUp(BuildContext context, WidgetRef ref) async {
     final service = ref.read(volunteerServiceProvider);
-    final userId = Supabase.instance.client.auth.currentUser?.id;
+    final userId = (Supabase.instance.client.auth.currentUser ?? Supabase.instance.client.auth.currentSession?.user)?.id;
     if (userId == null) return;
 
     try {

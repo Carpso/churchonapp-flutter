@@ -61,7 +61,7 @@ class ReferralService {
   static const int referralCoins = 100;
 
   Future<String> getReferralCode() async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) throw Exception("Not authenticated");
 
     final res = await _client
@@ -98,7 +98,7 @@ class ReferralService {
   }
 
   Future<ReferralStats> getStats() async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return ReferralStats.empty();
 
     try {
@@ -126,7 +126,7 @@ class ReferralService {
   }
 
   Future<List<ReferralRecord>> getReferralHistory() async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return [];
 
     try {

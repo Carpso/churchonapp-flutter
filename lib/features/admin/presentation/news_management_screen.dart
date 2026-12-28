@@ -88,7 +88,7 @@ class _NewsManagementScreenState extends ConsumerState<NewsManagementScreen> {
     try {
       final client = Supabase.instance.client;
       final tenantId = ref.read(currentTenantProvider)?.id;
-      final user = client.auth.currentUser;
+      final user = client.auth.currentUser ?? client.auth.currentSession?.user;
 
       if (id != null) {
         await client.from('news').update(data).eq('id', id);

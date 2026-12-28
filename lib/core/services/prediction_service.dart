@@ -271,7 +271,7 @@ final spiritualPredictionProvider = FutureProvider.autoDispose<SpiritualPredicti
   // on every profile emission (and while loading), which showed up as a card
   // that never stopped refreshing.
   final userId = ref.watch(profileProvider.select((p) => p.value?.id)) ??
-      Supabase.instance.client.auth.currentUser?.id ??
+      (Supabase.instance.client.auth.currentUser ?? Supabase.instance.client.auth.currentSession?.user)?.id ??
       '';
   final service = ref.watch(predictionServiceProvider);
   return service.calculatePrediction(userId);

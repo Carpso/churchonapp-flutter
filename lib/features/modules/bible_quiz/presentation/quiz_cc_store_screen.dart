@@ -23,7 +23,7 @@ const List<String> kQuizCoinTypes = [
 /// History of this user's quiz CC activity (redemptions only).
 final quizCcHistoryProvider =
     FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) async {
-  final uid = Supabase.instance.client.auth.currentUser?.id;
+  final uid = (Supabase.instance.client.auth.currentUser ?? Supabase.instance.client.auth.currentSession?.user)?.id;
   if (uid == null) return const [];
   final res = await Supabase.instance.client
       .from('coin_redemptions')

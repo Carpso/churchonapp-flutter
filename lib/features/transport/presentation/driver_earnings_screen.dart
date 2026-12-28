@@ -101,7 +101,7 @@ class _DriverEarningsScreenState extends ConsumerState<DriverEarningsScreen> {
     }
 
     final client = Supabase.instance.client;
-    final user = client.auth.currentUser;
+    final user = client.auth.currentUser ?? client.auth.currentSession?.user;
     if (user == null) {
       PremiumToast.showError(context, 'Please sign in to request a cashout.');
       return;

@@ -49,7 +49,7 @@ class KingdomKlipsScreenState extends ConsumerState<KingdomKlipsScreen>
       _klips = [];
     }
     try {
-      final userId = Supabase.instance.client.auth.currentUser?.id;
+      final userId = (Supabase.instance.client.auth.currentUser ?? Supabase.instance.client.auth.currentSession?.user)?.id;
       final from = reset ? 0 : _klips.length;
       final to = from + _pageSize - 1;
       final page = List<Map<String, dynamic>>.from(
@@ -268,7 +268,7 @@ class KingdomKlipsScreenState extends ConsumerState<KingdomKlipsScreen>
                   },
                   itemBuilder: (context, index) {
                     final k = klips[index];
-                    final myId = Supabase.instance.client.auth.currentUser?.id;
+                    final myId = (Supabase.instance.client.auth.currentUser ?? Supabase.instance.client.auth.currentSession?.user)?.id;
                     final owner = myId != null && k['user_id'] == myId;
                     return VideoClipPlayer(
                       key: ValueKey(k['id'] ?? index),
@@ -627,7 +627,7 @@ class _VideoClipPlayerState extends State<VideoClipPlayer>
       }
 
       try {
-        final userId = Supabase.instance.client.auth.currentUser?.id;
+        final userId = (Supabase.instance.client.auth.currentUser ?? Supabase.instance.client.auth.currentSession?.user)?.id;
         if (userId != null && _isLiked) {
           await Supabase.instance.client.from('klip_likes').upsert({
             'user_id': userId,
@@ -755,7 +755,7 @@ class _VideoClipPlayerState extends State<VideoClipPlayer>
           .from('klips')
           .update({'description': next})
           .eq('id', widget.klipId!)
-          .eq('user_id', Supabase.instance.client.auth.currentUser?.id ?? '');
+          .eq('user_id', (Supabase.instance.client.auth.currentUser ?? Supabase.instance.client.auth.currentSession?.user)?.id ?? '');
       if (!mounted) return;
       widget.onEdited?.call(next);
       ScaffoldMessenger.of(
@@ -801,7 +801,7 @@ class _VideoClipPlayerState extends State<VideoClipPlayer>
           .from('klips')
           .delete()
           .eq('id', widget.klipId!)
-          .eq('user_id', Supabase.instance.client.auth.currentUser?.id ?? '');
+          .eq('user_id', (Supabase.instance.client.auth.currentUser ?? Supabase.instance.client.auth.currentSession?.user)?.id ?? '');
       if (!mounted) return;
       widget.onDeleted?.call();
       ScaffoldMessenger.of(
@@ -823,7 +823,7 @@ class _VideoClipPlayerState extends State<VideoClipPlayer>
   }
 
   Future<void> _loadSavedState() async {
-    final userId = Supabase.instance.client.auth.currentUser?.id;
+    final userId = (Supabase.instance.client.auth.currentUser ?? Supabase.instance.client.auth.currentSession?.user)?.id;
     if (widget.klipId == null || userId == null) return;
     try {
       final row = await Supabase.instance.client
@@ -839,7 +839,7 @@ class _VideoClipPlayerState extends State<VideoClipPlayer>
   }
 
   Future<void> _loadLikedState() async {
-    final userId = Supabase.instance.client.auth.currentUser?.id;
+    final userId = (Supabase.instance.client.auth.currentUser ?? Supabase.instance.client.auth.currentSession?.user)?.id;
     if (widget.klipId == null || userId == null) return;
     try {
       final row = await Supabase.instance.client
@@ -857,7 +857,7 @@ class _VideoClipPlayerState extends State<VideoClipPlayer>
   }
 
   Future<void> _toggleSave() async {
-    final userId = Supabase.instance.client.auth.currentUser?.id;
+    final userId = (Supabase.instance.client.auth.currentUser ?? Supabase.instance.client.auth.currentSession?.user)?.id;
     if (widget.klipId == null || userId == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -1092,7 +1092,7 @@ class _VideoClipPlayerState extends State<VideoClipPlayer>
                         if (text.isNotEmpty && widget.klipId != null) {
                           try {
                             final userId =
-                                Supabase.instance.client.auth.currentUser?.id;
+                                (Supabase.instance.client.auth.currentUser ?? Supabase.instance.client.auth.currentSession?.user)?.id;
                             String? userName;
                             if (userId != null) {
                               final profile = await Supabase.instance.client

@@ -1819,9 +1819,6 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
     // "Bad state: Using ref when a widget is about to or has been unmounted".
     final tenantNotifier = ref.read(currentTenantProvider.notifier);
     final navBarNotifier = ref.read(navBarVisibleProvider.notifier);
-    // Captured BEFORE the switch: deciding where to land afterwards depends on
-    // whether this selection changes the entity TYPE (church <-> bookshop).
-    final previousType = ref.read(currentTenantProvider)?.type;
     try {
       final rawId = tenant['id']?.toString() ?? '';
       final rawSlug = tenant['slug']?.toString() ?? '';
@@ -1843,8 +1840,6 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
       if (!mounted) return;
       navBarNotifier.show();
       final redirect = GoRouterState.of(context).uri.queryParameters['redirect'];
-      final typeChanged =
-          previousType != null && previousType != tenantObj.type;
       final target = (redirect != null && redirect.isNotEmpty)
           ? Uri.decodeComponent(redirect)
           : (tenantObj.isBookshop ? '/bookshop' : '/');
@@ -1854,7 +1849,15 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
 
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        if (!kIsWeb && redirect == null && !typeChanged && Navigator.of(context).canPop()) {
+        if (redirect != null && redirect.isNotEmpty) {
+          context.go(Uri.decodeComponent(redirect));
+        } else if (Navigator.of(context).canPop()) {
+          // The select-church screen was pushed on top of the current
+          // route (Navigator.push). Pop it instead of context.go(target):
+          // go() cannot dismiss a route that was pushed, so the screen
+          // stayed on top and the app looked frozen. The router redirect
+          // then lands on the surface matching the newly selected entity
+          // type (church <-> bookshop).
           Navigator.of(context).pop();
         } else {
           context.go(target);

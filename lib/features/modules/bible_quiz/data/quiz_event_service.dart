@@ -248,7 +248,7 @@ class QuizEventService {
     String? bannerUrl,
     int wagerCoins = 0,
   }) async {
-    final userId = _client.auth.currentUser?.id;
+    final userId = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
     if (userId == null) return 'Not authenticated';
 
     try {
@@ -346,7 +346,7 @@ class QuizEventService {
   // ── Participants ──
 
   Future<JoinOutcome> joinEvent(String eventId, {bool payCc = false}) async {
-    final userId = _client.auth.currentUser?.id;
+    final userId = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
     if (userId == null) return JoinOutcome.failed;
 
     try {
@@ -387,7 +387,7 @@ class QuizEventService {
   }
 
   Future<bool> isUserInEvent(String eventId) async {
-    final userId = _client.auth.currentUser?.id;
+    final userId = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
     if (userId == null) return false;
 
     try {
@@ -404,7 +404,7 @@ class QuizEventService {
   }
 
   Future<bool> hasUserPaidPass(String eventId) async {
-    final userId = _client.auth.currentUser?.id;
+    final userId = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
     if (userId == null) return false;
 
     try {
@@ -427,7 +427,7 @@ class QuizEventService {
     required int correctCount,
     required int totalQuestions,
   }) async {
-    final userId = _client.auth.currentUser?.id;
+    final userId = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
     if (userId == null) return;
 
     try {
@@ -471,7 +471,7 @@ class QuizEventService {
   // ── Passes ──
 
   Future<String?> purchasePass(String eventId, {String? paymentRef, double amountZmw = 0}) async {
-    final userId = _client.auth.currentUser?.id;
+    final userId = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
     if (userId == null) return 'Not authenticated';
 
     try {
@@ -498,7 +498,7 @@ class QuizEventService {
     required List<int> answers,
     required List<int> responseTimesMs,
   }) async {
-    final userId = _client.auth.currentUser?.id;
+    final userId = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
     if (userId == null) return null;
 
     try {
@@ -528,7 +528,7 @@ class QuizEventService {
     List<bool>? isCorrect,
     List<int>? responseTimesMs,
   }) async {
-    final userId = _client.auth.currentUser?.id;
+    final userId = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
     if (userId == null) return;
 
     try {
@@ -550,7 +550,7 @@ class QuizEventService {
     String? category,
     String? difficulty,
   }) async {
-    final userId = _client.auth.currentUser?.id;
+    final userId = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
     if (userId == null) return 0;
 
     try {
@@ -574,7 +574,7 @@ class QuizEventService {
     String? category,
     String? difficulty,
   }) async {
-    final userId = _client.auth.currentUser?.id;
+    final userId = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
     if (userId == null) return 0;
 
     try {
@@ -706,7 +706,7 @@ class QuizEventService {
   /// Notify church members of a new quiz event (fire-and-forget).
   void _notifyQuizEventCreated(String title) {
     try {
-      final user = _client.auth.currentUser;
+      final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
       if (user == null) return;
       // Fetch caller's tenant_id
       _client.from('profiles').select('tenant_id').eq('id', user.id).maybeSingle().then((prof) {

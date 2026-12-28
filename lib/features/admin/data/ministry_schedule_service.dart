@@ -71,7 +71,7 @@ class MinistryScheduleService {
   MinistryScheduleService(this._client);
 
   String get _userId {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) {
       throw Exception('Please sign in again to save the schedule.');
     }

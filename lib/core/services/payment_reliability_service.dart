@@ -19,7 +19,7 @@ class PaymentReliabilityService {
     required String method,
     Map<String, dynamic>? metadata,
   }) async {
-    final userId = _client.auth.currentUser?.id;
+    final userId = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
     await _client.from('payment_retry_queue').insert({
       if (userId != null) 'user_id': userId,
       'reference_id': referenceId,
@@ -174,7 +174,7 @@ class PaymentReliabilityService {
 
   /// Get user's pending payments
   Future<List<Map<String, dynamic>>> getMyPendingPayments() async {
-    final userId = _client.auth.currentUser?.id;
+    final userId = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
     if (userId == null) return [];
 
     final result = await _client

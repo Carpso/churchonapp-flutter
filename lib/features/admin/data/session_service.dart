@@ -104,7 +104,7 @@ class SessionService {
 
   /// Best-effort local session record (legacy table). Never throws.
   Future<void> recordSession({String? ipAddress}) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return;
     try {
       final deviceName = await _getDeviceName();
@@ -162,7 +162,7 @@ class SessionService {
   }
 
   Future<void> logoutOtherSessions() async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return;
     try {
       final res = await _client.functions.invoke('manage-sessions', body: {'action': 'revoke_others'});
@@ -180,7 +180,7 @@ class SessionService {
   }
 
   Future<void> logoutAllSessions() async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return;
     try {
       await _client.functions.invoke('manage-sessions', body: {'action': 'revoke_others', 'keep_session_id': ''});
@@ -200,7 +200,7 @@ class SessionService {
   }
 
   Future<List<UserSession>> getAllSessions({String? userId}) async {
-    final targetUserId = userId ?? _client.auth.currentUser?.id;
+    final targetUserId = userId ?? (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
     if (targetUserId == null) return [];
 
     // Prefer real auth sessions from edge function.

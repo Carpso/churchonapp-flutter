@@ -17,16 +17,27 @@ class _ScriptureMemoryScreenState extends ConsumerState<ScriptureMemoryScreen> {
   final List<memory_data.MemoryVerse> _verses = List.from(memory_data.memoryVerses);
 
   double _hideLevel = 0.0; // 0.0 to 1.0
+  int _page = 0;
 
   String _applyMask(String original, double level) {
-    if (level == 0.0) return original;
+    if (level <= 0.0) return original;
     final words = original.split(' ');
-    final toHideCount = (words.length * level).toInt();
+    final toHideCount = (words.length * level).round().clamp(0, words.length);
+    if (toHideCount == 0) return original;
 
-    // Deterministic random generator based on level to mask words
-    for (int i = 0; i < toHideCount; i++) {
-      int index = (i * 7) % words.length;
-      words[index] = "____";
+    // Deterministic but DISTINCT indices. The old `(i * 7) % length` formula
+    // could pick the same word twice, so fewer words were hidden than the
+    // slider promised.
+    final hidden = <int>{};
+    var seed = 7;
+    var guard = 0;
+    while (hidden.length < toHideCount && guard < words.length * 4) {
+      seed = (seed * 31 + 17) % 101;
+      hidden.add(seed % words.length);
+      guard++;
+    }
+    for (final i in hidden) {
+      words[i] = '____';
     }
     return words.join(' ');
   }
@@ -40,12 +51,31 @@ class _ScriptureMemoryScreenState extends ConsumerState<ScriptureMemoryScreen> {
         backgroundColor: Theme.of(context).primaryColor,
         foregroundColor: Colors.black,
       ),
-      body: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 25, vertical: 30),
-        child: PageView.builder(
-          itemCount: _verses.length,
-          itemBuilder: (context, index) => _buildVerseCard(_verses[index]),
-        ),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 14),
+            child: Text(
+              '${_page + 1} / ${_verses.length}',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.bold,
+                color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.5),
+                letterSpacing: 1,
+              ),
+            ),
+          ),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 25, vertical: 20),
+              child: PageView.builder(
+                itemCount: _verses.length,
+                onPageChanged: (i) => setState(() => _page = i),
+                itemBuilder: (context, index) => _buildVerseCard(_verses[index]),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

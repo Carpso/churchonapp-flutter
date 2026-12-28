@@ -242,7 +242,7 @@ class BibleVerseService {
     int? verse,
   }) async {
     try {
-      final user = _client.auth.currentUser;
+      final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
       if (user == null) return [];
 
       // `verse_notes.book_id` is a UUID FK to `bible_books(id)`, but callers
@@ -300,7 +300,7 @@ class BibleVerseService {
     List<String> tags = const [],
   }) async {
     try {
-      final user = _client.auth.currentUser;
+      final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
       if (user == null) return null;
 
       final book = await _client
@@ -370,7 +370,7 @@ class BibleVerseService {
     bool? isLiked,
   }) async {
     try {
-      final user = _client.auth.currentUser;
+      final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
       if (user == null) return null;
 
       final book = await _client
@@ -436,7 +436,7 @@ class BibleVerseService {
   /// Deletes a verse note/highlight entirely (toggle-off + explicit delete).
   Future<bool> deleteVerseNote(String noteId) async {
     try {
-      final user = _client.auth.currentUser;
+      final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
       if (user == null) return false;
       await _client.from('verse_notes').delete().eq('id', noteId);
       return true;
@@ -537,7 +537,7 @@ class BibleVerseService {
           .maybeSingle();
       if (book == null) return [];
 
-      final user = _client.auth.currentUser;
+      final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
       if (user == null) return [];
 
       final response = await _client.functions.invoke('kael-ai', body: {
@@ -690,7 +690,7 @@ class BibleVerseService {
           .map((v) => v['text'] ?? '')
           .join(' ');
 
-      final user = _client.auth.currentUser;
+      final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
       if (user == null) return null;
 
       final summary = await _client.functions.invoke('kael-ai', body: {
@@ -793,7 +793,7 @@ class BibleVerseService {
     required String entryId,
     required bool done,
   }) async {
-    if (_client.auth.currentUser == null) {
+    if ((_client.auth.currentUser ?? _client.auth.currentSession?.user) == null) {
       throw Exception('Not authenticated');
     }
     final result = await _client.rpc(
@@ -812,7 +812,7 @@ class BibleVerseService {
   /// restarts). Returns an empty set on error/empty so the UI never crashes.
   Future<Set<String>> fetchCompletedPlanEntries(String planId) async {
     try {
-      if (_client.auth.currentUser == null || planId.isEmpty) {
+      if ((_client.auth.currentUser ?? _client.auth.currentSession?.user) == null || planId.isEmpty) {
         return <String>{};
       }
       final data = await _client.rpc(

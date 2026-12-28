@@ -84,12 +84,12 @@ class _KycReviewScreenState extends ConsumerState<KycReviewScreen> {
         'kyc_status': 'verified',
         'is_verified': true,
         'verified_at': DateTime.now().toIso8601String(),
-        'verified_by': client.auth.currentUser?.id,
+        'verified_by': (client.auth.currentUser ?? client.auth.currentSession?.user)?.id,
       }).eq('id', userId);
 
       await client.from('kyc_documents').update({
         'status': 'approved',
-        'reviewed_by': client.auth.currentUser?.id,
+        'reviewed_by': (client.auth.currentUser ?? client.auth.currentSession?.user)?.id,
         'updated_at': DateTime.now().toIso8601String(),
       }).eq('user_id', userId);
 
@@ -155,7 +155,7 @@ class _KycReviewScreenState extends ConsumerState<KycReviewScreen> {
       await client.from('kyc_documents').update({
         'status': 'rejected',
         'review_notes': reason,
-        'reviewed_by': client.auth.currentUser?.id,
+        'reviewed_by': (client.auth.currentUser ?? client.auth.currentSession?.user)?.id,
         'updated_at': DateTime.now().toIso8601String(),
       }).eq('user_id', userId);
 

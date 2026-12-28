@@ -68,7 +68,7 @@ class RewardService {
     String title,
     String description,
   ) async {
-    final granterId = _supabase.client.auth.currentUser?.id;
+    final granterId = (_supabase.client.auth.currentUser ?? _supabase.client.auth.currentSession?.user)?.id;
     await _supabase.client.rpc(
       'award_user_coins',
       params: {
@@ -87,7 +87,7 @@ class RewardService {
     String title,
     String description,
   ) async {
-    final granterId = _supabase.client.auth.currentUser?.id;
+    final granterId = (_supabase.client.auth.currentUser ?? _supabase.client.auth.currentSession?.user)?.id;
     await _supabase.client.rpc(
       'award_user_xp',
       params: {
@@ -101,7 +101,7 @@ class RewardService {
   }
 
   Future<void> awardSubscriptionDays(String userId, int days) async {
-    final granterId = _supabase.client.auth.currentUser?.id;
+    final granterId = (_supabase.client.auth.currentUser ?? _supabase.client.auth.currentSession?.user)?.id;
     await _supabase.client.from('user_rewards').insert({
       'user_id': userId,
       'reward_type': 'subscription_days',
@@ -118,7 +118,7 @@ class RewardService {
     String title,
     String description,
   ) async {
-    final granterId = _supabase.client.auth.currentUser?.id;
+    final granterId = (_supabase.client.auth.currentUser ?? _supabase.client.auth.currentSession?.user)?.id;
     await _supabase.client.from('user_rewards').insert({
       'user_id': userId,
       'reward_type': 'badge',

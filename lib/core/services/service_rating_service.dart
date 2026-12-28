@@ -20,7 +20,7 @@ class ServiceRatingService {
     required String context,
     String? contextId,
   }) async {
-    final userId = _client.auth.currentUser?.id;
+    final userId = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
     if (userId == null) throw Exception('Not authenticated');
     if (rating < 1 || rating > 5) throw Exception('Rating must be 1-5');
 
@@ -49,7 +49,7 @@ class ServiceRatingService {
     required String context,
     required String contextId,
   }) async {
-    final userId = _client.auth.currentUser?.id;
+    final userId = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
     if (userId == null) return false;
 
     final existing = await _client

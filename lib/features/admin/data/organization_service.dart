@@ -154,7 +154,7 @@ class OrganizationService {
   /// of" so every dashboard scopes its metrics to the same ids.
   Future<List<Map<String, dynamic>>> resolveMyOrganisations({String? tenantId}) async {
     final orgs = <String, Map<String, dynamic>>{};
-    final uid = _client.auth.currentUser?.id;
+    final uid = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
 
     if (uid != null) {
       try {
@@ -229,7 +229,7 @@ class OrganizationService {
     required String title,
     required Map<String, dynamic> content,
   }) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) throw Exception("Not authenticated");
 
     await _client.from('hierarchical_reports').insert({
@@ -244,7 +244,7 @@ class OrganizationService {
   }
 
   Future<void> approveReport(String reportId, int nextRank, String signOffNote) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) throw Exception("Not authenticated");
 
     final report = await _client.from('hierarchical_reports').select('approval_chain, status').eq('id', reportId).single();

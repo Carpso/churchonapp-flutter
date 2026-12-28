@@ -109,7 +109,7 @@ class _GroupCallScreenState extends ConsumerState<GroupCallScreen> with TickerPr
   Future<void> _loadParticipants() async {
     try {
       final client = ref.read(supabaseServiceProvider).client;
-      final currentUserId = client.auth.currentUser?.id;
+      final currentUserId = (client.auth.currentUser ?? client.auth.currentSession?.user)?.id;
 
       // community_group_members.user_id FKs to auth.users (not profiles.id), so
       // PostgREST cannot embed profiles directly. Fetch memberships, then a

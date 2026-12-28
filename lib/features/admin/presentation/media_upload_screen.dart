@@ -150,7 +150,7 @@ class _MediaUploadScreenState extends ConsumerState<MediaUploadScreen> {
     try {
       final r2Service = ref.read(r2ServiceProvider);
       final client = Supabase.instance.client;
-      final user = client.auth.currentUser;
+      final user = client.auth.currentUser ?? client.auth.currentSession?.user;
       final tenant = ref.read(currentTenantProvider);
 
       final originalName = _selectedName ?? 'upload';
@@ -289,7 +289,7 @@ class _MediaUploadScreenState extends ConsumerState<MediaUploadScreen> {
             .insert({
               'tenant_id': tenantId,
               'church_id': churchId,
-              'user_id': client.auth.currentUser?.id,
+              'user_id': (client.auth.currentUser ?? client.auth.currentSession?.user)?.id,
               'title': _titleController.text,
               'speaker': _speakerController.text.isEmpty ? 'Church Ministry' : _speakerController.text,
               'preacher': _speakerController.text.isEmpty ? 'Church Ministry' : _speakerController.text,

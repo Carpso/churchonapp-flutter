@@ -172,7 +172,7 @@ class _AdPaymentSheetState extends ConsumerState<AdPaymentSheet> {
         return;
       }
       final client = ref.read(supabaseServiceProvider).client;
-      final user = client.auth.currentUser;
+      final user = client.auth.currentUser ?? client.auth.currentSession?.user;
       if (user == null) throw Exception("Not authenticated");
       await client.rpc('add_coins', params: {
         'user_id': user.id,

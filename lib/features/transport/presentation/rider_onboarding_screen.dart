@@ -76,7 +76,7 @@ class _RiderOnboardingScreenState extends ConsumerState<RiderOnboardingScreen> {
   }
 
   Future<void> _loadExistingApplication() async {
-    final userId = Supabase.instance.client.auth.currentUser?.id;
+    final userId = (Supabase.instance.client.auth.currentUser ?? Supabase.instance.client.auth.currentSession?.user)?.id;
     if (userId == null) return;
     try {
       final rows = await Supabase.instance.client
@@ -180,7 +180,7 @@ class _RiderOnboardingScreenState extends ConsumerState<RiderOnboardingScreen> {
     setState(() => _isSubmitting = true);
     try {
       final client = Supabase.instance.client;
-      final userId = client.auth.currentUser?.id;
+      final userId = (client.auth.currentUser ?? client.auth.currentSession?.user)?.id;
       if (userId == null) throw Exception("Not logged in");
 
       final profile = ref.read(profileProvider).value;

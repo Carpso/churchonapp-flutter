@@ -34,7 +34,7 @@ class SosAlertService {
     required String contactName,
     required String contactPhone,
   }) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) throw Exception('Not authenticated');
 
     final position = await _getCurrentLocation();

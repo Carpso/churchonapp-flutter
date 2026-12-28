@@ -161,7 +161,7 @@ class MarketplaceService {
   /// Throws when the insert wrote nothing, so the UI can never report
   /// "posted successfully" for a listing that does not exist.
   Future<String?> postProduct(Map<String, dynamic> productData, {String? tenantId}) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     final rows = await _client
         .from('marketplace_items')
         .insert({

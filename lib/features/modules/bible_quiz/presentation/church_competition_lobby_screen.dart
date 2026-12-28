@@ -62,7 +62,7 @@ class _ChurchCompetitionLobbyScreenState extends ConsumerState<ChurchCompetition
 
   Future<void> _checkPayment(String competitionId) async {
     try {
-      final userId = Supabase.instance.client.auth.currentUser?.id;
+      final userId = (Supabase.instance.client.auth.currentUser ?? Supabase.instance.client.auth.currentSession?.user)?.id;
       if (userId == null) return;
       final existing = await Supabase.instance.client
           .from('quiz_competition_payments')

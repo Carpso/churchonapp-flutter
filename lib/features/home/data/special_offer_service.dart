@@ -67,7 +67,7 @@ final canManageSpecialOffersProvider =
     FutureProvider.autoDispose<bool>((ref) async {
   final client = Supabase.instance.client;
   try {
-    final userId = client.auth.currentUser?.id;
+    final userId = (client.auth.currentUser ?? client.auth.currentSession?.user)?.id;
     if (userId == null) return false;
     final profile = await client
         .from('profiles')

@@ -20,7 +20,7 @@ class StreamLibraryService {
       'is_audio_only, created_at';
 
   Stream<bool> watchSaved(String streamId) {
-    final userId = _client.auth.currentUser?.id;
+    final userId = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
     if (userId == null) return Stream.value(false);
     return _client
         .from('stream_saves')
@@ -35,7 +35,7 @@ class StreamLibraryService {
   }
 
   Future<List<Map<String, dynamic>>> savedStreams() async {
-    final userId = _client.auth.currentUser?.id;
+    final userId = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
     if (userId == null) return const [];
     final rows = await _client
         .from('stream_saves')

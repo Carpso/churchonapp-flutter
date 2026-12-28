@@ -108,7 +108,7 @@ class PrayerService {
     String visibility,
     bool isAnonymous,
   ) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return;
 
     final aiEncouragements = [
@@ -196,7 +196,7 @@ class PrayerService {
     String prayerId,
     List<String> currentPrayers,
   ) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return;
 
     if (currentPraisesContains(currentPrayers, user.id) ||

@@ -26,7 +26,7 @@ class _QuizInviteHandlerScreenState extends ConsumerState<QuizInviteHandlerScree
   Future<void> _joinMatch() async {
     try {
       final client = Supabase.instance.client;
-      final uid = client.auth.currentUser?.id;
+      final uid = (client.auth.currentUser ?? client.auth.currentSession?.user)?.id;
       if (uid == null) {
         setState(() { _status = 'Please log in to join a quiz challenge.'; _error = true; });
         return;

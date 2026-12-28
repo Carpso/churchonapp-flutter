@@ -387,7 +387,7 @@ class _ServiceReportScreenState extends ConsumerState<ServiceReportScreen> {
         date: DateTime.now(),
         serviceDate: DateTime.now(),
         reporterId: profile?.id ??
-            Supabase.instance.client.auth.currentUser?.id ??
+            (Supabase.instance.client.auth.currentUser ?? Supabase.instance.client.auth.currentSession?.user)?.id ??
             'unknown',
         type: _reportType,
       );

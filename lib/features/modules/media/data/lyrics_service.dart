@@ -177,7 +177,7 @@ class LyricsService {
 
   /// Create a new lyric.
   Future<WorshipLyric> createLyric(WorshipLyric lyric) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) throw Exception('Not authenticated');
     final tenant = _ref.read(currentTenantProvider);
 
@@ -268,7 +268,7 @@ class LyricsService {
     required List<String> songIds,
     String? serviceDate,
   }) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) throw Exception('Not authenticated');
     final tenant = _ref.read(currentTenantProvider);
     if (tenant == null) throw Exception('No church selected');

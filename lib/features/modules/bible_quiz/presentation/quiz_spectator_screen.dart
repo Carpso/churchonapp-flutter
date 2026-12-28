@@ -109,7 +109,7 @@ class _QuizSpectatorScreenState extends ConsumerState<QuizSpectatorScreen>
     }
   }
 
-  String? get _uid => Supabase.instance.client.auth.currentUser?.id;
+  String? get _uid => (Supabase.instance.client.auth.currentUser ?? Supabase.instance.client.auth.currentSession?.user)?.id;
 
   @override
   Widget build(BuildContext context) {

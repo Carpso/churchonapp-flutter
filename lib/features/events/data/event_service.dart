@@ -126,7 +126,7 @@ class EventService {
   }
 
   Future<Map<String, dynamic>> createEvent(Map<String, dynamic> eventData) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) throw Exception("Please login first");
 
     String dateStr;
@@ -252,7 +252,7 @@ class EventService {
   
 
   Stream<List<ChurchEvent>> getMyTicketsStream() {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return Stream.value([]);
 
     return _client

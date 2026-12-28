@@ -81,7 +81,7 @@ class WeatherAlertService {
   /// the same as "not opted in".
   Future<WeatherAlertPrefs?> load() async {
     try {
-      final uid = _client.auth.currentUser?.id;
+      final uid = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
       if (uid == null) return null;
       final res = await _client
           .from('weather_alert_preferences')
@@ -98,7 +98,7 @@ class WeatherAlertService {
 
   Future<bool> save(WeatherAlertPrefs prefs) async {
     try {
-      final uid = _client.auth.currentUser?.id;
+      final uid = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
       if (uid == null) return false;
       await _client
           .from('weather_alert_preferences')
@@ -114,7 +114,7 @@ class WeatherAlertService {
   /// possible from notification settings without touching thresholds.
   Future<bool> disable() async {
     try {
-      final uid = _client.auth.currentUser?.id;
+      final uid = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
       if (uid == null) return false;
       await _client
           .from('weather_alert_preferences')

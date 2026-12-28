@@ -11,7 +11,7 @@ class AuditService {
     String? entityId,
     Map<String, dynamic> details = const {},
   }) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return;
 
     await _client.from('admin_audit_log').insert({

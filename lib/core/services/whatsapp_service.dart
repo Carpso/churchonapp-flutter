@@ -36,7 +36,7 @@ class WhatsAppService {
     String? whatsappNumber,
     String? description,
   }) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) throw Exception('Not authenticated');
 
     final updates = <String, dynamic>{

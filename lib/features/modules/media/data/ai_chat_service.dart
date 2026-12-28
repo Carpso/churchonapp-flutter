@@ -85,7 +85,7 @@ static const _fallbackResponses = [
   }
 
   Future<String> createSession(String title) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) throw Exception("Not authenticated");
 
     final response = await _client.from('ai_chat_sessions').insert({
@@ -124,7 +124,7 @@ static const _fallbackResponses = [
   /// deployed yet the query is retried against `created_at` so History never
   /// breaks against an older database.
   Future<List<AiChatSession>> fetchSessions() async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) throw Exception("Not authenticated");
 
     try {
@@ -170,7 +170,7 @@ static const _fallbackResponses = [
 
   /// Deletes every session belonging to the signed-in user.
   Future<void> clearAllSessions() async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) throw Exception("Not authenticated");
     await _client.from('ai_chat_sessions').delete().eq('user_id', user.id);
   }
@@ -561,7 +561,7 @@ static const _fallbackResponses = [
   }
 
   Future<Map<String, dynamic>?> _fetchUserContext() async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return null;
 
     try {

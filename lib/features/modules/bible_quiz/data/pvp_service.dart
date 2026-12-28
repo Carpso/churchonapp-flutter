@@ -152,7 +152,7 @@ class PvPService {
   static const int _maxReconnectAttempts = 5;
   String? _lastMatchId;
 
-  String? get currentUserId => _client.auth.currentUser?.id;
+  String? get currentUserId => (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
 
   /// Opens (or reuses) the single per-user realtime channel and registers a
   /// refresh callback for the requested direction.
@@ -657,7 +657,7 @@ class PvPService {
 
   /// Sweep stale invites (refunds inviters). Call when opening the PvP screen.
   Future<int> expireStaleInvites() async {
-    if (_client.auth.currentUser == null) return 0;
+    if ((_client.auth.currentUser ?? _client.auth.currentSession?.user) == null) return 0;
     try {
       // Server requires the invite lifetime in minutes (matches the 30-minute invite window).
       final res = await _client.rpc(

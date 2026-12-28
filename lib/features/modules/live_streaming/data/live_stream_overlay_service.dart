@@ -117,7 +117,7 @@ class LiveStreamOverlayService {
     final payload = <String, dynamic>{
       'stream_id': streamId,
       'tenant_id': tenantId,
-      'updated_by': _client.auth.currentUser?.id,
+      'updated_by': (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id,
       'updated_at': DateTime.now().toUtc().toIso8601String(),
       if (clearVerse) 'verse_text': null,
       if (clearVerse) 'verse_ref': null,

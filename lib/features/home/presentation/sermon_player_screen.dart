@@ -103,8 +103,6 @@ class _SermonPlayerScreenState extends ConsumerState<SermonPlayerScreen> {
   /// (a direct audio/progressive file — NOT an HLS manifest or a YouTube page).
   bool _hasAudioSource = false;
 
-  String get _audioOnlyPrefKey => 'sermon_audio_only_${widget.sermon.id}';
-
   static bool _looksLikeAudio(String url) {
     final clean = url.split('?').first.toLowerCase();
     return clean.endsWith('.mp3') ||

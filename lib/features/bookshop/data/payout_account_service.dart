@@ -37,7 +37,7 @@ class PayoutAccountService {
   PayoutAccountService(this._client);
 
   Future<PayoutAccount> myPayout() async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return const PayoutAccount();
     final row = await _client
         .from('profiles')
@@ -51,7 +51,7 @@ class PayoutAccountService {
   }
 
   Future<void> saveMyPayout({String? momoNumber, String? network}) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) throw StateError('Not authenticated');
     final trimmed = (momoNumber ?? '').trim();
     await _client.from('profiles').update({

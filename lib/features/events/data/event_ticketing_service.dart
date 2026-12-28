@@ -248,7 +248,7 @@ class EventTicketingService {
   }
 
   Stream<List<EventTicket>> myTicketsStream() {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return Stream.value(const <EventTicket>[]);
     return _client
         .from('event_tickets')

@@ -137,7 +137,7 @@ class TransportService {
   }
 
   Future<void> updateLocation(double lat, double lng, {double? speed}) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return;
 
     // Keep legacy ride_registrations for backwards compat
@@ -185,7 +185,7 @@ class TransportService {
 
   Future<String?> requestRide(LatLng start, LatLng dest, double price,
       {String? pickupLabel, String? destLabel}) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return null;
 
     // Prevent double-booking: passenger can have only one active ride at a time.
@@ -263,7 +263,7 @@ class TransportService {
   }
 
   Stream<RideRequest?> getMyRideRequestStream() {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return Stream.value(null);
 
     return _client
@@ -276,7 +276,7 @@ class TransportService {
   }
 
   Future<RideRequest?> getMyActiveRideRequest() async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return null;
     try {
       final data = await _client
@@ -296,7 +296,7 @@ class TransportService {
   }
 
   Future<DeliveryRequest?> getMyActiveDeliveryRequest() async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return null;
     try {
       final data = await _client
@@ -316,7 +316,7 @@ class TransportService {
   }
 
   Future<bool> acceptRide(String requestId) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return false;
 
     // Prevent driver double-booking: one active ride at a time.
@@ -454,7 +454,7 @@ class TransportService {
   /// Driver counters with a different fare (notifies the passenger).
   Future<void> counterFare(String requestId, double counter) async {
     if (counter < 30 || counter > 10000) throw Exception('Fare must be between K30 and K10000');
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) throw Exception('Not authenticated');
     final res = await _client
         .from('ride_requests')
@@ -488,7 +488,7 @@ class TransportService {
   /// Drivers see the counter in their portal as 'passenger_countered'.
   Future<void> passengerCounterFare(String requestId, double counter) async {
     if (counter < 30 || counter > 10000) throw Exception('Fare must be between K30 and K10000');
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) throw Exception('Not authenticated');
     final round = await _nextNegotiationRound('ride_requests', requestId);
     await _client.from('ride_requests').update({
@@ -502,7 +502,7 @@ class TransportService {
 
   /// Passenger accepts the driver's counter-offer → locks fare and accepts ride.
   Future<void> acceptCounterOffer(String requestId) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return;
     await _client.from('ride_requests').update({
       'status': 'accepted',
@@ -515,7 +515,7 @@ class TransportService {
   /// Driver accepts the passenger's counter-offer at the agreed fare.
   /// Atomic: only succeeds while the request is still pending.
   Future<bool> acceptPassengerCounter(String requestId) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) throw Exception('Not authenticated');
     final result = await _client
         .from('ride_requests')
@@ -559,7 +559,7 @@ class TransportService {
 
   /// Passenger cancels their own pending request.
   Future<void> cancelRide(String requestId) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) throw Exception('Not authenticated');
     await _client.from('ride_requests').update({
       'status': 'cancelled',
@@ -572,7 +572,7 @@ class TransportService {
   /// or already `accepted`, so a stale/abandoned row can never block a new
   /// request. Only the ride's own rider may call this.
   Future<void> cancelActiveRide(String requestId) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) throw Exception('Not authenticated');
     await _client.from('ride_requests').update({
       'status': 'cancelled',
@@ -617,7 +617,7 @@ class TransportService {
   /// Driver counters a delivery fare (notifies the sender).
   Future<void> counterDeliveryFare(String deliveryId, double counter) async {
     if (counter < 30 || counter > 10000) throw Exception('Fare must be between K30 and K10000');
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) throw Exception('Not authenticated');
     final res = await _client
         .from('delivery_requests')
@@ -650,7 +650,7 @@ class TransportService {
   /// Sender counters the courier's offer (inDrive-style back-and-forth).
   Future<void> senderCounterFare(String deliveryId, double counter) async {
     if (counter < 30 || counter > 10000) throw Exception('Fare must be between K30 and K10000');
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) throw Exception('Not authenticated');
     final round = await _nextNegotiationRound('delivery_requests', deliveryId);
     await _client.from('delivery_requests').update({
@@ -675,7 +675,7 @@ class TransportService {
   /// Courier accepts the sender's counter-offer at the agreed fare.
   /// Atomic: only succeeds while the delivery is still pending.
   Future<bool> acceptSenderCounter(String deliveryId) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) throw Exception('Not authenticated');
     final result = await _client
         .from('delivery_requests')
@@ -719,7 +719,7 @@ class TransportService {
 
   /// Sender cancels their own pending delivery request.
   Future<void> cancelDelivery(String deliveryId) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) throw Exception('Not authenticated');
     await _client.from('delivery_requests').update({
       'status': 'cancelled',
@@ -758,7 +758,7 @@ class TransportService {
 
   /// Driver's accepted requests that the passenger has NOT paid yet.
   Stream<List<RideRequest>> getMyAcceptedRidesStream() {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return const Stream.empty();
     return _client
         .from('ride_requests')
@@ -772,7 +772,7 @@ class TransportService {
 
   /// Couriers' accepted deliveries that the sender has NOT paid yet.
   Stream<List<DeliveryRequest>> getMyAcceptedDeliveriesStream() {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return const Stream.empty();
     return _client
         .from('delivery_requests')
@@ -852,7 +852,7 @@ class TransportService {
     String? pickupLabel,
     String? destLabel,
   }) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return null;
 
     try {
@@ -906,7 +906,7 @@ class TransportService {
   }
 
   Future<bool> acceptDelivery(String deliveryId) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) throw Exception('Not authenticated');
 
     try {
@@ -1000,7 +1000,7 @@ class TransportService {
   }
 
   Stream<DeliveryRequest?> getMyDeliveryStream() {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return const Stream.empty();
 
     return _client

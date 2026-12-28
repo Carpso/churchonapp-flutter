@@ -468,7 +468,7 @@ class CareService {
       if (envelopeCode != null && envelopeCode.isNotEmpty)
         'envelope_code': envelopeCode,
       if (notes != null && notes.isNotEmpty) 'notes': notes,
-      'created_by': _client.auth.currentUser?.id,
+      'created_by': (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id,
     });
     _invalidateHouseholds(onChanged);
   }
@@ -578,7 +578,7 @@ class CareService {
       'ushers': ushers,
       'musicians': musicians,
       'notes': notes,
-      if (id == null) 'created_by': _client.auth.currentUser?.id,
+      if (id == null) 'created_by': (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id,
     };
     if (id == null) {
       final res = await _client.from('service_plans').insert(row).select('id').single();
@@ -678,7 +678,7 @@ class CareService {
       if (phoneNumber != null && phoneNumber.trim().isNotEmpty)
         'phone_number': phoneNumber.trim(),
       if (notes != null && notes.isNotEmpty) 'notes': notes,
-      'created_by': _client.auth.currentUser?.id,
+      'created_by': (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id,
     });
   }
 
@@ -774,7 +774,7 @@ class CareService {
       'tenant_id': tenantId,
       'user_id': userId,
       'scope': scope,
-      'granted_by': _client.auth.currentUser?.id,
+      'granted_by': (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id,
     }, onConflict: 'tenant_id,user_id,scope');
   }
 

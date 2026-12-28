@@ -103,7 +103,7 @@ final storiesProvider = FutureProvider<List<StoryGroup>>((ref) async {
     final list = (rows as List).cast<Map<String, dynamic>>();
     if (list.isEmpty) return [];
 
-    final me = client.auth.currentUser?.id;
+    final me = (client.auth.currentUser ?? client.auth.currentSession?.user)?.id;
     final ids = list.map((s) => s['user_id'].toString()).toSet().toList();
 
     // Two-step profile lookup (no FK-name dependency).
@@ -157,7 +157,7 @@ class StoriesBar extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final async = ref.watch(storiesProvider);
     final theme = Theme.of(context);
-    final uid = ref.watch(supabaseServiceProvider).client.auth.currentUser?.id;
+    final uid = (ref.watch(supabaseServiceProvider).client.auth.currentUser ?? ref.watch(supabaseServiceProvider).client.auth.currentSession?.user)?.id;
 
     return SizedBox(
       height: 104,
@@ -459,7 +459,7 @@ class _StoryViewerScreenState extends ConsumerState<StoryViewerScreen>
   Widget build(BuildContext context) {
     final story = _current[_story];
     final meId =
-        ref.read(supabaseServiceProvider).client.auth.currentUser?.id;
+        (ref.read(supabaseServiceProvider).client.auth.currentUser ?? ref.read(supabaseServiceProvider).client.auth.currentSession?.user)?.id;
     final media = (story['media_url'] ?? '').toString();
     final caption = (story['caption'] ?? '').toString();
     final isVideo = (story['media_type'] ?? 'image') == 'video';

@@ -86,7 +86,7 @@ class SermonNotesService {
     bool isAiGenerated = false,
     String? aiPrompt,
   }) async {
-    final userId = _client.auth.currentUser?.id;
+    final userId = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
 
     final result = await _client
         .from('sermon_notes')

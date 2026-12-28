@@ -102,7 +102,7 @@ class DailyChallengeService {
   }
 
   Future<DailyChallengeResult?> getTodaysResult() async {
-    final uid = _client.auth.currentUser?.id;
+    final uid = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
     if (uid == null) return null;
 
     try {
@@ -133,7 +133,7 @@ class DailyChallengeService {
     required List<int> answers,
     required List<int> responseTimesMs,
   }) async {
-    final uid = _client.auth.currentUser?.id;
+    final uid = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
     if (uid == null) return null;
 
     try {

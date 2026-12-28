@@ -468,7 +468,7 @@ class _EventDetailsScreenState extends ConsumerState<EventDetailsScreen> {
     // instantiates AuthNotifier (and its timer) on a screen that otherwise
     // needs no session, and the server already enforces who may link a stream
     // (`set_stream_event` checks authorship + platform staff).
-    final signedIn = Supabase.instance.client.auth.currentUser != null;
+    final signedIn = (Supabase.instance.client.auth.currentUser ?? Supabase.instance.client.auth.currentSession?.user) != null;
     final theme = Theme.of(context);
 
     if (link == null) {

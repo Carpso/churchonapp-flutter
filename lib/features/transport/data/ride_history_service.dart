@@ -62,7 +62,7 @@ class RideHistoryService {
   RideHistoryService(this._client);
 
   Future<void> saveRide(RideHistory ride) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return;
     await _client.from('ride_history').insert({
       ...ride.toMap(),
@@ -71,7 +71,7 @@ class RideHistoryService {
   }
 
   Future<List<RideHistory>> getRideHistory() async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return [];
     final res = await _client
         .from('ride_history')
@@ -82,7 +82,7 @@ class RideHistoryService {
   }
 
   Stream<List<RideHistory>> streamRideHistory() {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return Stream.value([]);
     return _client
         .from('ride_history')

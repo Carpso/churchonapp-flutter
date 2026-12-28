@@ -137,7 +137,7 @@ class _CreateStoryScreenState extends ConsumerState<CreateStoryScreen> {
     try {
       final client = ref.read(supabaseServiceProvider).client;
       final r2 = R2Service(client);
-      final uid = client.auth.currentUser?.id;
+      final uid = (client.auth.currentUser ?? client.auth.currentSession?.user)?.id;
       if (uid == null) throw Exception('Not authenticated');
 
       final bytes = await file.readAsBytes();

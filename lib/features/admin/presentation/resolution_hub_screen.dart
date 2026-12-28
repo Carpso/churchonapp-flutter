@@ -353,7 +353,7 @@ class _ResolutionHubScreenState extends ConsumerState<ResolutionHubScreen> {
   String _buildLoadErrorReport(String table, Object? error) => [
         'COA RESOLUTION HUB — LOAD FAILURE',
         'timestamp: ${DateTime.now().toUtc().toIso8601String()}',
-        'user_id: ${Supabase.instance.client.auth.currentUser?.id ?? '-'}',
+        'user_id: ${(Supabase.instance.client.auth.currentUser ?? Supabase.instance.client.auth.currentSession?.user)?.id ?? '-'}',
         'operation: load_$table',
         'error: $error',
       ].join('\n');
@@ -437,7 +437,7 @@ class _ResolutionHubScreenState extends ConsumerState<ResolutionHubScreen> {
         final report = [
           'COA RESOLUTION HUB — UPDATE FAILURE',
           'timestamp: ${DateTime.now().toUtc().toIso8601String()}',
-          'user_id: ${client.auth.currentUser?.id ?? '-'}',
+          'user_id: ${(client.auth.currentUser ?? client.auth.currentSession?.user)?.id ?? '-'}',
           'tenant_id: ${(row['profiles'] as Map?)?['tenant_id'] ?? row['tenant_id'] ?? '-'}',
           'operation: update_$table (status=${updated['status']})',
           'record_id: ${row['id']}',

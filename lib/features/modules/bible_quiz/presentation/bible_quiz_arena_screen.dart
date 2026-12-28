@@ -662,7 +662,7 @@ class _BibleQuizArenaScreenState extends ConsumerState<BibleQuizArenaScreen>
         final isTournament = widget.eventId != null;
         _engineSession = engine.QuizSession(
           id: 'arena_${DateTime.now().millisecondsSinceEpoch}',
-          userId: Supabase.instance.client.auth.currentUser?.id ?? 'anon',
+          userId: (Supabase.instance.client.auth.currentUser ?? Supabase.instance.client.auth.currentSession?.user)?.id ?? 'anon',
           mode: isTournament ? engine.QuizMode.tournament : engine.QuizMode.practice,
           questions: _questions.map(_toEngineQuestion).toList(),
           tenantToken: isTournament ? widget.eventId : null,

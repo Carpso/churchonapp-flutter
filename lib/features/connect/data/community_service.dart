@@ -115,7 +115,7 @@ class CommunityService {
   // ── Create / edit ─────────────────────────────────────────────────────────
 
   Future<({String? tenantId, String? churchId})> _myIdentity() async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return (tenantId: null, churchId: null);
     try {
       final p = await _client
@@ -139,7 +139,7 @@ class CommunityService {
     String? description,
     bool isPublic = true,
   }) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return null;
     final me = await _myIdentity();
     if (me.tenantId == null) return null;
@@ -200,7 +200,7 @@ class CommunityService {
     bool isAnnouncement = false,
     bool isPublic = true,
   }) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return null;
     final me = await _myIdentity();
     // The community's tenancy is authoritative; a lookup failure must surface
@@ -266,7 +266,7 @@ class CommunityService {
 
   /// Check if the current user has joined a group
   Future<bool> isMember(String groupId) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return false;
     try {
       final existing = await _client
@@ -282,7 +282,7 @@ class CommunityService {
   }
 
   Future<bool> joinGroup(String groupId) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return false;
     try {
       final existing = await _client
@@ -311,7 +311,7 @@ class CommunityService {
   }
 
   Future<bool> leaveGroup(String groupId) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return false;
     try {
       final rows = await _client

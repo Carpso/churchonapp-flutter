@@ -183,7 +183,7 @@ class _MigrationImportScreenState
       return;
     }
     final client = Supabase.instance.client;
-    final user = client.auth.currentUser;
+    final user = client.auth.currentUser ?? client.auth.currentSession?.user;
     final chosen = [
       for (final i in _selectedProducts) _products[i],
     ];

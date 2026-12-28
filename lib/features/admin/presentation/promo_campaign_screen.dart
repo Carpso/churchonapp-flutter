@@ -228,7 +228,7 @@ class _PromoCampaignScreenState extends ConsumerState<PromoCampaignScreen> {
               onPressed: isSubmitting ? null : () async {
                 setState(() => isSubmitting = true);
                 try {
-                  final userId = ref.read(supabaseServiceProvider).client.auth.currentUser?.id ?? '';
+                  final userId = (ref.read(supabaseServiceProvider).client.auth.currentUser ?? ref.read(supabaseServiceProvider).client.auth.currentSession?.user)?.id ?? '';
                   final data = {
                     'title': titleC.text,
                     'description': descC.text.isNotEmpty ? descC.text : null,

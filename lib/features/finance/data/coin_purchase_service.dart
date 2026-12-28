@@ -71,7 +71,7 @@ class CoinPurchaseService {
     required String paymentRef,
     required String paymentMethod,
   }) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) {
       return const CoinPurchaseResult(success: false, error: "Not authenticated");
     }
@@ -99,7 +99,7 @@ class CoinPurchaseService {
   }
 
   Future<int> getCoins() async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return 0;
 
     final res = await _client
@@ -112,7 +112,7 @@ class CoinPurchaseService {
   }
 
   Future<List<Map<String, dynamic>>> getPurchaseHistory() async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return [];
 
     try {

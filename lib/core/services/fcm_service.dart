@@ -492,7 +492,7 @@ class FcmService {
   /// the server had no device to push to.
   Future<void> syncToken() async {
     try {
-      if (ref.read(supabaseServiceProvider).client.auth.currentUser == null) {
+      if ((ref.read(supabaseServiceProvider).client.auth.currentUser ?? ref.read(supabaseServiceProvider).client.auth.currentSession?.user) == null) {
         return;
       }
       final token = await FirebaseMessaging.instance.getToken();

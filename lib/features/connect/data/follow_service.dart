@@ -8,7 +8,7 @@ class FollowService {
   FollowService(this._client);
 
   Future<bool> isFollowing(String userId) async {
-    final me = _client.auth.currentUser?.id;
+    final me = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
     if (me == null) return false;
     final res = await _client
         .from('user_follows')
@@ -20,7 +20,7 @@ class FollowService {
   }
 
   Future<bool> toggleFollow(String userId) async {
-    final me = _client.auth.currentUser?.id;
+    final me = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
     if (me == null) throw Exception("Not authenticated");
     final existing = await _client
         .from('user_follows')

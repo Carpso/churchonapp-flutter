@@ -28,7 +28,7 @@ class StoryService {
   final SupabaseClient _client;
   StoryService(this._client);
 
-  String? get _uid => _client.auth.currentUser?.id;
+  String? get _uid => (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
 
   // ── Durations ─────────────────────────────────────────────────────────────
   /// Clamp to the allowed window (client mirror of the server cap).

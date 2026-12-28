@@ -52,7 +52,7 @@ class _QuizBracketScreenState extends ConsumerState<QuizBracketScreen> {
   @override
   void initState() {
     super.initState();
-    _uid = Supabase.instance.client.auth.currentUser?.id;
+    _uid = (Supabase.instance.client.auth.currentUser ?? Supabase.instance.client.auth.currentSession?.user)?.id;
     _tick();
     _heartbeat = Timer.periodic(const Duration(seconds: 30), (_) => _tick());
   }

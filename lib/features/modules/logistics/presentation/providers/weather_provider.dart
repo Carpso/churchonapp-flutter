@@ -87,7 +87,7 @@ final exactWeatherLocationProvider = FutureProvider.autoDispose<
     ({double latitude, double longitude, String source})?>((ref) async {
   // 1. Profile coordinates.
   try {
-    final uid = Supabase.instance.client.auth.currentUser?.id;
+    final uid = (Supabase.instance.client.auth.currentUser ?? Supabase.instance.client.auth.currentSession?.user)?.id;
     if (uid != null) {
       final row = await Supabase.instance.client
           .from('profiles')

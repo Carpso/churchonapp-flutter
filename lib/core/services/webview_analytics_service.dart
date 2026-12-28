@@ -15,7 +15,7 @@ class WebviewAnalyticsService {
   /// Fire-and-forget: an analytics failure must never block the navigation.
   Future<void> recordOpen(String url, {String? source, String? tenantId}) async {
     try {
-      final uid = _client.auth.currentUser?.id;
+      final uid = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
       await _client.from('webview_opens').insert({
         'user_id': uid,
         'tenant_id': tenantId,

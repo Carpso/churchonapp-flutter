@@ -163,7 +163,7 @@ class CriticalDataCache {
 
   /// Cache user profile
   Future<void> cacheUserProfile() async {
-    final userId = _client.auth.currentUser?.id;
+    final userId = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
     if (userId == null) return;
 
     try {
@@ -263,7 +263,7 @@ class CriticalDataCache {
 
   /// Cache all critical data
   Future<void> cacheAllCriticalData() async {
-    final userId = _client.auth.currentUser?.id;
+    final userId = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
     if (userId == null) return;
 
     // Get user's church (tenant_id, not church_id)

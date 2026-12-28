@@ -136,7 +136,7 @@ Venue: ${_venueController.text}
     setState(() => _isPosting = true);
     try {
       final client = Supabase.instance.client;
-      final user = client.auth.currentUser;
+      final user = client.auth.currentUser ?? client.auth.currentSession?.user;
       final tenant = ref.read(currentTenantProvider);
       if (user == null) {
         throw Exception("Not signed in");

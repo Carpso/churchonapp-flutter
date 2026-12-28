@@ -23,7 +23,7 @@ class LibraryItem {
 // 1. Provider to fetch library items from Supabase
 final myLibraryProvider = FutureProvider<List<LibraryItem>>((ref) async {
   final client = ref.watch(supabaseServiceProvider).client;
-  final user = client.auth.currentUser;
+  final user = client.auth.currentUser ?? client.auth.currentSession?.user;
 
   if (user == null) {
     return [];

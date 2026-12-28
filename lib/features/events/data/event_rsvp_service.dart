@@ -18,7 +18,7 @@ class EventRsvpService {
     int guests = 0,
     String? notes,
   }) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) throw Exception('Please login to RSVP');
 
     // Check capacity
@@ -106,7 +106,7 @@ class EventRsvpService {
 
   /// Cancel / decline an RSVP.
   Future<void> cancelRsvp(String eventId) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) throw Exception('Not authenticated');
 
     await _client
@@ -120,7 +120,7 @@ class EventRsvpService {
 
   /// Get current user's RSVP status for an event.
   Future<Map<String, dynamic>?> getMyRsvp(String eventId) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return null;
 
     return await _client
@@ -216,7 +216,7 @@ class EventRsvpService {
   Future<String> generateTicketQr({
     required String eventId,
   }) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) throw Exception('Not authenticated');
 
     final codeGen = _ref.read(codeGeneratorProvider);

@@ -223,7 +223,7 @@ class NetworkService {
   }
 
   Future<void> connectToChurch(String churchId) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return;
     final existing = await _client
         .from('church_connections')
@@ -267,7 +267,7 @@ class NetworkService {
     required String title,
     required String content,
   }) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     final tenant = _ref.read(currentTenantProvider);
     if (user == null || tenant == null) return false;
 
@@ -304,7 +304,7 @@ class NetworkService {
     required String title,
     String? description,
   }) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     final tenant = _ref.read(currentTenantProvider);
     if (user == null || tenant == null) return false;
     await _client.from('network_activity').insert({

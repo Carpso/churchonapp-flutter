@@ -338,7 +338,7 @@ class _CreateKlipScreenState extends ConsumerState<CreateKlipScreen> {
       if (_thumbnailUrl == null && _thumbFile != null) {
         try {
           final r2 = ref.read(r2ServiceProvider);
-          final uid = Supabase.instance.client.auth.currentUser?.id ?? 'anon';
+          final uid = (Supabase.instance.client.auth.currentUser ?? Supabase.instance.client.auth.currentSession?.user)?.id ?? 'anon';
           _thumbnailUrl = await r2.uploadFile(
             _thumbFile!,
             'klips/thumbs/${uid}_${DateTime.now().millisecondsSinceEpoch}_thumb.jpg',

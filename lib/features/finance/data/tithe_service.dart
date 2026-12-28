@@ -18,7 +18,7 @@ class TitheService {
   /// same real member code is recognized across profile card / tithe card / QR.
   Future<TitheCard?> getTitheCard(String tenantId, String userId) async {
     try {
-      final user = _client.auth.currentUser;
+      final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
       if (user == null) return null;
 
       final profile = await _client
@@ -288,7 +288,7 @@ class TitheService {
   }
 
   Future<void> giveTithe(double amount, String paymentMethod, {bool isAnonymous = false}) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return;
 
     String? tenantId;

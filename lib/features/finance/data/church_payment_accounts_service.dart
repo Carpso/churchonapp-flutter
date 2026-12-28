@@ -269,9 +269,61 @@ String? resolveGivingPhone(List<ChurchPaymentAccount> accounts) {
 // Service
 // ===========================================================================
 
+/// Zambian commercial banks offered wherever a tenant/COA records a bank
+/// account for disbursement (Payment Accounts + COA Bank Review).
+const kZambianBanks = [
+  'ZANACO Bank',
+  'Stanbic Bank Zambia',
+  'FNB Zambia',
+  'Standard Chartered Bank',
+  'Absa Bank Zambia',
+  'Atlas Mara Bank',
+  'Access Bank Zambia',
+  'Bank of China (Zambia)',
+  'Industrial and Commercial Bank of China',
+  'Indo Zambia Bank',
+  'Investrust Bank',
+  'FINCA Zambia',
+  'Cavmont Bank',
+  'Ecobank Zambia',
+  'United Bank for Africa (UBA)',
+  'National Savings and Credit Bank (NATSAVE)',
+  'Zambia National Building Society (ZNBS)',
+  'Other',
+];
+
 class ChurchPaymentAccountsService {
   final SupabaseClient _client;
   ChurchPaymentAccountsService(this._client);
+
+  /// Financial audit trail: every payout-account change is logged to
+  /// `audit_logs` (COA-visible). Best-effort — a failed audit insert must
+  /// never block the financial write itself. Phone numbers are masked to
+  /// their last 4 digits; full numbers never enter the audit log.
+  Future<void> _audit(
+    String action,
+    String entityId,
+    Map<String, dynamic> details,
+  ) async {
+    try {
+      final user = _client.auth.currentUser ??
+          _client.auth.currentSession?.user;
+      await _client.from('audit_logs').insert({
+        'action': action,
+        'entity_type': 'church_payment_account',
+        'entity_id': entityId,
+        'user_id': user?.id,
+        'details': details,
+      });
+    } catch (e) {
+      debugPrint('Payment account audit log failed (non-fatal): $e');
+    }
+  }
+
+  static String _maskPhone(String phone) {
+    final digits = phone.replaceAll(RegExp(r'\D'), '');
+    return digits.length >= 4 ? digits.substring(digits.length - 4) : digits;
+  }
 
   /// Resolves a `currentTenantProvider` id to a real `churches.id`.
   ///
@@ -422,11 +474,24 @@ class ChurchPaymentAccountsService {
     // The integration point: keep the legacy column the existing giving chain
     // reads in step with the register.
     await syncPrimaryToChurchesRow(church, saved);
+    await _audit(
+      id == null ? 'payment_account_created' : 'payment_account_updated',
+      saved.id,
+      {
+        'church_id': church,
+        'purpose': saved.purpose,
+        'network': saved.network,
+        'phone_last4': _maskPhone(saved.phone),
+        'is_primary': saved.isPrimary,
+        'is_active': saved.isActive,
+      },
+    );
     return saved;
   }
 
   Future<void> deleteAccount(String id) async {
     await _client.from('church_payment_accounts').delete().eq('id', id);
+    await _audit('payment_account_deleted', id, {'account_id': id});
   }
 
   /// Promotes one account for its purpose, demoting its siblings and forcing it
@@ -449,7 +514,13 @@ class ChurchPaymentAccountsService {
       }
     }
     if (decoded is Map) {
-      return ChurchPaymentAccount.fromMap(Map<String, dynamic>.from(decoded));
+      final account = ChurchPaymentAccount.fromMap(Map<String, dynamic>.from(decoded));
+      await _audit(
+        'payment_account_primary_set',
+        id,
+        {'account_id': id, 'is_primary': true},
+      );
+      return account;
     }
 
     // RPC returned nothing readable — re-read so the caller still gets a row.
@@ -460,9 +531,15 @@ class ChurchPaymentAccountsService {
         .limit(1);
     final list = rows as List;
     if (list.isEmpty) throw Exception('Could not set the primary account');
-    return ChurchPaymentAccount.fromMap(
+    final account = ChurchPaymentAccount.fromMap(
       Map<String, dynamic>.from(list.first as Map),
     );
+    await _audit(
+      'payment_account_primary_set',
+      id,
+      {'account_id': id, 'is_primary': true},
+    );
+    return account;
   }
 
   /// Flips [isActive]. An account that is deactivated must not stay primary, or
@@ -484,7 +561,13 @@ class ChurchPaymentAccountsService {
         .eq('id', id)
         .select()
         .single();
-    return ChurchPaymentAccount.fromMap(Map<String, dynamic>.from(row as Map));
+    final account = ChurchPaymentAccount.fromMap(Map<String, dynamic>.from(row as Map));
+    await _audit(
+      isActive ? 'payment_account_activated' : 'payment_account_deactivated',
+      id,
+      {'account_id': id, 'is_active': isActive},
+    );
+    return account;
   }
 
   Future<ChurchPaymentAccount?> _fetchOne(String id) async {

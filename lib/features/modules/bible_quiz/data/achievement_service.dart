@@ -42,7 +42,7 @@ class AchievementService {
 
   Future<List<Achievement>> getAllAchievements() async {
     try {
-      final uid = _client.auth.currentUser?.id;
+      final uid = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
       final res = await _client
           .from('achievements')
           .select('*, user_achievements!left(user_id, unlocked_at)')
@@ -65,7 +65,7 @@ class AchievementService {
   }
 
   Future<List<Achievement>> getUnlockedAchievements() async {
-    final uid = _client.auth.currentUser?.id;
+    final uid = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
     if (uid == null) return [];
 
     try {
@@ -85,7 +85,7 @@ class AchievementService {
   }
 
   Future<bool> unlockAchievement(String achievementId) async {
-    final uid = _client.auth.currentUser?.id;
+    final uid = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
     if (uid == null) return false;
 
     try {

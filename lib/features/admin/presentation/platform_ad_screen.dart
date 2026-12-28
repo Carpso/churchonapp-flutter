@@ -159,7 +159,7 @@ class _PlatformAdScreenState extends ConsumerState<PlatformAdScreen> {
                 setState(() => isSubmitting = true);
                 try {
                   final supabase = ref.read(supabaseServiceProvider);
-                  final userId = supabase.client.auth.currentUser?.id ?? '';
+                  final userId = (supabase.client.auth.currentUser ?? supabase.client.auth.currentSession?.user)?.id ?? '';
                   final fromContext = ref.read(currentTenantProvider)?.id;
                   String? tenantId = fromContext;
                   if ((tenantId == null || tenantId.isEmpty) && userId.isNotEmpty) {

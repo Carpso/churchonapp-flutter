@@ -66,7 +66,7 @@ class MapLiveService {
     double? heading,
     double? speedKmh,
   }) async {
-    final me = _client.auth.currentUser?.id;
+    final me = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
     await _client.from('bus_locations').insert({
       'bus_id': busId,
       'tenant_id': tenantId,
@@ -161,7 +161,7 @@ class MapLiveService {
       'status': 'Reported',
       if (lat != null) 'lat': lat,
       if (lng != null) 'lng': lng,
-      'reported_by': _client.auth.currentUser?.id,
+      'reported_by': (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id,
       'expires_at':
           DateTime.now().add(const Duration(hours: 6)).toIso8601String(),
     });
@@ -274,7 +274,7 @@ class MapLiveService {
       if (toLabel != null) 'to_label': toLabel,
       if (via != null) 'via': via,
       'icon': iconName,
-      'created_by': _client.auth.currentUser?.id,
+      'created_by': (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id,
     });
   }
 

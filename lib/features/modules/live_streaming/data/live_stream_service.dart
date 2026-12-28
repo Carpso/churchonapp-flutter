@@ -301,7 +301,7 @@ class LiveStreamService {
           'stream_key': key,
           'hls_url': hlsUrl,
           'rtmp_url': rtmpUrl,
-          'created_by': _client.auth.currentUser?.id,
+          'created_by': (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id,
         })
         .select()
         .single();
@@ -359,7 +359,7 @@ class LiveStreamService {
   }) async {
     await _client.from('live_chat_messages').insert({
       'stream_id': streamId,
-      'user_id': _client.auth.currentUser?.id,
+      'user_id': (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id,
       'content': message,
     });
   }
@@ -376,7 +376,7 @@ class LiveStreamService {
 
   /// Toggle prayer request during stream
   Future<void> togglePrayerRequest(String streamId) async {
-    final userId = _client.auth.currentUser?.id;
+    final userId = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
     if (userId == null) return;
 
     final existing = await _client

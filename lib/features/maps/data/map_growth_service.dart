@@ -52,7 +52,7 @@ class MapGrowthService {
     String? tenantId,
   }) async {
     try {
-      final uid = _client.auth.currentUser?.id;
+      final uid = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
       if (uid == null) return;
 
       // Reject nonsense before it reaches the database (the table has CHECK

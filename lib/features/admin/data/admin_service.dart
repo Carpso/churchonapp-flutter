@@ -182,7 +182,7 @@ class AdminService {
   // --- Payout Management ---
 
   Future<void> requestPayout({required double amount, required String mobileNumber, required String network}) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return;
 
     await _client.from('payout_requests').insert({

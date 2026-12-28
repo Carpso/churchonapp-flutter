@@ -8,7 +8,7 @@ class XpService {
   final SupabaseClient _client = Supabase.instance.client;
 
   Future<Map<String, dynamic>> getUserXp() async {
-    final uid = _client.auth.currentUser?.id;
+    final uid = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
     if (uid == null) return {'xp': 0, 'level': 1};
 
     try {

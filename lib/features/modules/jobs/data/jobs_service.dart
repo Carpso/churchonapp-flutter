@@ -18,7 +18,7 @@ class JobsService {
   }
 
   Future<void> postJob(Job job) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     final map = job.toMap();
     if (user != null) map['user_id'] = user.id;
     await _client.from('jobs').insert(map);
@@ -65,7 +65,7 @@ class JobsService {
   }
 
   Stream<List<Job>> streamMyJobPostings() {
-    final userId = _client.auth.currentUser?.id;
+    final userId = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
     if (userId == null) return Stream.value([]);
     return _client
         .from('jobs')

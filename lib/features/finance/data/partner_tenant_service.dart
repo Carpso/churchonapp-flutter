@@ -158,7 +158,7 @@ class PartnerTenantService {
     required int coinsRequired,
     required String offerTitle,
   }) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) throw Exception("Not authenticated");
 
     // Check user coin balance

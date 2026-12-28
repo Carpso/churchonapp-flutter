@@ -69,7 +69,7 @@ class _BookshopOnboardingScreenState extends ConsumerState<BookshopOnboardingScr
     setState(() => _isSubmitting = true);
     try {
       final client = Supabase.instance.client;
-      final userId = client.auth.currentUser?.id;
+      final userId = (client.auth.currentUser ?? client.auth.currentSession?.user)?.id;
       if (userId == null) throw Exception("Not logged in");
 
       final response = await client.functions.invoke('create-bookshop', body: {

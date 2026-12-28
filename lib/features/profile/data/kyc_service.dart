@@ -33,7 +33,7 @@ class KycService {
   KycService(this._client);
 
   Future<KycStatus> getStatus() async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return KycStatus.unverified;
     final res = await _client.from('profiles').select('kyc_status').eq('id', user.id).maybeSingle();
     if (res == null) return KycStatus.unverified;
@@ -109,7 +109,7 @@ class KycService {
   /// Encrypts + uploads to the private KYC vault and returns the stored
   /// `r2://` reference (callers like verification requests record it).
   Future<String?> submitDocumentBytes({required Uint8List bytes, required String documentType}) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) throw Exception("Not authenticated");
 
     final userSecret = _deriveEncryptionKey(user.id);
@@ -144,7 +144,7 @@ class KycService {
   }
 
   Future<String?> submitSelfieBytes({required Uint8List bytes}) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) throw Exception("Not authenticated");
 
     final userSecret = _deriveEncryptionKey(user.id);
@@ -171,7 +171,7 @@ class KycService {
   }
 
   Future<List<KycDocument>> getDocuments() async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return [];
     final data = await _client.from('kyc_documents').select().eq('user_id', user.id).order('created_at', ascending: false);
     return (data as List).map((map) => KycDocument.fromMap(map)).toList();

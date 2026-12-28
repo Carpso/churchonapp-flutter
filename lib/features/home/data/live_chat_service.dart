@@ -52,7 +52,7 @@ class LiveChatService {
   /// `stream_id` so an insert on any other stream never reaches this screen —
   /// this is what stops an ended stream's chat leaking into the next one.
   Stream<List<LiveChatMessage>> streamLiveMessages(String streamId) {
-    final currentUserId = _client.auth.currentUser?.id ?? '';
+    final currentUserId = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id ?? '';
 
     return _client
         .from('live_chat_messages')
@@ -73,7 +73,7 @@ class LiveChatService {
     required String userName,
     String? userPhoto,
   }) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return;
 
     await _client.from('live_chat_messages').insert({

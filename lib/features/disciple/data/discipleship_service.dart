@@ -46,7 +46,7 @@ class DiscipleshipService {
   }
 
   Future<void> requestMentorship(String mentorId) async {
-    final user = _supabase.auth.currentUser;
+    final user = _supabase.auth.currentUser ?? _supabase.auth.currentSession?.user;
     if (user == null) return;
     await _supabase.from('discipleship_relationships').insert({
       'mentor_id': mentorId,

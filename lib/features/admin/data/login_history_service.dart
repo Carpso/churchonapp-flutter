@@ -49,7 +49,7 @@ class LoginHistoryService {
     String status = 'success',
     String? failureReason,
   }) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return;
     await _client.from('login_history').insert({
       'user_id': user.id,
@@ -63,7 +63,7 @@ class LoginHistoryService {
   }
 
   Future<List<LoginRecord>> getLoginHistory({int limit = 20}) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return [];
     final data = await _client.from('login_history')
         .select()

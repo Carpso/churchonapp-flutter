@@ -331,7 +331,7 @@ class MeetingService {
   MeetingService(this._client);
 
   SupabaseClient get client => _client;
-  String? get currentUserId => _client.auth.currentUser?.id;
+  String? get currentUserId => (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
 
   // ── Entitlement ───────────────────────────────────────────────────────────
   /// The server function is `meeting_entitlement(p_user_id uuid DEFAULT
@@ -580,7 +580,7 @@ class MeetingService {
 
   // ── Notes / Votes ─────────────────────────────────────────────────────────
   Future<void> saveNote(String meetingId, String content, {bool isPrivate = false}) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return;
     await _client.from('meeting_notes').insert({
       'meeting_id': meetingId,
@@ -595,7 +595,7 @@ class MeetingService {
   }
 
   Future<void> castVote(String meetingId, String option) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return;
     await _client.from('meeting_votes').upsert({
       'meeting_id': meetingId,

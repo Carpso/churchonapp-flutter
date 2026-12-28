@@ -14,7 +14,7 @@ class SmsService {
     required String message,
   }) async {
     try {
-      final user = _client.auth.currentUser;
+      final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
       if (user == null) {
         debugPrint('SmsService: Not authenticated');
         return;

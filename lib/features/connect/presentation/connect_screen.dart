@@ -717,7 +717,7 @@ class CommentsSheetState extends ConsumerState<CommentsSheet> {
     final text = _commentCtrl.text.trim();
     if (text.isEmpty || _sending) return;
     final client = Supabase.instance.client;
-    final currentUserId = client.auth.currentUser?.id ?? 'temp';
+    final currentUserId = (client.auth.currentUser ?? client.auth.currentSession?.user)?.id ?? 'temp';
     final meta = client.auth.currentUser?.userMetadata;
     // Instant optimistic — no await before showing in UI (audit: previous delay was profile fetch).
     // Use the SAME synced profile the rest of the app shows (edited name/avatar),

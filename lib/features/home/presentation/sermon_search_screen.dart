@@ -5,6 +5,7 @@ import '../../../core/widgets/branded_stream_poster.dart';
 import '../../../core/widgets/shimmer_loader.dart';
 import 'package:church_on_app/features/media/data/transcript_service.dart';
 import '../data/sermon_service.dart';
+import 'package:church_on_app/core/services/tenant_service.dart';
 import 'sermon_player_screen.dart';
 import 'live_stream_screen.dart';
 
@@ -26,7 +27,8 @@ class _SermonSearchScreenState extends ConsumerState<SermonSearchScreen> {
     setState(() => _isLoading = true);
 
     final service = ref.read(sermonServiceProvider);
-    final results = await service.searchSermons(query);
+    final tenantId = ref.read(currentTenantProvider)?.id;
+    final results = await service.searchSermons(query, tenantId: tenantId);
     final hits = await ref.read(transcriptServiceProvider).searchTranscripts(query);
 
     if (!mounted) return;

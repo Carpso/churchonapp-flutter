@@ -73,7 +73,7 @@ class FinanceService {
   FinanceService(this._client);
 
   Stream<List<Transaction>> getTransactionsStream() {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return Stream.value([]);
 
     return _client
@@ -109,7 +109,7 @@ class FinanceService {
      FeeConfig? feeConfig,
      String? recipientRole,
    }) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return;
 
     final fees = feeConfig ?? FeeConfig.defaults;

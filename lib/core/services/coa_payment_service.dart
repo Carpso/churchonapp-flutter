@@ -68,7 +68,7 @@ class CoaPaymentService {
     required double amount,
     required String paymentRef,
   }) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return null;
     try {
       final res = await _client.from('coa_payments').insert({

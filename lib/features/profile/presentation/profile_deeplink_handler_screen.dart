@@ -441,7 +441,7 @@ final _publicProfileProvider = FutureProvider.family<Map<String, dynamic>?, Stri
 
   // The RPCs are granted to `authenticated` only. Calling them with the anon
   // key only produces 401/42501 noise, so skip straight to nothing when signed out.
-  if (client.auth.currentUser == null) return null;
+  if ((client.auth.currentUser ?? client.auth.currentSession?.user) == null) return null;
 
   // Public card (name/avatar/role) via SECURITY DEFINER RPC — works even when
   // row-level profile SELECT is tenant-restricted.

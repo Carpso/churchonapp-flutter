@@ -59,7 +59,7 @@ class SecurityService {
     String? ipAddress,
   }) async {
     try {
-      final user = _client.auth.currentUser;
+      final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
       await _client.from('login_history').insert({
         'user_id': user?.id ?? 'unknown',
         'status': status,
@@ -83,7 +83,7 @@ class SecurityService {
       await _client.from('security_events').insert({
         'event_type': eventType,
         'severity': severity,
-        'user_id': userId ?? _client.auth.currentUser?.id,
+        'user_id': userId ?? (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id,
         'details': details,
         'ip_address': await _getClientIp(),
       });

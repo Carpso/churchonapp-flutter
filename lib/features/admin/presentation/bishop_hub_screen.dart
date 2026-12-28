@@ -17,7 +17,7 @@ import 'package:go_router/go_router.dart';
 /// Real org-scoped leadership memos (replaces the old hardcoded row).
 final leadershipMemosProvider =
     FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) async {
-  final uid = Supabase.instance.client.auth.currentUser?.id;
+  final uid = (Supabase.instance.client.auth.currentUser ?? Supabase.instance.client.auth.currentSession?.user)?.id;
   if (uid == null) return const [];
   final profile = ref.watch(profileProvider).value;
   final orgId = profile?.organizationId;

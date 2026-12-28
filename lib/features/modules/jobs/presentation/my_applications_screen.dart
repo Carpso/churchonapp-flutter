@@ -26,7 +26,7 @@ class _MyApplicationsScreenState extends ConsumerState<MyApplicationsScreen> {
         stream: Supabase.instance.client
             .from('job_applications')
             .stream(primaryKey: ['id'])
-            .eq('applicant_id', Supabase.instance.client.auth.currentUser?.id ?? '')
+            .eq('applicant_id', (Supabase.instance.client.auth.currentUser ?? Supabase.instance.client.auth.currentSession?.user)?.id ?? '')
             .order('created_at', ascending: false),
         builder: (context, snapshot) {
           if (snapshot.hasError) {

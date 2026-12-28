@@ -59,7 +59,7 @@ class _BaptismRegistryScreenState extends ConsumerState<BaptismRegistryScreen> {
         'location': location,
         'date': date.toIso8601String(),
         'tenant_id': tenantId,
-        'created_by': client.auth.currentUser?.id,
+        'created_by': (client.auth.currentUser ?? client.auth.currentSession?.user)?.id,
         'status': 'Pending',
       });
       await _loadRecords();
@@ -80,7 +80,7 @@ class _BaptismRegistryScreenState extends ConsumerState<BaptismRegistryScreen> {
       final client = Supabase.instance.client;
       await client.from('baptisms').update({
         'status': 'Verified',
-        'approved_by': client.auth.currentUser?.id,
+        'approved_by': (client.auth.currentUser ?? client.auth.currentSession?.user)?.id,
         'approved_at': DateTime.now().toIso8601String(),
       }).eq('id', id);
       await _loadRecords();

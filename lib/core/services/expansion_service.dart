@@ -10,7 +10,7 @@ class ExpansionService {
     required String location,
     String type = 'notify_on_registration',
   }) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     // We can track even if not logged in if we want, but for now assuming some context
     await _client.from('expansion_leads').insert({
       if (user != null) 'user_id': user.id,

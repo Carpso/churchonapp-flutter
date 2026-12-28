@@ -214,7 +214,7 @@ class BibleQuizService {
     String? category,
     String? difficulty,
   }) async {
-    final userId = _client.auth.currentUser?.id;
+    final userId = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
     if (userId == null) {
       return getRandomQuestions(count, category: category, difficulty: difficulty);
     }
@@ -305,7 +305,7 @@ class BibleQuizService {
     String? difficulty,
   }) async {
     try {
-      final userId = _client.auth.currentUser?.id;
+      final userId = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
       bool canSeeSuperadmin = false;
       if (userId != null) {
         final profileRes = await _client
@@ -365,7 +365,7 @@ class BibleQuizService {
     List<int>? responseTimesMs,
     List<int>? answers,
   }) async {
-    final userId = _client.auth.currentUser?.id;
+    final userId = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
     if (userId == null) return;
 
     try {
@@ -402,7 +402,7 @@ class BibleQuizService {
   }
 
   Future<int> seedQuestions() async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return 0;
 
     final profileRes = await _client
@@ -433,7 +433,7 @@ class BibleQuizService {
       final res = await _client
           .from('profiles')
           .select('full_name, avatar_url, id')
-          .neq('id', _client.auth.currentUser?.id ?? '')
+          .neq('id', (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id ?? '')
           .limit(10);
 
       if (res.isNotEmpty) {
@@ -701,7 +701,7 @@ final quizLeaderboardProvider =
 /// are not ranked / not signed in.
 final myQuizRankProvider = FutureProvider<String>((ref) async {
   final client = Supabase.instance.client;
-  final user = client.auth.currentUser;
+  final user = client.auth.currentUser ?? client.auth.currentSession?.user;
   if (user == null) return "N/A";
 
   final res = await client.rpc('get_quiz_cc_leaderboard', params: {
@@ -718,7 +718,7 @@ final myQuizRankProvider = FutureProvider<String>((ref) async {
 final canManageQuizContentProvider =
     FutureProvider.autoDispose<bool>((ref) async {
   final client = Supabase.instance.client;
-  if (client.auth.currentUser == null) return false;
+  if ((client.auth.currentUser ?? client.auth.currentSession?.user) == null) return false;
   try {
     final res = await client.rpc('can_manage_quiz_content');
     final data = res is Map<String, dynamic> ? res : <String, dynamic>{};

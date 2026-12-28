@@ -2673,7 +2673,7 @@ class _FriendPickerSheetState extends ConsumerState<_FriendPickerSheet> {
       });
     }
     try {
-      final uid = Supabase.instance.client.auth.currentUser?.id;
+      final uid = (Supabase.instance.client.auth.currentUser ?? Supabase.instance.client.auth.currentSession?.user)?.id;
       final res = await Supabase.instance.client
           .from('profiles')
           .select('id, full_name, avatar_url')
@@ -2855,7 +2855,7 @@ class _IncomingInvitesSectionState
       case 'playing':
         return 'PLAYING';
       case 'completed':
-        final uid = Supabase.instance.client.auth.currentUser?.id;
+        final uid = (Supabase.instance.client.auth.currentUser ?? Supabase.instance.client.auth.currentSession?.user)?.id;
         if (m.winnerId == null) return 'DRAW';
         if (m.winnerId == uid) return 'YOU WON';
         return 'YOU LOST';
@@ -2872,7 +2872,7 @@ class _IncomingInvitesSectionState
       case 'playing':
         return Colors.greenAccent;
       case 'completed':
-        final uid = Supabase.instance.client.auth.currentUser?.id;
+        final uid = (Supabase.instance.client.auth.currentUser ?? Supabase.instance.client.auth.currentSession?.user)?.id;
         if (m.winnerId == null) return Colors.white70;
         return m.winnerId == uid ? Colors.greenAccent : Colors.redAccent;
       default:
@@ -3122,7 +3122,7 @@ class _OutgoingInvitesSectionState extends ConsumerState<_OutgoingInvitesSection
       case 'playing':
         return 'PLAYING';
       case 'completed':
-        final uid = Supabase.instance.client.auth.currentUser?.id;
+        final uid = (Supabase.instance.client.auth.currentUser ?? Supabase.instance.client.auth.currentSession?.user)?.id;
         if (m.winnerId == null) return 'DRAW';
         return m.winnerId == uid ? 'WON' : 'LOST';
       case 'declined':
@@ -3142,7 +3142,7 @@ class _OutgoingInvitesSectionState extends ConsumerState<_OutgoingInvitesSection
       case 'playing':
         return Colors.greenAccent;
       case 'completed':
-        final uid = Supabase.instance.client.auth.currentUser?.id;
+        final uid = (Supabase.instance.client.auth.currentUser ?? Supabase.instance.client.auth.currentSession?.user)?.id;
         if (m.winnerId == null) return Colors.white70;
         return m.winnerId == uid ? Colors.greenAccent : Colors.redAccent;
       case 'declined':

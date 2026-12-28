@@ -78,7 +78,7 @@ class ChurchSocialProfileScreen extends ConsumerWidget {
     final theme = Theme.of(context);
     final postsAsync = ref.watch(churchSocialPostsProvider(tenantId));
     final tenantAsync = ref.watch(churchSocialTenantProvider(tenantId));
-    final meId = Supabase.instance.client.auth.currentUser?.id;
+    final meId = (Supabase.instance.client.auth.currentUser ?? Supabase.instance.client.auth.currentSession?.user)?.id;
 
     return Scaffold(
       appBar: AppBar(

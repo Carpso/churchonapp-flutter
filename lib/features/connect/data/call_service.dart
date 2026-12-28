@@ -60,7 +60,7 @@ class CallService {
   );
 
   Stream<List<CallSession>> get incomingCallsStream {
-    final userId = _client.auth.currentUser?.id;
+    final userId = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
     if (userId == null) return const Stream.empty();
 
     return _client
@@ -75,7 +75,7 @@ class CallService {
   }
 
   Future<CallSession> startCall(String recipientId, String type, Map<String, dynamic> offer) async {
-    final userId = _client.auth.currentUser?.id;
+    final userId = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
     if (userId == null) throw Exception("User not authenticated");
 
     // Fetch caller's tenant for scoping

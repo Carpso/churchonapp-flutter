@@ -113,7 +113,7 @@ class SavedPlacesService {
     double? lng,
     int limit = 8,
   }) async {
-    if (_client.auth.currentUser == null) return [];
+    if ((_client.auth.currentUser ?? _client.auth.currentSession?.user) == null) return [];
     try {
       final res = await _client.rpc('get_popular_places', params: {
         'p_lat': lat,
@@ -132,7 +132,7 @@ class SavedPlacesService {
   }
 
   Future<List<SavedPlace>> load() async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user != null) {
       try {
         // RLS returns the user's own places plus their tenant's public
@@ -197,7 +197,7 @@ class SavedPlacesService {
       }
     }
 
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user != null) {
       try {
         String? tenantId;

@@ -98,7 +98,7 @@ class TestimonyService {
   }
 
   Future<void> submitTestimony(String content, String? imageUrl) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return;
 
     // Profile photo first, then email/Google photo (avatar_url → picture).
@@ -190,7 +190,7 @@ class TestimonyService {
     String testimonyId,
     List<String> currentPraises,
   ) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return;
 
     if (currentPraises.contains(user.id) ||

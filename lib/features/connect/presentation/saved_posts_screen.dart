@@ -59,7 +59,7 @@ class SavedPostsScreen extends ConsumerWidget {
   }
 
   Future<List<SocialPost>> _fetchSaved() async {
-    final userId = Supabase.instance.client.auth.currentUser?.id;
+    final userId = (Supabase.instance.client.auth.currentUser ?? Supabase.instance.client.auth.currentSession?.user)?.id;
     if (userId == null) return [];
     final res = await Supabase.instance.client
         .from('saved_posts')

@@ -59,7 +59,7 @@ class UserActivityService {
     required String description,
     int coinsEarned = 0,
   }) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return;
 
     await _client.from('user_activities').insert({
@@ -72,7 +72,7 @@ class UserActivityService {
   }
 
   Future<List<UserActivity>> getActivities({int limit = 50}) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return [];
 
     final data = await _client
@@ -86,7 +86,7 @@ class UserActivityService {
   }
 
   Future<int> getTotalCoinsEarned() async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return 0;
 
     final data = await _client

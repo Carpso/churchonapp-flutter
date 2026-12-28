@@ -390,7 +390,7 @@ class UnifiedStreamService {
             'is_audio_only': audioOnly,
             if (thumbnailUrl != null && thumbnailUrl.isNotEmpty)
               'thumbnail_url': thumbnailUrl,
-            'created_by': _client.auth.currentUser?.id,
+            'created_by': (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id,
           })
           // NOT `.select()` (= RETURNING *): the credentials columns
           // (stream_key/rtmp_url/whip_url) are deliberately not SELECT-granted, so

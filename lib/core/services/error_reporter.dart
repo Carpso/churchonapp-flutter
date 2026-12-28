@@ -79,7 +79,7 @@ class ErrorReporter {
     String? screen,
   }) async {
     final client = Supabase.instance.client;
-    final user = client.auth.currentUser;
+    final user = client.auth.currentUser ?? client.auth.currentSession?.user;
 
     final message = error.toString();
     final key = '${screen ?? ''}|$message';

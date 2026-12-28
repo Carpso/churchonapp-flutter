@@ -46,7 +46,7 @@ class ReadingPlanService {
       )).toList();
 
       if (plans.isNotEmpty) {
-        final user = _client.auth.currentUser;
+        final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
         if (user != null) {
           try {
             final progress = await _client.from('user_reading_progress').select().eq('user_id', user.id);
@@ -73,7 +73,7 @@ class ReadingPlanService {
   /// Marks one day of [planId] complete and returns the new completed-day
   /// count (clamped to the plan length so it can't be farmed past the end).
   Future<int> completeDay(String planId, {int totalDays = 1}) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return 0;
 
     try {

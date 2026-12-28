@@ -115,7 +115,7 @@ class R2Service {
     final fileName = 'avatar_${DateTime.now().millisecondsSinceEpoch}.jpg';
     final url = await uploadFile(file, 'avatars/$fileName');
     if (url == null) return null;
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user != null) {
       await _client.from('profiles').update({
         'avatar_url': url,

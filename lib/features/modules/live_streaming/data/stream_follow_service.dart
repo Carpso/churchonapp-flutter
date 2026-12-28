@@ -11,7 +11,7 @@ class StreamFollowService {
 
   StreamFollowService(this._client);
 
-  String? get _userId => _client.auth.currentUser?.id;
+  String? get _userId => (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
 
   Stream<bool> watchFollow(String churchId) {
     final userId = _userId;

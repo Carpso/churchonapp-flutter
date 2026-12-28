@@ -46,7 +46,25 @@ class StudyPlansScreen extends ConsumerWidget {
           );
         },
         loading: () => const ListSkeleton(count: 3),
-        error: (e, _) => Center(child: Text("Error: $e")),
+        error: (e, _) => Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(LucideIcons.wifiOff, size: 40, color: Colors.grey),
+                const SizedBox(height: 10),
+                Text('Could not load reading plans\n$e',
+                    textAlign: TextAlign.center, style: const TextStyle(color: Colors.grey)),
+                const SizedBox(height: 14),
+                ElevatedButton(
+                  onPressed: () => ref.invalidate(readingPlansProvider),
+                  child: const Text('RETRY'),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

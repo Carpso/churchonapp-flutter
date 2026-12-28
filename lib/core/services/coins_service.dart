@@ -31,7 +31,7 @@ class CoinsService {
   }
 
   Future<int> collectDailyCoins() async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) throw Exception("Not authenticated");
 
     final canCollect = await canCollectDaily();
@@ -54,7 +54,7 @@ class CoinsService {
   }
 
   Future<int> addAttendanceCoins() async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) throw Exception("Not authenticated");
 
     await _client.rpc('add_coins', params: {
@@ -66,7 +66,7 @@ class CoinsService {
   }
 
   Future<int> addStreakBonus(int streakCount) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) throw Exception("Not authenticated");
 
     final bonus = streakCount * _streakBonus;
@@ -81,7 +81,7 @@ class CoinsService {
   }
 
   Future<int> addReferralCoins() async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) throw Exception("Not authenticated");
 
     await _client.rpc('add_coins', params: {
@@ -95,7 +95,7 @@ class CoinsService {
   /// Tiered app-open streak reward, paid at most once per cooldown period.
   /// Tiers (remote-configurable): 1d=5, 2-6d=10, 7-13d=20, 14d+=30 coins.
   Future<int> collectAppOpenStreakReward(int consecutiveDays) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) throw Exception("Not authenticated");
 
     final prefs = await SharedPreferences.getInstance();
@@ -114,7 +114,7 @@ class CoinsService {
   }
 
   Future<int> addAppOpenStreakCoins(int consecutiveDays) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) throw Exception("Not authenticated");
 
     if (consecutiveDays <= 0) return 0;
@@ -143,7 +143,7 @@ class CoinsService {
     required String bookshopId,
     required String description,
   }) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) throw Exception("Not authenticated");
 
     await _client.rpc('redeem_coins_atomic', params: {
@@ -160,7 +160,7 @@ class CoinsService {
     required String itemId,
     required String description,
   }) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) throw Exception("Not authenticated");
 
     await _client.rpc('redeem_coins_atomic', params: {
@@ -173,7 +173,7 @@ class CoinsService {
   }
 
   Future<int> getCoins() async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return 0;
 
     final res = await _client

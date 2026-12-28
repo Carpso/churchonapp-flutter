@@ -115,7 +115,7 @@ class SubscriptionService {
 
   /// Get current user's subscription
   Future<UserSubscription?> getSubscription() async {
-    final userId = _client.auth.currentUser?.id;
+    final userId = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
     if (userId == null) return null;
     try {
       final result = await _client
@@ -134,7 +134,7 @@ class SubscriptionService {
 
   /// Stream subscription changes
   Stream<UserSubscription?> subscriptionStream() {
-    final userId = _client.auth.currentUser?.id;
+    final userId = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
     if (userId == null) return Stream.value(null);
     return _client
         .from('user_subscriptions')
@@ -148,7 +148,7 @@ class SubscriptionService {
 
   /// Check feature access
   Future<bool> hasFeatureAccess(String featureKey) async {
-    final userId = _client.auth.currentUser?.id;
+    final userId = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
     if (userId == null) return false;
     try {
       final result = await _client.rpc('user_has_feature_access', params: {
@@ -162,7 +162,7 @@ class SubscriptionService {
 
   /// Subscribe to a tier
   Future<bool> subscribeToTier(String tier, {double? amountZmw, String? paymentRef}) async {
-    final userId = _client.auth.currentUser?.id;
+    final userId = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
     if (userId == null) return false;
     try {
       await _client.rpc('subscribe_user_to_tier', params: {

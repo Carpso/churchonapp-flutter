@@ -434,7 +434,7 @@ class _OfferEditorSheetState extends ConsumerState<_OfferEditorSheet> {
         'updated_at': DateTime.now().toIso8601String(),
       };
       if (widget.offer == null) {
-        data['created_by'] = client.auth.currentUser?.id;
+        data['created_by'] = (client.auth.currentUser ?? client.auth.currentSession?.user)?.id;
         await client.from('special_offers').insert(data);
       } else {
         await client

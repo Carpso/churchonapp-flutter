@@ -64,7 +64,7 @@ class FastingService {
   static const Map<String, String> appCategoryLabels = techFastLabels;
 
   Future<UserFast?> getActiveFast() async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return null;
 
     final data = await _client
@@ -85,7 +85,7 @@ class FastingService {
   }
 
   Future<UserFast> startFast(String fastType, int durationDays, {int? durationHours}) async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) throw Exception("Not authenticated");
 
     final hours = durationHours ?? (durationDays * 24);
@@ -118,7 +118,7 @@ class FastingService {
   }
 
   Future<List<UserFast>> getHistory() async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return [];
 
     final data = await _client

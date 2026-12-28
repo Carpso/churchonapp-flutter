@@ -1233,9 +1233,12 @@ class _VerseMemoryScreenState extends ConsumerState<_VerseMemoryScreen> {
   @override
   Widget build(BuildContext context) {
     final settings = ref.watch(studySettingsProvider);
-    final maxVerses = settings.dailyMemoryVerseGoal;
+    // A goal of 0 (or a goal larger than the list) must never render an EMPTY
+    // page - that was a blank screen with no way out.
+    final maxVerses = settings.dailyMemoryVerseGoal <= 0
+        ? _verses.length
+        : settings.dailyMemoryVerseGoal.clamp(1, _verses.length);
     final displayVerses = _verses.take(maxVerses).toList();
-    if (displayVerses.isEmpty) return const SizedBox.shrink();
     final verse = displayVerses[_currentIndex % displayVerses.length];
     final liveText = ref
         .watch(bibleReferenceTextProvider(verse['ref']?.toString() ?? ''))

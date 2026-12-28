@@ -10,7 +10,7 @@ import 'package:shimmer/shimmer.dart';
 
 final achievementsProvider = FutureProvider<List<Map<String, dynamic>>>((ref) async {
   final client = Supabase.instance.client;
-  final user = client.auth.currentUser;
+  final user = client.auth.currentUser ?? client.auth.currentSession?.user;
   if (user == null) return [];
 
   final userAchievements = await client
@@ -43,7 +43,7 @@ final achievementsProvider = FutureProvider<List<Map<String, dynamic>>>((ref) as
 
 final referralCountProvider = FutureProvider<int>((ref) async {
   final client = Supabase.instance.client;
-  final user = client.auth.currentUser;
+  final user = client.auth.currentUser ?? client.auth.currentSession?.user;
   if (user == null) return 0;
   final res = await client
       .from('referrals')

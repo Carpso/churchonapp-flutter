@@ -243,7 +243,8 @@ class _MarketplaceScreenState extends ConsumerState<MarketplaceScreen> {
                                     )
                                   : GestureDetector(
                                       onTap: _loadMore,
-                                      child: Container(
+                                      behavior: HitTestBehavior.opaque,
+                          child: Container(
                                         padding: const EdgeInsets.symmetric(vertical: 14),
                                         decoration: BoxDecoration(
                                           color: Theme.of(context).colorScheme.surface,
@@ -534,7 +535,7 @@ class _MarketplaceScreenState extends ConsumerState<MarketplaceScreen> {
               children: [
                 Text(product.name, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13), maxLines: 1, overflow: TextOverflow.ellipsis),
                 const SizedBox(height: 5),
-                Text(product.vendorName ?? "Verified Vendor", style: const TextStyle(color: Colors.grey, fontSize: 11), maxLines: 1, overflow: TextOverflow.ellipsis),
+                Text(product.vendorName ?? "Vendor", style: const TextStyle(color: Colors.grey, fontSize: 11), maxLines: 1, overflow: TextOverflow.ellipsis),
                 if (product.category == 'book') ...[
                   const SizedBox(height: 4),
                   Text(
@@ -546,7 +547,7 @@ class _MarketplaceScreenState extends ConsumerState<MarketplaceScreen> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text("K ${product.price.toInt()}", style: TextStyle(color: Theme.of(context).primaryColor, fontWeight: FontWeight.w900, fontSize: 14)),
+                    Text("K ${product.price.toStringAsFixed(2)}", style: TextStyle(color: Theme.of(context).primaryColor, fontWeight: FontWeight.w900, fontSize: 14)),
                     GestureDetector(
                       onTap: () {
                         ref.read(cartProvider.notifier).addToCart(product);

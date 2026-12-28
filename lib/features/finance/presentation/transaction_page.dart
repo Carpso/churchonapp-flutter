@@ -40,7 +40,7 @@ class _TransactionPageState extends ConsumerState<TransactionPage> {
 
     try {
       final client = Supabase.instance.client;
-      final senderId = client.auth.currentUser?.id;
+      final senderId = (client.auth.currentUser ?? client.auth.currentSession?.user)?.id;
       if (senderId == null) throw Exception("Not authenticated");
 
       if (widget.title == "Send") {

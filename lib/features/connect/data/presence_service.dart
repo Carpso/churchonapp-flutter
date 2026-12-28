@@ -20,7 +20,7 @@ class PresenceService {
   }
 
   Future<void> beat() async {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return;
     try {
       await _client.rpc('heartbeat_presence');

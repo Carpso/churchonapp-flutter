@@ -299,7 +299,7 @@ class ProfileNotifier extends Notifier<AsyncValue<UserProfile?>> {
         // token refresh/expiry (every read is anon, so RLS hides the row). Never
         // write placeholder role/wallet/membership IDs in that state, and keep
         // the last good profile instead.
-        if (_client.auth.currentUser == null) {
+        if ((_client.auth.currentUser ?? _client.auth.currentSession?.user) == null) {
           throw StateError('profile row unreadable without a session');
         }
         final user = ref.read(authProvider).user;
@@ -512,7 +512,7 @@ class ProfileNotifier extends Notifier<AsyncValue<UserProfile?>> {
         // recognition (profile card / QR / check-in). Older rows may be null.
         final existingMemberId =
             profileData['membership_id']?.toString().trim() ?? '';
-        final sessionUserId = _client.auth.currentUser?.id;
+        final sessionUserId = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
         final canSelfHealMembership =
             sessionUserId != null &&
             sessionUserId == profileData['id']?.toString();

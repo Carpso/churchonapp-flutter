@@ -20,7 +20,7 @@ class StreamAnalyticsService {
   /// Opens a viewing session. Returns the session id (or null on failure).
   Future<String?> startSession(String streamId) async {
     try {
-      if (_client.auth.currentUser == null) return null;
+      if ((_client.auth.currentUser ?? _client.auth.currentSession?.user) == null) return null;
       final res = await _client.rpc('stream_start_session', params: {
         'p_stream_id': streamId,
       });

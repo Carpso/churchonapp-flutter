@@ -60,7 +60,7 @@ class AnalyticsService {
     String? tenantId,
     int? durationMs,
   }) {
-    final user = _client.auth.currentUser;
+    final user = _client.auth.currentUser ?? _client.auth.currentSession?.user;
     if (user == null) return;
     if (_queue.length >= _maxQueued) _queue.removeAt(0);
     _queue.add({
@@ -93,7 +93,7 @@ class AnalyticsService {
   /// lifecycle pause): overlapping calls are ignored.
   Future<void> flush() async {
     if (_flushing || _queue.isEmpty) return;
-    if (_client.auth.currentUser == null) {
+    if ((_client.auth.currentUser ?? _client.auth.currentSession?.user) == null) {
       _queue.clear();
       return;
     }
