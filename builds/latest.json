@@ -1,0 +1,15 @@
+{
+  "build": 417,
+  "version": "1.0.0",
+  "built_at": "2026-12-29T00:41:20.821387Z",
+  "apk": {
+    "url": "https://media.carpsosolutions.store/builds/latest/ChurchOnApp.apk",
+    "version": "1.0.0+416",
+    "size": 242351790
+  },
+  "aab": {
+    "url": "https://media.carpsosolutions.store/builds/latest/ChurchOnApp.aab",
+    "version": "1.0.0+417",
+    "size": 137694734
+  }
+}
