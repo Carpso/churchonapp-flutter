@@ -1852,14 +1852,16 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
       // Release the spinner before navigation so the UI never appears frozen.
       if (mounted) setState(() => _loading = false);
 
-      if (!kIsWeb && redirect == null && !typeChanged && Navigator.of(context).canPop()) {
-        Navigator.of(context).pop();
-      } else {
-        context.go(target);
-      }
-
-      // Refresh profile after navigation is scheduled.
-      ref.invalidate(profileProvider);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        if (!kIsWeb && redirect == null && !typeChanged && Navigator.of(context).canPop()) {
+          Navigator.of(context).pop();
+        } else {
+          context.go(target);
+        }
+        // Refresh profile after navigation is scheduled.
+        ref.invalidate(profileProvider);
+      });
       return;
     } catch (e, stack) {
       debugPrint('TENANT SELECTION ERROR: $e');
