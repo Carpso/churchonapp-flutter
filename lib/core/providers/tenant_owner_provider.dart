@@ -15,6 +15,8 @@ import '../services/supabase_service.dart';
 final isTenantOwnerProvider = FutureProvider<bool>((ref) async {
   try {
     final client = ref.watch(supabaseServiceProvider).client;
+    final user = client.auth.currentUser ?? client.auth.currentSession?.user;
+    if (user == null) return false;
     final res = await client.rpc('am_i_tenant_owner');
     return res == true;
   } catch (_) {

@@ -503,7 +503,9 @@ $migrations = @(
   "20261337_payout_fees_and_bank_details.sql",
   "20261338_bank_account_approval_audit.sql",
   "20261339_social_post_background_style.sql",
-  "20261340_backfill_early_church_structural_defaults.sql"
+  "20261340_backfill_early_church_structural_defaults.sql",
+  "20261341_normalize_bookshop_setups.sql",
+  "20261342_public_rpc_grants_votd_lock.sql"
 )
 
 
