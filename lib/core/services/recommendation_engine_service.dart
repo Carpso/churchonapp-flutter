@@ -1,4 +1,4 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons/lucide_icons.dart';
@@ -41,28 +41,22 @@ class RecommendationEngineService {
       try {
         // Sermons are stored with either church_id or tenant_id (historical drift);
         // query both so recommendations don't appear empty for tenants with only church_id rows.
-        var rows = await _client
+        final rows = await _client
             .from('sermons')
             .select('id, title, speaker, thumbnail_url, church_id, tenant_id')
             .or('tenant_id.eq.$tenantId,church_id.eq.$tenantId')
             .order('created_at', ascending: false)
             .limit(1);
-        if (rows.isEmpty) {
-          rows = await _client
-              .from('sermons')
-              .select('id, title, speaker, thumbnail_url, church_id, tenant_id')
-              .order('created_at', ascending: false)
-              .limit(1);
-        }
         if (rows.isEmpty) return const <RecommendationItem>[];
         final s = rows.first;
+        final id = s['id']?.toString() ?? '';
         return [
           RecommendationItem(
-            id: s['id']?.toString() ?? 'sermon_rec',
+            id: id.isNotEmpty ? id : 'sermon_rec',
             title: s['title'] ?? 'Latest Sermon',
             subtitle: s['speaker'] ?? 'Church Service',
             category: 'Audio Message',
-            route: '/sermons',
+            route: id.isNotEmpty ? '/sermon/$id' : '/sermons',
             imageUrl: s['thumbnail_url'],
             icon: LucideIcons.headphones,
             badge: 'Latest',
@@ -115,30 +109,23 @@ class RecommendationEngineService {
 
     final Future<List<RecommendationItem>> eventRec = () async {
       try {
-        var rows = await _client
+        final rows = await _client
             .from('events')
             .select('id, title, category, location, date')
             .eq('tenant_id', tenantId)
             .gte('date', now)
             .order('date', ascending: true)
             .limit(1);
-        if (rows.isEmpty) {
-          rows = await _client
-              .from('events')
-              .select('id, title, category, location, date')
-              .gte('date', now)
-              .order('date', ascending: true)
-              .limit(1);
-        }
         if (rows.isEmpty) return const <RecommendationItem>[];
         final e = rows.first;
+        final id = e['id']?.toString() ?? '';
         return [
           RecommendationItem(
-            id: e['id']?.toString() ?? 'event_rec',
+            id: id.isNotEmpty ? id : 'event_rec',
             title: e['title'] ?? 'Upcoming Event',
             subtitle: e['location'] ?? e['category'] ?? 'This week at church',
             category: 'Upcoming Event',
-            route: '/events',
+            route: id.isNotEmpty ? '/events/$id' : '/events',
             imageUrl: null,
             icon: LucideIcons.calendar,
             badge: 'Save the date',
@@ -153,19 +140,12 @@ class RecommendationEngineService {
 
     final Future<List<RecommendationItem>> prayerRec = () async {
       try {
-        var rows = await _client
+        final rows = await _client
             .from('prayers')
             .select('id, content, user_name, prayer_count')
             .eq('tenant_id', tenantId)
             .order('prayer_count', ascending: false)
             .limit(1);
-        if (rows.isEmpty) {
-          rows = await _client
-              .from('prayers')
-              .select('id, content, user_name, prayer_count')
-              .order('prayer_count', ascending: false)
-              .limit(1);
-        }
         if (rows.isEmpty) return const <RecommendationItem>[];
         final p = rows.first;
         final content = (p['content'] as String? ?? '').trim();
