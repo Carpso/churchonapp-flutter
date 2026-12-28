@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -113,7 +114,9 @@ class _MapNavigationScreenState extends ConsumerState<MapNavigationScreen> {
           ),
         );
       } catch (_) {}
-      pos ??= await Geolocator.getLastKnownPosition();
+      if (!kIsWeb && pos == null) {
+        pos = await Geolocator.getLastKnownPosition();
+      }
       if (pos == null) {
         try {
           pos = await Geolocator.getCurrentPosition(

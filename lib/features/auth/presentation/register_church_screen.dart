@@ -241,10 +241,13 @@ class _RegisterChurchScreenState extends ConsumerState<RegisterChurchScreen> {
 
       // Null-safe: getLastKnownPosition may be null and getCurrentPosition can
       // surface a null position from the platform. Never force-unwrap.
-      Position? pos = await Geolocator.getLastKnownPosition();
-      if (pos != null &&
-          DateTime.now().difference(pos.timestamp) > const Duration(minutes: 10)) {
-        pos = null;
+      Position? pos;
+      if (!kIsWeb) {
+        pos = await Geolocator.getLastKnownPosition();
+        if (pos != null &&
+            DateTime.now().difference(pos.timestamp) > const Duration(minutes: 10)) {
+          pos = null;
+        }
       }
       pos ??= await Geolocator.getCurrentPosition(
         locationSettings: const LocationSettings(

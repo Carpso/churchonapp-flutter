@@ -164,13 +164,15 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
       if (!allowed || !mounted) return;
 
       Position? position;
-      try {
-        position = await Geolocator.getLastKnownPosition();
-        if (position != null && DateTime.now().difference(position.timestamp) > const Duration(minutes: 10)) {
-          position = null;
+      if (!kIsWeb) {
+        try {
+          position = await Geolocator.getLastKnownPosition();
+          if (position != null && DateTime.now().difference(position.timestamp) > const Duration(minutes: 10)) {
+            position = null;
+          }
+        } catch (locErr) {
+          debugPrint('getLastKnownPosition failed (non-fatal): $locErr');
         }
-      } catch (locErr) {
-        debugPrint('getLastKnownPosition failed (non-fatal): $locErr');
       }
       try {
         position ??= await Geolocator.getCurrentPosition(
