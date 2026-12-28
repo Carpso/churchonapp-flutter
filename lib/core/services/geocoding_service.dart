@@ -77,7 +77,7 @@ class GeocodingService {
     return null;
   }
 
-  static const _ua = 'ChurchOnApp/1.0 (churchonapp.com)';
+  static const _ua = 'ChurchOnApp/1.0 (churchonapp.carpsosolutions.store)';
 
   // -----------------------------------------------------------------------
   // PUBLIC PROVIDER THROTTLE

@@ -39,7 +39,7 @@ class PrivacyPolicyScreen extends StatelessWidget {
               "We retain your account data for as long as your account is active. KYC documents are retained for 5 years "
               "after account closure for regulatory compliance purposes."),
             _section("7. Contact",
-              "For privacy-related inquiries, contact us at hello@churchonapp.com or call +260 968 551 110."),
+              "For privacy-related inquiries, contact us at hello@churchonapp.carpsosolutions.store or call +260 968 551 110."),
             const SizedBox(height: 20),
             Center(
               child: Text("Last updated: July 2026", style: TextStyle(color: Colors.white38, fontSize: 12)),

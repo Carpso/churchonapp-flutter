@@ -77,7 +77,10 @@ class _CoaMissionsDonateScreenState extends ConsumerState<CoaMissionsDonateScree
       builder: (sheetCtx) => LipilaPaymentGateway(
         amount: amount,
         description: "$purposeLabel - Church On App Support",
-        category: 'giving',
+        // Platform income, NOT giving: with category 'giving' settlement
+        // paid the donor's own church treasurer. 'coa_missions' is in
+        // PLATFORM_INCOME_CATEGORIES so the money stays with COA.
+        category: 'coa_missions',
         recipientName: "Church On App Team",
         recipientAccount: treasuryPhone,
         paymentReason: "$purposeLabel Support",
@@ -95,7 +98,7 @@ class _CoaMissionsDonateScreenState extends ConsumerState<CoaMissionsDonateScree
                 'tenant_id': tenant?.id,
                 'amount': amount,
                 'type': 'donation',
-                'category': 'missions',
+                'category': 'coa_missions',
                 'status': 'completed',
                 'reference': transactionId,
                 'description': "${purpose['label']} - Church On App Support",

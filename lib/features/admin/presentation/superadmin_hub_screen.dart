@@ -68,6 +68,7 @@ import 'feature_toggles_screen.dart';
 import 'platform_analytics_screen.dart';
 import 'expansion_leads_screen.dart';
 import 'webview_analytics_screen.dart';
+import 'bank_review_screen.dart';
 import 'bookshop_verification_screen.dart';
 import 'recycle_bin_screen.dart';
 import 'seller_approval_screen.dart';
@@ -1158,6 +1159,9 @@ class _SuperadminHubScreenState extends ConsumerState<SuperadminHubScreen> {
             }),
             _buildGlobalAction(LucideIcons.badgeCheck, "Bookshop Verification", "Verify a bookshop (drives the seller badge)", Colors.blue, () {
               Navigator.push(context, MaterialPageRoute(builder: (_) => const BookshopVerificationScreen()));
+            }),
+            _buildGlobalAction(LucideIcons.checkCircle, "Bank Review", "Approve or reject tenant-submitted bank accounts", Colors.teal, () {
+              Navigator.push(context, MaterialPageRoute(builder: (_) => const BankReviewScreen()));
             }),
             _buildGlobalAction(LucideIcons.archive, "Recycle Bin", "Restore or permanently delete removed content", Colors.brown, () {
               Navigator.push(context, MaterialPageRoute(builder: (_) => const RecycleBinScreen()));

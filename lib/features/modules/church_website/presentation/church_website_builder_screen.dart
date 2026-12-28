@@ -311,7 +311,7 @@ class _ChurchWebsiteBuilderScreenState
                 _buildTextField(
                   'Pretty link slug (e.g. rock-of-ages)',
                   _slugController,
-                  hint: 'churchonapp.com/c/rock-of-ages',
+                  hint: 'churchonapp.carpsosolutions.store/c/rock-of-ages',
                 ),
               ],
             ),
@@ -934,7 +934,7 @@ class _ChurchWebsiteBuilderScreenState
       // IMPORTANT: preview must open in the REAL browser.
       //
       // `LaunchMode.inAppWebView` was used here, but the preview URL is this
-      // same app's public website (churchonapp.com/site/<id>). On web that
+      // same app's public website (churchonapp.carpsosolutions.store/site/<id>). On web that
       // loads the SPA *inside itself*, which re-runs startup and ends in a
       // reload loop — reported as "it crashes the app to reload and shows no
       // preview". An external tab/window opens the actual published site.

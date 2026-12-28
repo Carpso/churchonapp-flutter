@@ -98,7 +98,7 @@ class NearbyPlacesService {
   ];
 
   static const Duration _timeout = Duration(seconds: 8);
-  static const String _ua = 'ChurchOnApp/1.0 (churchonapp.com)';
+  static const String _ua = 'ChurchOnApp/1.0 (churchonapp.carpsosolutions.store)';
 
   static const String _cacheKey = 'nearby_places_cache_v1';
   static const Duration _ttl = Duration(hours: 24);

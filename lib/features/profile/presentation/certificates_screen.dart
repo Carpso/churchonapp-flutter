@@ -482,8 +482,8 @@ class _CertificateCard extends StatelessWidget {
               ),
               pw.Text(
                 brand.tenantIssued
-                    ? 'Issued via Church On App - churchonapp.com'
-                    : 'Verified at churchonapp.com',
+                    ? 'Issued via Church On App - churchonapp.carpsosolutions.store'
+                    : 'Verified at churchonapp.carpsosolutions.store',
                 style: pw.TextStyle(fontSize: 9, color: PdfColors.grey400),
               ),
             ],

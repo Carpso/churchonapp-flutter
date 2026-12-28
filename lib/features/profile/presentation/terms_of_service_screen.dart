@@ -47,7 +47,7 @@ class TermsOfServiceScreen extends StatelessWidget {
             _section("9. Changes to Terms",
               "We may update these terms at any time. Users will be notified of material changes via email or in-app notification."),
             _section("10. Contact",
-              "For questions about these terms, contact hello@churchonapp.com or call +260 968 551 110."),
+              "For questions about these terms, contact hello@churchonapp.carpsosolutions.store or call +260 968 551 110."),
             const SizedBox(height: 20),
             Center(
               child: Text("Last updated: July 2026", style: TextStyle(color: Colors.white38, fontSize: 12)),

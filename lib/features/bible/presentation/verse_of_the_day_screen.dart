@@ -9,7 +9,7 @@ import '../data/bible_verse_service.dart';
 
 /// Verse of the Day, for a SPECIFIC date — the target of a shared card.
 ///
-/// Without this, `churchonapp.com/bible/verse-of-the-day/2026-10-01` had no
+/// Without this, `churchonapp.carpsosolutions.store/bible/verse-of-the-day/2026-10-01` had no
 /// route, so a shared verse opened the generic Bible screen (or 404) and the
 /// recipient never saw the verse that was shared. Resolving by date also means
 /// the link keeps working tomorrow and shows the same verse.

@@ -1132,7 +1132,7 @@ class LandingScreen extends ConsumerWidget {
                     ),
                     const SizedBox(height: 25),
                     _footerContact(Icons.phone, "+260 968 551 110"),
-                    _footerContact(Icons.mail, "hello@churchonapp.com"),
+                    _footerContact(Icons.mail, "hello@churchonapp.carpsosolutions.store"),
                   ],
                 ),
                 Wrap(
@@ -1209,7 +1209,7 @@ class LandingScreen extends ConsumerWidget {
                           "Contact Us",
                           onTap: () async {
                             final url = Uri.parse(
-                              "mailto:hello@churchonapp.com",
+                              "mailto:hello@churchonapp.carpsosolutions.store",
                             );
                             if (await canLaunchUrl(url)) {
                               await launchUrl(

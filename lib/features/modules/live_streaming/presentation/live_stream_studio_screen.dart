@@ -2277,7 +2277,7 @@ class _LiveStreamStudioScreenState extends ConsumerState<LiveStreamStudioScreen>
   /// Shareable link for the broadcast currently on air.
   ///
   /// This MUST be stream-specific. It used to be the hardcoded
-  /// `churchonapp.com/live-streaming` hub link, so a leader pasting it into
+  /// `churchonapp.carpsosolutions.store/live-streaming` hub link, so a leader pasting it into
   /// WhatsApp sent the congregation to a platform-wide list where their own
   /// service was just one row among every other church's — or to nothing at all
   /// when that list was empty. It now points straight at THIS stream, falling

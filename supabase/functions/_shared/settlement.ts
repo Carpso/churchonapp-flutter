@@ -871,7 +871,7 @@ const PLATFORM_INCOME_CATEGORIES = new Set([
   "airtime", "promo_code", "bill_payment",
   // Exact client category names (2026-12-28 audit): these were only safe by
   // being unclassified. Explicit platform income, never a payout task.
-  "onboarding_fee", "sms_credits", "top_up", "game_pass",
+  "onboarding_fee", "sms_credits", "top_up", "game_pass", "coa_missions",
 ]);
 
 export async function ensurePayoutTaskForPayment(

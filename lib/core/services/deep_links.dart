@@ -22,10 +22,12 @@ class DeepLinks {
 
   /// Host links are built against TODAY.
   ///
-  /// Primary branded custom domain (Cloudflare Pages). `churchonapp.pages.dev`
-  /// remains in [knownHosts] so existing shared links keep resolving.
-  static const String host = 'churchonapp.com';
-  static const String hostAlt = 'churchonapp.carpsosolutions.store';
+  /// The working custom domain (Cloudflare Pages). `churchonapp.com` is kept
+  /// as [productionHost] so renewing it is a one-line change back; legacy
+  /// `*.churchonapp.com` hosts stay in [knownHosts] so old shared links keep
+  /// resolving here. Never build new public links on the lapsed domain.
+  static const String host = 'churchonapp.carpsosolutions.store';
+  static const String hostAlt = 'churchonapp.pages.dev';
 
   /// Every host the deep-link router should treat as ours.
   ///

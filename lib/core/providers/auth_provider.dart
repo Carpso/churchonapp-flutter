@@ -72,7 +72,7 @@ class AuthNotifier extends Notifier<AuthState> {
   /// Web uses the current origin so localhost, pages.dev and custom domains
   /// all round-trip correctly (the origin must be allowed in Supabase Auth).
   /// Mobile uses the app deep link scheme.
-  static const String _fallbackWebAuthOrigin = 'https://churchonapp.com';
+  static const String _fallbackWebAuthOrigin = 'https://churchonapp.carpsosolutions.store';
   String get _oauthRedirectTo {
     if (!kIsWeb) return 'io.supabase.churchonapp://login-callback';
     final origin = Uri.base.origin;
@@ -172,7 +172,7 @@ class AuthNotifier extends Notifier<AuthState> {
       }
 
       // Mobile: session is synchronous from secure storage.
-      if (client.auth.currentUser == null) {
+      if ((client.auth.currentUser ?? client.auth.currentSession?.user) == null) {
         Future(() async {
           await Future<void>.delayed(const Duration(seconds: 2));
           state = AuthState(user: client.auth.currentUser);
@@ -283,7 +283,7 @@ class AuthNotifier extends Notifier<AuthState> {
       final authResult = await _client.auth.signInWithPassword(email: email, password: password);
 
       try {
-        final uid = _client.auth.currentUser?.id;
+        final uid = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
         if (uid != null) {
           await _client.from('login_history').insert({
             'user_id': uid,
@@ -415,7 +415,7 @@ class AuthNotifier extends Notifier<AuthState> {
       state = AuthState(user: response.user ?? state.user, isLoading: false);
 
       try {
-        final uid = _client.auth.currentUser?.id;
+        final uid = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
         if (uid != null) {
           await _client.from('login_history').insert({
             'user_id': uid,

@@ -333,7 +333,7 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
       final uri = Uri.parse(
         'https://overpass-api.de/api/interpreter?data=${Uri.encodeQueryComponent(query)}',
       );
-      final res = await http.get(uri, headers: {'User-Agent': 'ChurchOnApp/1.0 (contact@churchonapp.com)'}).timeout(const Duration(seconds: 15));
+      final res = await http.get(uri, headers: {'User-Agent': 'ChurchOnApp/1.0 (contact@churchonapp.carpsosolutions.store)'}).timeout(const Duration(seconds: 15));
       if (res.statusCode != 200) {
         debugPrint('Overpass returned ${res.statusCode}');
         return;

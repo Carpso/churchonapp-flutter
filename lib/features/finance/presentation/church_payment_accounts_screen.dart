@@ -66,7 +66,9 @@ class _ChurchPaymentAccountsScreenState
   // ── Bank disbursement setup (COA toggle: bank_disbursement_enabled) ──
   // Tenants pick their bank from the Zambian bank list and record the account
   // that disbursements should use. Stored on the churches row (migration
-  // 20261337); settlement bank rails read it only when the toggle is on.
+  // 20261337); bank_status ('pending') marks a submitted account for COA
+  // approval (migration 20261338). Settlement bank rails read it only when
+  // the toggle is on and the bank is approved.
   static const _zambianBanks = [
     'ZANACO Bank',
     'Stanbic Bank Zambia',
@@ -88,6 +90,7 @@ class _ChurchPaymentAccountsScreenState
     'Other',
   ];
   String? _bankName;
+  String? _bankStatus;
   final _bankAccountNameCtrl = TextEditingController();
   final _bankAccountNumberCtrl = TextEditingController();
   bool _bankLoaded = false;
@@ -112,17 +115,29 @@ class _ChurchPaymentAccountsScreenState
       final client = Supabase.instance.client;
       var row = await client
           .from('churches')
-          .select('bank_name, bank_account_name, bank_account_number')
+          .select('bank_name, bank_account_name, bank_account_number, bank_status')
           .eq('tenant_id', churchId)
           .maybeSingle();
       row ??= await client
           .from('churches')
-          .select('bank_name, bank_account_name, bank_account_number')
+          .select('bank_name, bank_account_name, bank_account_number, bank_status')
+          .eq('id', churchId)
+          .maybeSingle();
+      // Bookshop entity fallback (tenants may be bookshops).
+      row ??= await client
+          .from('bookshops')
+          .select('bank_name, bank_account_name, bank_account_number, bank_status')
+          .eq('tenant_id', churchId)
+          .maybeSingle();
+      row ??= await client
+          .from('bookshops')
+          .select('bank_name, bank_account_name, bank_account_number, bank_status')
           .eq('id', churchId)
           .maybeSingle();
       if (!mounted || row == null) return;
       setState(() {
         _bankName = row?['bank_name']?.toString();
+        _bankStatus = row?['bank_status']?.toString();
         _bankAccountNameCtrl.text = row?['bank_account_name']?.toString() ?? '';
         _bankAccountNumberCtrl.text =
             row?['bank_account_number']?.toString() ?? '';
@@ -159,7 +174,10 @@ class _ChurchPaymentAccountsScreenState
         'bank_name': _bankName,
         'bank_account_name': accountName,
         'bank_account_number': accountNumber.replaceAll(' ', ''),
+        // New bank details wait for COA approval (migration 20261338).
+        'bank_status': 'pending',
       };
+      var entityType = 'church';
       var rows = await client
           .from('churches')
           .update(payload)
@@ -172,7 +190,41 @@ class _ChurchPaymentAccountsScreenState
             .eq('id', churchId)
             .select('id');
       }
-      if (rows.isEmpty) throw Exception('Church record not found.');
+      if (rows.isEmpty) {
+        // Bookshop entity fallback.
+        entityType = 'bookshop';
+        rows = await client
+            .from('bookshops')
+            .update(payload)
+            .eq('tenant_id', churchId)
+            .select('id');
+        if (rows.isEmpty) {
+          rows = await client
+              .from('bookshops')
+              .update(payload)
+              .eq('id', churchId)
+              .select('id');
+        }
+      }
+      if (rows.isEmpty) throw Exception('Record not found.');
+      // Audit trail: bank submission (non-fatal if it fails).
+      try {
+        final user = client.auth.currentUser ??
+            client.auth.currentSession?.user;
+        await client.from('audit_logs').insert({
+          'action': 'bank_account_submitted',
+          'entity_type': entityType,
+          'entity_id': churchId,
+          'user_id': user?.id,
+          'details': {
+            'entity_id': churchId,
+            'bank_name': _bankName,
+            'account_name': accountName,
+          },
+        });
+      } catch (e) {
+        debugPrint('Bank submission audit log failed (non-fatal): $e');
+      }
     });
     if (mounted) _snack('Bank account saved.');
   }
@@ -841,6 +893,16 @@ Future<void> _reload() async {
                 color: theme.colorScheme.onSurface.withValues(alpha: 0.65),
                 fontSize: 13),
           ),
+          if (_bankStatus != null && _bankStatus!.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                'Bank status: $_bankStatus',
+                style: TextStyle(
+                    color: theme.colorScheme.onSurface.withValues(alpha: 0.65),
+                    fontSize: 12),
+              ),
+            ),
           const SizedBox(height: 14),
           DropdownButtonFormField<String>(
             initialValue: _zambianBanks.contains(_bankName) ? _bankName : null,

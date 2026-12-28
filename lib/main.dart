@@ -80,7 +80,7 @@ void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   // Clean web URLs (no `#`): makes shared links like
-  // `churchonapp.com/join?code=XXXX`, `/sermon/<id>`, `/jobs/<id>` route
+  // `churchonapp.carpsosolutions.store/join?code=XXXX`, `/sermon/<id>`, `/jobs/<id>` route
   // directly instead of relying on the hash/`app_links_web` sniffer.
   if (kIsWeb) {
     usePathUrlStrategy();

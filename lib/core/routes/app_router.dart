@@ -178,6 +178,7 @@ import 'package:church_on_app/features/data_import/presentation/data_import_scre
 import 'package:church_on_app/features/admin/presentation/feature_toggles_screen.dart';
 import 'package:church_on_app/features/admin/presentation/platform_analytics_screen.dart';
 import 'package:church_on_app/features/admin/presentation/webview_analytics_screen.dart';
+import 'package:church_on_app/features/admin/presentation/bank_review_screen.dart';
 import 'package:church_on_app/features/admin/presentation/bookshop_verification_screen.dart';
 import 'package:church_on_app/features/admin/presentation/recycle_bin_screen.dart';
 import 'package:church_on_app/features/admin/presentation/seller_approval_screen.dart';
@@ -350,8 +351,8 @@ final routerProvider = Provider<GoRouter>((ref) {
       final tenant = ref.read(currentTenantProvider);
       final tenantInit = ref.read(tenantInitializerProvider);
       // Public church websites — no splash, login or tenant required.
-      // Shared links `churchonapp.com/church/<churchId>` and
-      // `churchonapp.com/site/<tenantId>` render a published website for
+      // Shared links `churchonapp.carpsosolutions.store/church/<churchId>` and
+      // `churchonapp.carpsosolutions.store/site/<tenantId>` render a published website for
       // anyone (the RLS policy exposes `is_published = true` rows to anon).
       final publicPath = state.uri.path;
       if (publicPath.startsWith('/church/') ||
@@ -359,7 +360,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           publicPath.startsWith('/c/')) {
         return null;
       }
-      // Join-by-code links (`churchonapp.com/join?code=XXXX`) must open directly
+      // Join-by-code links (`churchonapp.carpsosolutions.store/join?code=XXXX`) must open directly
       // — the screen itself offers Sign Up / Login when logged out, and the code
       // is carried through `?redirect=`.
       if (publicPath == '/join' ||
@@ -742,6 +743,12 @@ final routerProvider = Provider<GoRouter>((ref) {
         // underlying table lets ordinary church members read the register.
         if (route == '/church-payment-accounts') {
           return user.isPastorOrHigher || user.isLeadershipTeam;
+        }
+
+        // Bank account review: COA team only (staff). Bank accounts are
+        // financial data; the SQL enforces the same rule server-side.
+        if (route == '/bank-review') {
+          return user.isEmployee;
         }
 
         // The officer roll is readable by any church member (public office
@@ -1185,6 +1192,10 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => ChurchPaymentAccountsScreen(
           churchId: state.uri.queryParameters['church'],
         ),
+      ),
+      GoRoute(
+        path: '/bank-review',
+        builder: (context, state) => const BankReviewScreen(),
       ),
       GoRoute(
         path: '/church-officers',

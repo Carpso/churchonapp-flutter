@@ -38,12 +38,12 @@ class AboutScreen extends StatelessWidget {
               style: TextStyle(color: Colors.white60, fontSize: 14, height: 1.6),
             ),
             const SizedBox(height: 40),
-            _infoRow(LucideIcons.globe, "Website", "churchonapp.com", () async {
+            _infoRow(LucideIcons.globe, "Website", "churchonapp.carpsosolutions.store", () async {
               final url = Uri.parse("https://churchonapp.carpsosolutions.store");
               if (await canLaunchUrl(url)) await launchUrl(url, mode: LaunchMode.inAppWebView);
             }),
-            _infoRow(LucideIcons.mail, "Email", "hello@churchonapp.com", () async {
-              final url = Uri.parse("mailto:hello@churchonapp.com");
+            _infoRow(LucideIcons.mail, "Email", "hello@churchonapp.carpsosolutions.store", () async {
+              final url = Uri.parse("mailto:hello@churchonapp.carpsosolutions.store");
               if (await canLaunchUrl(url)) await launchUrl(url, mode: LaunchMode.inAppWebView);
             }),
             _infoRow(LucideIcons.phone, "Phone", "+260 968 551 110", () async {
