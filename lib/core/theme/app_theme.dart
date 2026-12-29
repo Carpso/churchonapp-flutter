@@ -143,6 +143,13 @@ class AppTheme {
     return ThemeData(
       useMaterial3: true,
       scaffoldBackgroundColor: surface,
+      fontFamilyFallback: const [
+        'Segoe UI Emoji',
+        'Apple Color Emoji',
+        'Noto Color Emoji',
+        'Noto Sans Symbols 2',
+        'Noto Sans Symbols',
+      ],
       colorScheme: colorScheme,
       textTheme: baseTextTheme.copyWith(
         displayLarge: baseTextTheme.displayLarge?.copyWith(
@@ -350,6 +357,13 @@ class AppTheme {
     return ThemeData(
       useMaterial3: true,
       scaffoldBackgroundColor: surface,
+      fontFamilyFallback: const [
+        'Segoe UI Emoji',
+        'Apple Color Emoji',
+        'Noto Color Emoji',
+        'Noto Sans Symbols 2',
+        'Noto Sans Symbols',
+      ],
       colorScheme: colorScheme,
       textTheme: baseTextTheme.copyWith(
         displayLarge: baseTextTheme.displayLarge?.copyWith(
