@@ -6,7 +6,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:church_on_app/core/services/tenant_service.dart';
 import 'package:church_on_app/core/services/recommendation_engine_service.dart';
-import 'package:church_on_app/core/services/app_update_service.dart';
 import 'package:church_on_app/core/services/birthday_service.dart';
 import 'package:church_on_app/core/services/smart_prefetch_service.dart';
 import 'package:church_on_app/core/services/offline_cache_service.dart';
@@ -98,12 +97,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     final user = Supabase.instance.client.auth.currentUser;
     if (user == null) return;
     if (!mounted) return;
-
-    // Check for app updates. This now actually works (the previous
-    // implementation silently no-op'd because `.maybeSingle()` on a 3-row table
-    // always threw). `force: false` keeps the 6-hour throttle so returning to
-    // Home repeatedly cannot spam the user with the dialog.
-    unawaited(AppUpdateService.checkForUpdate(context));
 
     // Birthday celebration check
     unawaited(BirthdayService.checkAndShow(context, ref));

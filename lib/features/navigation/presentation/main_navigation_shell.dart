@@ -14,6 +14,7 @@ import 'package:church_on_app/core/providers/profile_provider.dart';
 import 'package:church_on_app/core/providers/auth_provider.dart';
 import 'package:church_on_app/features/admin/presentation/lockdown_overlay.dart';
 import 'package:church_on_app/core/widgets/global_media_player.dart';
+import 'package:church_on_app/core/widgets/notification_permission_dialog.dart';
 import 'package:church_on_app/core/widgets/mini_player_bar.dart';
 import 'package:church_on_app/core/services/session_guard_service.dart';
 import 'package:church_on_app/core/services/offline_service.dart';
@@ -53,8 +54,15 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      ref.read(profileNotificationServiceProvider).init();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      // Google Play "Prominent Disclosure and Consent": the in-app
+      // "Stay Connected" disclosure must appear BEFORE the profile
+      // NotificationService requests notification permissions.
+      final notificationsAllowed =
+          await ensureNotificationPermissionConsent(context);
+      if (notificationsAllowed) {
+        ref.read(profileNotificationServiceProvider).init();
+      }
       // Activate session guard (remote-config inactivity lockout)
       final timeoutMinutes = widgetRemoteConfig(
         ref,

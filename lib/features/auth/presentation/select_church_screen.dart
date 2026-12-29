@@ -1819,6 +1819,16 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
     // "Bad state: Using ref when a widget is about to or has been unmounted".
     final tenantNotifier = ref.read(currentTenantProvider.notifier);
     final navBarNotifier = ref.read(navBarVisibleProvider.notifier);
+    // Captured BEFORE the switch: where to land afterwards depends on
+    // whether the entity TYPE changed (church <-> bookshop). The router
+    // redirect alone only re-homes '/' <-> '/bookshop…'; switching from
+    // /profile, /give, etc. needs an explicit go() or the user is left
+    // on the old type's surface ("frozen after switching"). The router
+    // and container are captured too: both stay safe to use after this
+    // screen unmounts, unlike `ref`/`context`.
+    final previousType = ref.read(currentTenantProvider)?.type;
+    final router = GoRouter.of(context);
+    final container = ProviderScope.containerOf(context, listen: false);
     try {
       final rawId = tenant['id']?.toString() ?? '';
       final rawSlug = tenant['slug']?.toString() ?? '';
@@ -1843,6 +1853,8 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
       final target = (redirect != null && redirect.isNotEmpty)
           ? Uri.decodeComponent(redirect)
           : (tenantObj.isBookshop ? '/bookshop' : '/');
+      final typeChanged =
+          previousType != null && previousType != tenantObj.type;
 
       // Release the spinner before navigation so the UI never appears frozen.
       if (mounted) setState(() => _loading = false);
@@ -1850,20 +1862,27 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         if (redirect != null && redirect.isNotEmpty) {
-          context.go(Uri.decodeComponent(redirect));
+          router.go(Uri.decodeComponent(redirect));
         } else if (Navigator.of(context).canPop()) {
           // The select-church screen was pushed on top of the current
-          // route (Navigator.push). Pop it instead of context.go(target):
-          // go() cannot dismiss a route that was pushed, so the screen
-          // stayed on top and the app looked frozen. The router redirect
-          // then lands on the surface matching the newly selected entity
-          // type (church <-> bookshop).
+          // route (Navigator.push). Pop it first: go() alone cannot
+          // dismiss a raw-pushed route on the branch navigator, so the
+          // screen stayed on top and the app looked frozen.
           Navigator.of(context).pop();
+          if (typeChanged) {
+            // Popping reveals the previous surface, which may belong to
+            // the OLD entity type (/profile, /bookshop, …). Land
+            // explicitly on the new type's surface instead of racing
+            // the router redirect (which only re-homes '/' and
+            // '/bookshop…').
+            router.go(target);
+          }
         } else {
-          context.go(target);
+          router.go(target);
         }
-        // Refresh profile after navigation is scheduled.
-        ref.invalidate(profileProvider);
+        // Refresh profile after navigation is scheduled. `container`
+        // stays safe after this screen unmounts; `ref` would not.
+        container.invalidate(profileProvider);
       });
       return;
     } catch (e, stack) {

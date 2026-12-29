@@ -8,7 +8,6 @@ import 'core/theme/app_theme.dart';
 import 'core/services/supabase_service.dart';
 import 'core/services/analytics_service.dart';
 import 'core/services/tenant_service.dart';
-import 'core/services/app_update_service.dart';
 import 'core/services/notification_service.dart';
 import 'core/services/fcm_service.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -27,7 +26,6 @@ import 'package:flutter/foundation.dart';
 import 'core/widgets/error_boundary.dart';
 import 'core/widgets/notification_overlay.dart';
 import 'core/widgets/notification_permission_dialog.dart';
-import 'package:permission_handler/permission_handler.dart';
 import 'core/providers/global_state_provider.dart';
 import 'core/providers/fcm_provider.dart';
 import 'core/routes/app_router.dart';
@@ -502,12 +500,22 @@ class _ChurchOnAppState extends ConsumerState<ChurchOnApp> with WidgetsBindingOb
     _notificationsInitialized = true;
 
     final container = ProviderScope.containerOf(context, listen: false);
+
+    // Google Play "Prominent Disclosure and Consent": the in-app
+    // "Stay Connected" disclosure must appear BEFORE any notification
+    // permission request (notifService.init / FcmService.init trigger
+    // OS permission dialogs).
+    final notificationsAllowed =
+        await ensureNotificationPermissionConsent(context);
+
     final notifService = container.read(notificationServiceProvider);
-    try {
-      await notifService.init();
-    } catch (e) {
-      // Notification bootstrap must never take the app down at startup.
-      debugPrint('Notification init failed (non-fatal): $e');
+    if (notificationsAllowed) {
+      try {
+        await notifService.init();
+      } catch (e) {
+        // Notification bootstrap must never take the app down at startup.
+        debugPrint('Notification init failed (non-fatal): $e');
+      }
     }
 
     // SharedPreferences for providers that must survive a restart.
@@ -523,9 +531,11 @@ class _ChurchOnAppState extends ConsumerState<ChurchOnApp> with WidgetsBindingOb
       debugPrint('SharedPreferences init failed (non-fatal): $e');
     }
 
-    if (!kIsWeb) {
+    if (!kIsWeb && notificationsAllowed) {
       // Always init FCM (token + background handler) regardless of permission —
       // token needed even if user hasn't granted display permission yet.
+      // The permission request (if any) was gated by the in-app
+      // "Stay Connected" disclosure shown above.
       try {
         final fcm = FcmService(ref);
         await fcm.init();
@@ -534,24 +544,11 @@ class _ChurchOnAppState extends ConsumerState<ChurchOnApp> with WidgetsBindingOb
       } catch (e) {
         debugPrint('FCM init error: $e');
       }
-      if (mounted) {
-        // Show pre-prompt only when device notifications are not already granted.
-        try {
-          final notifStatus = await Permission.notification.status;
-          if (mounted &&
-              !notifStatus.isGranted &&
-              !notifStatus.isPermanentlyDenied) {
-            await showNotificationPermissionDialog(context);
-          }
-        } catch (e) {
-          debugPrint('Permission dialog error: $e');
-        }
-      }
     }
 
     // Start Realtime listeners once the user is authenticated
     final user = Supabase.instance.client.auth.currentUser;
-    if (user != null) {
+    if (user != null && notificationsAllowed) {
       final tenant = container.read(currentTenantProvider);
       final tenantId = tenant?.id ?? user.id;
       notifService.startListening(user.id, tenantId);
@@ -561,10 +558,12 @@ class _ChurchOnAppState extends ConsumerState<ChurchOnApp> with WidgetsBindingOb
     Supabase.instance.client.auth.onAuthStateChange.listen((event) {
       if (event.event == AuthChangeEvent.signedIn && event.session?.user != null) {
         final u = event.session!.user;
-        final tenant = container.read(currentTenantProvider);
-        notifService.startListening(u.id, tenant?.id ?? u.id);
-        // Persist the FCM token now that we have a session (init ran pre-login).
-        fcmInstance?.syncToken();
+        if (notificationsAllowed) {
+          final tenant = container.read(currentTenantProvider);
+          notifService.startListening(u.id, tenant?.id ?? u.id);
+          // Persist the FCM token now that we have a session (init ran pre-login).
+          fcmInstance?.syncToken();
+        }
       }
     });
   }
@@ -587,19 +586,8 @@ class _ChurchOnAppState extends ConsumerState<ChurchOnApp> with WidgetsBindingOb
       // while the app was backgrounded/killed.
       fcmInstance?.syncToken();
 
-      // Re-check for a new app release on resume. This is the one place that
-      // catches an update for a user who left the app open for days, and the
-      // 6-hour throttle inside the service stops it nagging.
-      // The container is read from the State's own context: `didChangeAppLifecycleState`
-      // has no access to the local `container` captured in initState.
-      final rootCtx = context;
-      if (!rootCtx.mounted) return;
-      final container = ProviderScope.containerOf(rootCtx, listen: false);
-      final router = container.read(routerProvider);
-      final ctx = router.routerDelegate.navigatorKey.currentContext;
-      if (ctx != null && ctx.mounted) {
-        unawaited(AppUpdateService.checkForUpdate(ctx));
-      }
+      // NOTE: the "update available" prompt was removed entirely (owner
+      // request, 2026-12-29) — no resume-time release check.
     }
   }
 

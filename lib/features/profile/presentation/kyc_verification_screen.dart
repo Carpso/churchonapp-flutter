@@ -5,6 +5,7 @@ import 'package:lucide_icons/lucide_icons.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:universal_io/io.dart';
+import '../../../core/widgets/camera_permission_dialog.dart';
 import '../data/kyc_service.dart';
 
 class KycVerificationScreen extends ConsumerStatefulWidget {
@@ -92,6 +93,20 @@ class _KycVerificationScreenState extends ConsumerState<KycVerificationScreen> {
   Future<void> _takeSelfie() async {
     // Some OEMs require the camera permission to be granted explicitly
     // before the system camera intent will return a photo.
+    // Google Play "Prominent Disclosure and Consent": the in-app
+    // camera disclosure must appear before the permission request.
+    final currentStatus = await Permission.camera.status;
+    if (!currentStatus.isGranted) {
+      if (!mounted) return;
+      final consented = await showCameraPermissionDisclosure(
+        context,
+        purpose: 'take your selfie for KYC verification',
+      );
+      if (consented != true) {
+        if (mounted) _snack("Camera permission is required to take a selfie.", Colors.orange);
+        return;
+      }
+    }
     final status = await Permission.camera.request();
     if (!status.isGranted) {
       if (mounted) _snack("Camera permission is required to take a selfie.", Colors.orange);

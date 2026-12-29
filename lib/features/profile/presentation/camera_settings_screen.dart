@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../../../core/widgets/camera_permission_dialog.dart';
 
 class CameraSettingsScreen extends ConsumerStatefulWidget {
   const CameraSettingsScreen({super.key});
@@ -51,6 +52,17 @@ class _CameraSettingsScreenState extends ConsumerState<CameraSettingsScreen> {
   }
 
   Future<void> _requestPermission() async {
+    // Google Play "Prominent Disclosure and Consent": the in-app
+    // camera disclosure must appear before the permission request.
+    final currentStatus = await Permission.camera.status;
+    if (!currentStatus.isGranted) {
+      if (!mounted) return;
+      final consented = await showCameraPermissionDisclosure(
+        context,
+        purpose: 'use camera features in Camera Settings',
+      );
+      if (consented != true) return;
+    }
     try {
       final status = await Permission.camera.request();
       if (!mounted) return;

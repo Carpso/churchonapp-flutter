@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 /// Dialog requesting notification permissions, shown on first launch.
 Future<bool> showNotificationPermissionDialog(BuildContext context) async {
@@ -57,4 +58,26 @@ Future<bool> showNotificationPermissionDialog(BuildContext context) async {
     ),
   );
   return result ?? false;
+}
+
+/// Shows the in-app "Stay Connected" disclosure if a notification
+/// permission request would be triggered, and returns whether the
+/// runtime permission request may proceed.
+///
+/// Google Play "Prominent Disclosure and Consent": the in-app
+/// disclosure must appear before any notification permission request.
+Future<bool> ensureNotificationPermissionConsent(BuildContext context) async {
+  PermissionStatus status;
+  try {
+    status = await Permission.notification.status;
+  } catch (_) {
+    // Fail open: preserve the previous behaviour if the status
+    // cannot be read.
+    return true;
+  }
+  if (status.isGranted || status.isPermanentlyDenied) {
+    return true;
+  }
+  if (!context.mounted) return false;
+  return showNotificationPermissionDialog(context);
 }
