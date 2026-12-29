@@ -1826,7 +1826,6 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
     // on the old type's surface ("frozen after switching"). The router
     // and container are captured too: both stay safe to use after this
     // screen unmounts, unlike `ref`/`context`.
-    final previousType = ref.read(currentTenantProvider)?.type;
     final router = GoRouter.of(context);
     final navigator = Navigator.of(context);
     final container = ProviderScope.containerOf(context, listen: false);
@@ -1854,39 +1853,31 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
       final target = (redirect != null && redirect.isNotEmpty)
           ? Uri.decodeComponent(redirect)
           : (tenantObj.isBookshop ? '/bookshop' : '/');
-      final typeChanged =
-          previousType != null && previousType != tenantObj.type;
-
       // Release the spinner before navigation so the UI never appears frozen.
       if (mounted) setState(() => _loading = false);
 
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        // Do NOT gate on `mounted`: the redirect may have unmounted this
-        // screen the moment the tenant published. Navigation must still
-        // run using the captured navigator/router/container.
-        if (redirect != null && redirect.isNotEmpty) {
-          router.go(Uri.decodeComponent(redirect));
-        } else if (navigator.canPop()) {
-          // The select-church screen was pushed on top of the current
-          // route (Navigator.push). Pop it first: go() alone cannot
-          // dismiss a raw-pushed route on the branch navigator, so the
-          // screen stayed on top and the app looked frozen.
-          navigator.pop();
-          if (typeChanged) {
-            // Popping reveals the previous surface, which may belong to
-            // the OLD entity type (/profile, /bookshop, …). Land
-            // explicitly on the new type's surface instead of racing
-            // the router redirect (which only re-homes '/' and
-            // '/bookshop…').
-            router.go(target);
-          }
-        } else {
-          router.go(target);
-        }
-        // Refresh profile after navigation is scheduled. `container`
-        // stays safe after this screen unmounts; `ref` would not.
-        container.invalidate(profileProvider);
-      });
+      // Navigate synchronously now that the redirect is guaranteed not to
+      // fight us (it returns null while an explicit switch is fresh). Relying
+      // on a post-frame callback was unreliable: if the widget unmounted
+      // before the next frame the callback could be dropped and the screen
+      // stayed on /select-church looking frozen.
+      if (redirect != null && redirect.isNotEmpty) {
+        router.go(Uri.decodeComponent(redirect));
+      } else if (navigator.canPop()) {
+        // The select-church screen was pushed on top of the current route
+        // (Navigator.push). Pop it first: go() alone cannot dismiss a
+        // raw-pushed route on the branch navigator.
+        navigator.pop();
+        // Always land on the new type's surface after a switch, even for a
+        // same-type switch or a first selection (previousType may be null):
+        // otherwise the underlying route of the OLD tenant stays visible.
+        router.go(target);
+      } else {
+        router.go(target);
+      }
+      // Refresh profile after navigation. `container` stays safe after this
+      // screen unmounts; `ref` would not.
+      container.invalidate(profileProvider);
       return;
     } catch (e, stack) {
       debugPrint('TENANT SELECTION ERROR: $e');
