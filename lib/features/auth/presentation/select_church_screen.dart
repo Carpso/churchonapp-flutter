@@ -1828,7 +1828,9 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
     // screen unmounts, unlike `ref`/`context`.
     final previousType = ref.read(currentTenantProvider)?.type;
     final router = GoRouter.of(context);
+    final navigator = Navigator.of(context);
     final container = ProviderScope.containerOf(context, listen: false);
+    final redirectParam = GoRouterState.of(context).uri.queryParameters['redirect'];
     try {
       final rawId = tenant['id']?.toString() ?? '';
       final rawSlug = tenant['slug']?.toString() ?? '';
@@ -1847,9 +1849,8 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
       // Courtesy notification only (fire-and-forget).
       _notifyNewMember(tenantObj);
 
-      if (!mounted) return;
       navBarNotifier.show();
-      final redirect = GoRouterState.of(context).uri.queryParameters['redirect'];
+      final redirect = redirectParam;
       final target = (redirect != null && redirect.isNotEmpty)
           ? Uri.decodeComponent(redirect)
           : (tenantObj.isBookshop ? '/bookshop' : '/');
@@ -1860,15 +1861,17 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
       if (mounted) setState(() => _loading = false);
 
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
+        // Do NOT gate on `mounted`: the redirect may have unmounted this
+        // screen the moment the tenant published. Navigation must still
+        // run using the captured navigator/router/container.
         if (redirect != null && redirect.isNotEmpty) {
           router.go(Uri.decodeComponent(redirect));
-        } else if (Navigator.of(context).canPop()) {
+        } else if (navigator.canPop()) {
           // The select-church screen was pushed on top of the current
           // route (Navigator.push). Pop it first: go() alone cannot
           // dismiss a raw-pushed route on the branch navigator, so the
           // screen stayed on top and the app looked frozen.
-          Navigator.of(context).pop();
+          navigator.pop();
           if (typeChanged) {
             // Popping reveals the previous surface, which may belong to
             // the OLD entity type (/profile, /bookshop, …). Land

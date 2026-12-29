@@ -617,9 +617,15 @@ class CurrentTenantNotifier extends Notifier<Tenant?> {
   }
 
   Future<void> setTenant(Tenant? tenant) async {
+    // Stamp the explicit-switch window and publish state SYNCHRONOUSLY so the
+    // UI/router react immediately instead of waiting on SharedPreferences
+    // (which on web can take a few event-loop turns and is what made the switch
+    // look "frozen"). Prefs/server sync happen afterwards, best-effort.
+    if (tenant != null) _lastExplicitSwitchAt = DateTime.now();
+    state = tenant;
+
     final prefs = await SharedPreferences.getInstance();
     if (tenant != null) {
-      _lastExplicitSwitchAt = DateTime.now();
       await prefs.setString('selected_tenant_id', tenant.id);
       await prefs.setString('selected_tenant_name', tenant.name);
       await prefs.setString('selected_tenant_type', tenant.type);
@@ -628,11 +634,6 @@ class CurrentTenantNotifier extends Notifier<Tenant?> {
       await prefs.remove('selected_tenant_type');
       await prefs.remove('selected_tenant_name');
     }
-    // Publish the local choice immediately so the UI/router can move without
-    // waiting on the network. The explicit-switch window
-    // (isExplicitSwitchFresh) prevents a racing profile refetch from
-    // "correcting" this back to the old DB tenant while the server sync runs.
-    state = tenant;
 
     // Best-effort server sync (never block selection/navigation on it).
     if (tenant != null) {
@@ -659,6 +660,24 @@ class CurrentTenantNotifier extends Notifier<Tenant?> {
           }
         }));
       }
+    }
+  }
+
+  /// Adopt a tenant that came from the SERVER (e.g. syncing
+  /// `profiles.tenant_id` during a profile fetch). This publishes state and
+  /// persists prefs but does NOT stamp the explicit-switch window, so a later
+  /// sync cannot re-arm the window and block legitimate corrections.
+  Future<void> adoptTenant(Tenant? tenant) async {
+    state = tenant;
+    final prefs = await SharedPreferences.getInstance();
+    if (tenant != null) {
+      await prefs.setString('selected_tenant_id', tenant.id);
+      await prefs.setString('selected_tenant_name', tenant.name);
+      await prefs.setString('selected_tenant_type', tenant.type);
+    } else {
+      await prefs.remove('selected_tenant_id');
+      await prefs.remove('selected_tenant_type');
+      await prefs.remove('selected_tenant_name');
     }
   }
 }

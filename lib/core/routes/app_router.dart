@@ -620,6 +620,14 @@ final routerProvider = Provider<GoRouter>((ref) {
             return decoded;
           }
         }
+        // While the user is actively picking a church/bookshop, do NOT
+        // auto-navigate away from /select-church. The selection screen drives
+        // the landing itself (router.go/pop). Auto-redirecting here is what
+        // unmounted the screen mid-switch and froze the app (2026-12-22).
+        if (isSelectingChurch &&
+            ref.read(currentTenantProvider.notifier).isExplicitSwitchFresh) {
+          return null;
+        }
         if (tenant != null) {
           return tenant.isBookshop ? '/bookshop' : '/';
         } else {
@@ -627,11 +635,13 @@ final routerProvider = Provider<GoRouter>((ref) {
         }
       }
 
-      if (tenant?.isChurch == true && state.uri.path.startsWith('/bookshop')) {
-        return '/';
-      }
-      if (tenant?.isBookshop == true && state.uri.path == '/') {
-        return '/bookshop';
+      if (!ref.read(currentTenantProvider.notifier).isExplicitSwitchFresh) {
+        if (tenant?.isChurch == true && state.uri.path.startsWith('/bookshop')) {
+          return '/';
+        }
+        if (tenant?.isBookshop == true && state.uri.path == '/') {
+          return '/bookshop';
+        }
       }
 
       // Subscription check for quiz + kids-zone routes

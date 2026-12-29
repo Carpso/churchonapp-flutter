@@ -383,7 +383,7 @@ class ProfileNotifier extends Notifier<AsyncValue<UserProfile?>> {
               if (tenant != null) {
                 await ref
                     .read(currentTenantProvider.notifier)
-                    .setTenant(tenant);
+                    .adoptTenant(tenant);
               }
             } catch (e) {
               debugPrint('Error syncing tenant from DB profile: $e');
@@ -399,7 +399,7 @@ class ProfileNotifier extends Notifier<AsyncValue<UserProfile?>> {
           final isExplicit =
               ref.read(currentTenantProvider.notifier).isExplicitSwitchFresh;
           if (!isExplicit) {
-            await ref.read(currentTenantProvider.notifier).setTenant(null);
+            await ref.read(currentTenantProvider.notifier).adoptTenant(null);
             profileData['tenant_id'] = null;
           } else {
             try {
