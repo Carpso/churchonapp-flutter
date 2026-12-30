@@ -558,8 +558,12 @@ class CurrentTenantNotifier extends Notifier<Tenant?> {
   /// flag, so stale restores still adopt the DB tenant as before.
   bool get isExplicitSwitchFresh =>
       _lastExplicitSwitchAt != null &&
+      // Keep the window generous: _fetchProfile can take several seconds (role
+      // derivation + membership self-heal) and must not "correct" a freshly
+      // chosen tenant back to the stale DB row just because the window expired
+      // mid-flight. 60 s is long enough for any realistic fetch.
       DateTime.now().difference(_lastExplicitSwitchAt!) <
-          const Duration(seconds: 10);
+          const Duration(seconds: 60);
 
   Future<void> loadTenant() async {
     final prefs = await SharedPreferences.getInstance();
