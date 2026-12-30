@@ -224,11 +224,25 @@ void main() async {
             final msg = error.toString().toLowerCase();
             final isAuthError = error is AuthException ||
                 (error is PostgrestException &&
-                    (error.code == '401' || error.code == 'PGRST301')) ||
+                    (error.code == '401' ||
+                        error.code == '429' ||
+                        error.code == 'PGRST301')) ||
                 msg.contains('session missing') ||
                 msg.contains('"code":"401"') ||
                 msg.contains('401 (unauthorized)');
-            if (isAuthError) return null;
+            // A rate-limited (429) request must not be retried by the provider
+            // layer: each retry extends the Supabase Auth limit window (the
+            // refresh-token 429 storm). Also never retry malformed-UUID errors
+            // (`22P02`, e.g. `user_id=eq.` for a blank id) — retrying cannot
+            // change the input.
+            final isRateLimited = msg.contains('429') ||
+                msg.contains('rate limit') ||
+                msg.contains('over_request_rate_limit') ||
+                msg.contains('too many requests');
+            final isBadUuid = (error is PostgrestException &&
+                    error.code == '22P02') ||
+                msg.contains('invalid input syntax for type uuid');
+            if (isAuthError || isRateLimited || isBadUuid) return null;
             if (retryCount >= 3) return null;
             return Duration(seconds: 1 << retryCount);
           },

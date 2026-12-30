@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/services/fresh_auth_header.dart';
 
 /// Thrown when an action needs a signed-in session and there is none. The UI
 /// turns this into a SIGN IN action instead of a dead-end error message.
@@ -214,9 +215,11 @@ class EventService {
         // The app can still render a signed-in user while the client session is
         // mid-recovery (a null session event no longer signs the user out), and
         // an expired access token leaves `currentUser` null. Try one refresh
-        // before telling someone who IS signed in to sign in again.
+        // before telling someone who IS signed in to sign in again. Routed
+        // through FreshAuthHeader so this cannot add to a refresh-token
+        // 429 storm (deduped + failure cooldown).
         try {
-          await _client.auth.refreshSession();
+          await FreshAuthHeader.refreshNow(_client);
         } catch (e) {
           debugPrint('registerForEvent: session refresh failed: $e');
         }

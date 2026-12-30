@@ -313,7 +313,13 @@ class _RouterRefresh extends ChangeNotifier {
     ref.listen(splashCompletedProvider, (_, __) => notifyListeners());
     ref.listen(onboardingProvider, (_, __) => notifyListeners());
     ref.listen(tenantInitializerProvider, (_, __) => notifyListeners());
-    ref.listen(mfaEnrolledProvider, (_, __) => notifyListeners());
+    // Only the RESOLVED MFA value matters to the gate (null -> true/false).
+    // Listening to the whole AsyncValue fired on every loading/refetch
+    // emission and re-ran the global redirect mid-switch.
+    ref.listen(
+      mfaEnrolledProvider.select((a) => a.value),
+      (_, __) => notifyListeners(),
+    );
   }
 }
 
@@ -527,10 +533,10 @@ final routerProvider = Provider<GoRouter>((ref) {
       // created router build #3 and rendered HOME again).
       //
       // `ref.read` keeps the router identity stable for the whole session.
-      // The gate still re-evaluates when MFA state changes because
-      // `_RouterRefresh` already listens to `mfaEnrolledProvider` (line 300)
-      // and pings `GoRouter.refresh()` — which re-runs this redirect WITHOUT
-      // recreating the router.
+      // The gate still re-evaluates when the resolved MFA value changes
+      // because `_RouterRefresh` listens to `mfaEnrolledProvider.select(a =>
+      // a.value)` and pings `GoRouter.refresh()` — which re-runs this
+      // redirect WITHOUT recreating the router.
       if (loggedIn) {
         final mfaAsync = ref.read(mfaEnrolledProvider);
         // Only PROTECTED roles are forced to enroll: a member who signs in
@@ -607,7 +613,15 @@ final routerProvider = Provider<GoRouter>((ref) {
               state.uri.path == '/onboarding' ||
               isSelectingChurch)) {
         final redirect = state.uri.queryParameters['redirect'];
-        if (redirect != null && redirect.isNotEmpty) {
+        // While an explicit tenant switch is in flight/fresh, the selection
+        // screen owns where to land (it navigates itself once setTenant
+        // completes). Honoring ?redirect= here re-routed away mid-switch.
+        final explicitSwitchFresh =
+            isSelectingChurch &&
+            ref.read(currentTenantProvider.notifier).isExplicitSwitchFresh;
+        if (redirect != null &&
+            redirect.isNotEmpty &&
+            !explicitSwitchFresh) {
           final decoded = Uri.decodeComponent(redirect);
           if (decoded.startsWith('/') && decoded != state.uri.path) {
             // After login/tenant selection, honor the original deep link.

@@ -205,50 +205,68 @@ class AuthNotifier extends Notifier<AuthState> {
     // retry, and the router treats isLoading as "go to the splash screen"
     // (mobile), which is a visible blink for what is usually a silent refresh.
     Future(() async {
-      Object? lastError;
-      for (var attempt = 0; attempt < 3; attempt++) {
-        if (attempt > 0) {
-          await Future<void>.delayed(Duration(milliseconds: 400 * (1 << attempt)));
+      // 1) If the last known-good session's access token is still valid,
+      // recoverSession restores it locally WITHOUT any network call (and
+      // therefore cannot re-hit a 429).
+      final saved = _lastGoodSession;
+      if (saved != null && !saved.isExpired) {
+        try {
+          await _client.auth.recoverSession(jsonEncode(saved.toJson()));
+        } catch (e) {
+          debugPrint('[Auth] local session restore failed: $e');
         }
         if (seq != _recoverySeq) return;
-        try {
-          await FreshAuthHeader.refreshNow(_client, force: true);
-        } catch (e) {
-          lastError = e;
-        }
         if (_client.auth.currentSession != null) {
-          if (seq != _recoverySeq) return;
           _recoveringSession = false;
           state = AuthState(user: _client.auth.currentUser);
           return;
         }
       }
 
-      // The refresh can no longer help (gotrue already cleared the session),
-      // so restore the last session we know was good. If its access token is
-      // still valid this is instant and offline; otherwise gotrue refreshes it.
-      final saved = _lastGoodSession;
-      if (saved != null) {
-        try {
-          await _client.auth.recoverSession(jsonEncode(saved.toJson()));
-        } catch (e) {
-          lastError ??= e;
-        }
+      // 2) ONE guarded refresh. FreshAuthHeader shares a single in-flight
+      // call and refuses to issue ANY refresh while a failure/rate-limit
+      // cooldown is active — recovery used to fire up to 3 forced refreshes
+      // with sub-second backoff, which is exactly what turned a mid-refresh
+      // null event into the 429 refresh storm ("auth endpoint unreachable" /
+      // frozen tab). Never again: one attempt, distributed via the helper.
+      Object? lastError;
+      try {
+        await FreshAuthHeader.refreshNow(_client, force: true);
+      } catch (e) {
+        lastError = e;
       }
-
       if (seq != _recoverySeq) return;
-      _recoveringSession = false;
       if (_client.auth.currentSession != null) {
+        _recoveringSession = false;
         state = AuthState(user: _client.auth.currentUser);
         return;
       }
+
+      // 3) Transient failure (rate limit / network / 5xx): stay signed in
+      // and schedule ONE delayed retry after the cooldown. _recoveringSession
+      // stays true during the wait so overlapping null-session events cannot
+      // start parallel recovery loops.
       if (_isRetryableAuthFailure(lastError)) {
+        final cooldown = FreshAuthHeader.cooldownRemaining ??
+            (FreshAuthHeader.isRateLimitError(lastError)
+                ? const Duration(seconds: 60)
+                : const Duration(seconds: 15));
         debugPrint(
-          '[Auth] session recovery postponed (retryable, staying signed in): $lastError',
+          '[Auth] session recovery postponed (${cooldown.inSeconds}s, staying signed in): $lastError',
         );
         state = state.copyWith(isLoading: false);
+        Future.delayed(cooldown, () {
+          _recoveringSession = false;
+          if (seq != _recoverySeq || _explicitSignOut) return;
+          if (_client.auth.currentSession != null) return;
+          if (state.user == null) return;
+          _startSessionRecovery();
+        });
         return;
       }
+
+      // 4) Definitive rejection (bad/expired refresh token): sign out.
+      _recoveringSession = false;
       state = AuthState(user: null, isLoading: false);
     });
   }
@@ -281,6 +299,9 @@ class AuthNotifier extends Notifier<AuthState> {
 
     try {
       final authResult = await _client.auth.signInWithPassword(email: email, password: password);
+      // A fresh credential sign-in gets a brand-new session: clear any
+      // failure cooldown left by the previous session's rate limit.
+      FreshAuthHeader.reset();
 
       try {
         final uid = (_client.auth.currentUser ?? _client.auth.currentSession?.user)?.id;
@@ -299,20 +320,25 @@ class AuthNotifier extends Notifier<AuthState> {
       // Check if 2FA is enabled (server-side factor check) - if so, do NOT
       // set user yet; the session is at AAL1 until the code is verified.
       // Admin/leader roles must enroll MFA (protected accounts).
-      if (authResult.user != null) {
+      final signedInUser = authResult.user;
+      if (signedInUser != null) {
         try {
-          final factors = authResult.user?.factors ?? const <Factor>[];
+          final factors = signedInUser.factors ?? const <Factor>[];
           final requires2fa =
               factors.any((f) => f.status == FactorStatus.verified);
           if (requires2fa) {
             state = AuthState(user: null, isLoading: false, requires2FA: true);
             return;
           }
-          final uid = authResult.user!.id;
-          final profile = await _client.from('profiles').select('role').eq('id', uid).maybeSingle();
+          final profile = await _client
+              .from('profiles')
+              .select('role')
+              .eq('id', signedInUser.id)
+              .maybeSingle();
           final role = (profile?['role'] as String? ?? '').toLowerCase();
           if (roleNeedsMfaSetup(role)) {
-            state = AuthState(user: authResult.user, isLoading: false, requiresMfaSetup: true);
+            state = AuthState(
+                user: signedInUser, isLoading: false, requiresMfaSetup: true);
             return;
           }
         } catch (e) {
@@ -320,7 +346,7 @@ class AuthNotifier extends Notifier<AuthState> {
         }
       }
 
-      state = AuthState(user: authResult.user, isLoading: false);
+      state = AuthState(user: signedInUser, isLoading: false);
     } catch (e) {
       var message = _friendlyAuthError(e);
       state = AuthState(user: state.user, isLoading: false, errorMessage: message);
@@ -412,6 +438,7 @@ class AuthNotifier extends Notifier<AuthState> {
         idToken: idToken,
         accessToken: accessToken,
       );
+      FreshAuthHeader.reset();
       state = AuthState(user: response.user ?? state.user, isLoading: false);
 
       try {
@@ -456,8 +483,17 @@ class AuthNotifier extends Notifier<AuthState> {
   Future<bool> complete2FA(String code) async {
     try {
       state = state.copyWith(isLoading: true);
-      final factors = await _client.auth.mfa.listFactors();
-      final totpFactors = factors.totp;
+      // Read the verified factors straight off the current user instead of
+      // `mfa.listFactors()`: GoTrue 2.22's listFactors() force-refreshes the
+      // session first, which during a rate limit is another 429. The user
+      // object already carries `factors` from the sign-in / refresh response
+      // (the same data listFactors() would return after its refresh).
+      final factors = _client.auth.currentUser?.factors ?? const <Factor>[];
+      final totpFactors = factors
+          .where((f) =>
+              f.factorType == FactorType.totp &&
+              f.status == FactorStatus.verified)
+          .toList();
       if (totpFactors.isEmpty) {
         state = state.copyWith(isLoading: false, errorMessage: "No 2FA factors found");
         return false;
@@ -497,32 +533,53 @@ final authProvider = NotifierProvider<AuthNotifier, AuthState>(() {
 });
 
 /// True when the signed-in user has at least one verified MFA factor.
-/// Fails open on errors to avoid accidental lockout.
+/// Fails open (returns true) when there is no usable session yet.
+///
+/// ROOT CAUSE FIX (2026-12-30) — the freeze / 429 refresh storm:
+/// this provider used to `ref.watch(authProvider)` (the WHOLE state) and call
+/// GoTrue's `mfa.listFactors()`, which in GoTrue 2.22 unconditionally awaits
+/// `_client.refreshSession()` BEFORE returning `currentUser.factors`
+/// (`gotrue_mfa_api.dart:162-165`). Every auth state emission (token refresh,
+/// session recovery, `listFactors()` itself) rebuilt this provider → forced a
+/// `POST /auth/v1/token?grant_type=refresh_token` → emitted another auth event
+/// → rebuilt again → infinite refresh loop → HTTP 429 `over_request_rate_limit`
+/// → the router's `_RouterRefresh` listener fired `GoRouter.refresh()` on each
+/// recomputation, saturating the tab until it froze.
+///
+/// Now:
+///  * watches ONLY the signed-in user id (`select`), so tenant switches,
+///    navigation, token refreshes and other auth-state flags NEVER recompute it;
+///  * reads `currentUser.factors` locally — the exact same list `listFactors()`
+///    returns, WITHOUT the forced session refresh;
+///  * is cached by Riverpod per watched user id until the id changes or it is
+///    explicitly invalidated via `ref.invalidate(mfaEnrolledProvider)` after
+///    MFA enrollment/verification (which reads the freshly updated local
+///    factors saved by `challengeAndVerify`).
 final mfaEnrolledProvider = FutureProvider<bool>((ref) async {
-  final auth = ref.watch(authProvider);
-  if (auth.user == null) return true;
+  final userId = ref.watch(authProvider.select((s) => s.user?.id));
+  if (userId == null) return true;
 
   // GoTrue has NO anonymous form of `/factors`: with no user access token the
-  // request goes out bearing the ANON key, and the server answers
-  // `403 bad_jwt: invalid claim: missing sub claim`. That produced a red
-  // console error on every app start while a session was still recovering
-  // (the auth notifier deliberately keeps the user through a transient null
-  // session event). Only ask when a real session exists — the next auth
-  // emission re-runs this provider.
-  final session = Supabase.instance.client.auth.currentSession;
+  // request would go out bearing the ANON key and answer `403 bad_jwt`. Only
+  // evaluate when a real session exists; the user-id watch re-runs once the
+  // session lands. This is a LOCAL read only — no network, no refresh. The
+  // provider itself caches the answer per signed-in user id until the id
+  // changes or it is explicitly invalidated (after MFA enrollment changes).
+  final client = Supabase.instance.client;
+  final session = client.auth.currentSession;
   final token = session?.accessToken ?? '';
-  if (token.isEmpty) return true;
+  if (session == null || token.isEmpty) return true;
 
   try {
-    final factors = await Supabase.instance.client.auth.mfa.listFactors();
-    return factors.totp.any((f) => f.status == FactorStatus.verified);
-  } on AuthException catch (e) {
-    // 401/403 here always means "token not usable yet" (mid-refresh or
-    // recovery). Fail open silently instead of logging a scary error.
-    if (e.statusCode == '401' || e.statusCode == '403') return true;
-    debugPrint('mfaEnrolledProvider check failed (fail-open): $e');
-    return true;
+    final user = client.auth.currentUser ?? session.user;
+    final factors = user.factors ?? const <Factor>[];
+    return factors.any(
+      (f) =>
+          f.factorType == FactorType.totp &&
+          f.status == FactorStatus.verified,
+    );
   } catch (e) {
+    // Local read can only fail on a malformed user object; fail open.
     debugPrint('mfaEnrolledProvider check failed (fail-open): $e');
     return true;
   }

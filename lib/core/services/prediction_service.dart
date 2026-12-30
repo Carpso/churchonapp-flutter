@@ -78,6 +78,17 @@ class PredictionService {
   /// bible-study streak, verse notes, quiz challenges and church attendance
   /// over the last 14 days.
   Future<SpiritualPrediction> calculatePrediction(String userId) async {
+    // A blank id (signed out / profile still loading) used to hit
+    // `user_id=eq.` → PostgREST 22P02 `invalid input syntax for type uuid: ""`
+    // and then get retried by Riverpod. Short-circuit to the honest fallback
+    // without issuing a query.
+    if (userId.trim().isEmpty) {
+      return SpiritualPrediction.fromProfileData(
+        streakDays: 0,
+        coins: 0,
+        role: 'member',
+      );
+    }
     final now = DateTime.now();
 final today = DateTime(now.year, now.month, now.day);
       DateTime daysAgo(int days) => today.subtract(Duration(days: days));

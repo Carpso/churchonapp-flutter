@@ -37,7 +37,12 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
   /// Unregistered churches found on OpenStreetMap — shown as grey map pins
   /// ONLY (never in the list). Tapping one toasts "not registered yet".
   List<Map<String, dynamic>> _osmChurches = [];
+  /// First-load gate for the tenant list panel (spinner). Never reuse this for
+  /// in-flight switches: swapping the list for a full-panel spinner on every
+  /// church tap made the selection screen appear frozen.
   bool _loading = true;
+  /// Dedicated in-flight guard for a tenant switch (re-entrancy only).
+  bool _switching = false;
   bool _showList = true;
   Position? _currentPosition;
   String _currentCountry = "Zambia";
@@ -268,9 +273,9 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
         setState(() {
           _tenants = allTenants;
           _osmChurches = [];
+          _filteredTenants = _computeFiltered(_searchController.text);
           _loading = false;
         });
-        _filterTenants(_searchController.text);
       }
     } catch (e) {
       debugPrint('Error fetching tenants: $e');
@@ -303,35 +308,47 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
     if (service == null) return;
     final q = query.trim();
     if (q.length < 2) return;
+    final before = _recentEntitySearches();
     await service.record(SearchScope.church.id, q);
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    final after = _recentEntitySearches();
+    // Only rebuild the recents list when it actually changed.
+    if (before.length != after.length ||
+        !List.generate(before.length, (i) => before[i] == after[i])
+            .every((same) => same)) {
+      setState(() {});
+    }
+  }
+
+  List<Map<String, dynamic>> _computeFiltered(String query) {
+    final countryFilter = _currentCountry.toLowerCase();
+    final q = query.toLowerCase();
+    // List shows platform (DB) churches & bookshops only — unregistered
+    // OpenStreetMap results never appear here (they are map pins only).
+    return _tenants.where((c) {
+      if (c['_osm'] == true) return false;
+      final name = (c['name'] ?? '').toString().toLowerCase();
+      final address = (c['address'] ?? '').toString().toLowerCase();
+      final type = (c['type'] ?? '').toString().toLowerCase();
+      final country = (c['country'] ?? '').toString().toLowerCase();
+      // When searching, match by name/address/type/country regardless of
+      // the user's current country — the user is explicitly searching.
+      // When not searching, scope to the current country.
+      final matchesQuery = q.isEmpty ||
+          name.contains(q) ||
+          address.contains(q) ||
+          country.contains(q) ||
+          type.contains(q);
+      final matchesCountry = country.isEmpty || country.contains(countryFilter);
+      if (q.isEmpty && !matchesCountry) return false;
+      return matchesQuery;
+    }).toList();
   }
 
   void _filterTenants(String query) {
     _rememberEntitySearch(query);
     setState(() {
-      final countryFilter = _currentCountry.toLowerCase();
-      final q = query.toLowerCase();
-      // List shows platform (DB) churches & bookshops only — unregistered
-      // OpenStreetMap results never appear here (they are map pins only).
-      _filteredTenants = _tenants.where((c) {
-        if (c['_osm'] == true) return false;
-        final name = (c['name'] ?? '').toString().toLowerCase();
-        final address = (c['address'] ?? '').toString().toLowerCase();
-        final type = (c['type'] ?? '').toString().toLowerCase();
-        final country = (c['country'] ?? '').toString().toLowerCase();
-        // When searching, match by name/address/type/country regardless of
-        // the user's current country — the user is explicitly searching.
-        // When not searching, scope to the current country.
-        final matchesQuery = q.isEmpty ||
-            name.contains(q) ||
-            address.contains(q) ||
-            country.contains(q) ||
-            type.contains(q);
-        final matchesCountry = country.isEmpty || country.contains(countryFilter);
-        if (q.isEmpty && !matchesCountry) return false;
-        return matchesQuery;
-      }).toList();
+      _filteredTenants = _computeFiltered(query);
     });
   }
 
@@ -436,8 +453,12 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final profileAsync = ref.watch(profileProvider);
-    final isSuperadmin = profileAsync.value?.isSuperadmin == true;
+    // Watch ONLY the superadmin flag: watching the whole profile AsyncValue
+    // rebuilt this whole screen (and recreated every ChurchMap marker) on any
+    // profile emission, e.g. the post-switch profile refetch.
+    final isSuperadmin = ref.watch(
+      profileProvider.select((a) => a.value?.isSuperadmin == true),
+    );
 
     final pos = _currentPosition;
     final center = pos != null
@@ -523,7 +544,7 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
                 ],
           ),
           _buildSearchOverlay(),
-          if (_routeLoading)
+          if (_routeLoading || _switching)
             Positioned(
               top: 0,
               left: 0,
@@ -819,9 +840,11 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
                               if (value == null || value == _currentCountry) {
                                 return;
                               }
+                              _rememberEntitySearch(_searchController.text);
                               setState(() {
                                 _currentCountry = value;
-                                _filterTenants(_searchController.text);
+                                _filteredTenants =
+                                    _computeFiltered(_searchController.text);
                               });
                             },
                           ),
@@ -1810,8 +1833,10 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
   Future<void> _selectTenant(Map<String, dynamic> tenant) async {
     // Ignore double taps and show immediate feedback: the switch involves a
     // server round trip, and the old code gave no sign of life.
-    if (_loading) return;
-    setState(() => _loading = true);
+    if (_switching) return;
+    debugPrint('[TENANT] _selectTenant START id=${tenant['id']}');
+    _switching = true;
+    setState(() {});
 
     // Capture providers/notifiers BEFORE any `await`. Reading `ref` after the
     // widget has been unmounted (the user navigates away while the tenant
@@ -1843,6 +1868,7 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
       });
 
       await tenantNotifier.setTenant(tenantObj);
+      debugPrint('[TENANT] setTenant done');
 
       // Courtesy notification only (fire-and-forget).
       _notifyNewMember(tenantObj);
@@ -1852,8 +1878,11 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
       final target = (redirect != null && redirect.isNotEmpty)
           ? Uri.decodeComponent(redirect)
           : (tenantObj.isBookshop ? '/bookshop' : '/');
-      // Release the spinner before navigation so the UI never appears frozen.
-      if (mounted) setState(() => _loading = false);
+      // Release the progress bar before navigation so the UI never appears
+      // frozen; the list stays rendered throughout (never swapped for a
+      // spinner).
+      _switching = false;
+      if (mounted) setState(() {});
 
       // Navigate synchronously now that the redirect is guaranteed not to
       // fight us (it returns null while an explicit switch is fresh). Relying
@@ -1881,6 +1910,7 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
         debugPrint('TENANT NAV ERROR: $e');
         router.go(target);
       }
+      debugPrint('[TENANT] navigation done');
       // Profile refresh is triggered automatically by the tenant-id change
       // (ProfileNotifier.build watches currentTenantProvider). Do NOT
       // invalidate here: an extra rebuild mid-navigation froze the browser tab.
@@ -1899,7 +1929,8 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
             backgroundColor: Colors.orange);
       }
     } finally {
-      if (mounted) setState(() => _loading = false);
+      _switching = false;
+      if (mounted) setState(() {});
     }
   }
 

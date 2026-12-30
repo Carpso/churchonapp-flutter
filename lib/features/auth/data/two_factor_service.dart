@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../../core/providers/auth_provider.dart';
 
 /// Thrown when TOTP enrollment is unavailable — the API replies 422 with code
 /// `mfa_totp_enroll_not_enabled`. TOTP IS enabled on this project (dashboard:
@@ -100,11 +101,31 @@ class TwoFactorService {
     await _client.auth.mfa.challengeAndVerify(factorId: factorId, code: code);
   }
 
-  /// Disable 2FA: unenroll all totp factors.
+  /// Verified TOTP factors read from the locally cached user object.
+  ///
+  /// Mirrors GoTrue's `listFactors()` result (`factor_type == totp` AND
+  /// `status == verified`) WITHOUT its unconditional
+  /// `await _client.refreshSession()` — that forced refresh on every auth
+  /// emission was the 429 refresh-token storm / freeze (2026-12-30). The
+  /// user's `factors` come from the sign-in / refresh / challengeAndVerify
+  /// response, which is the same data listFactors() would fetch.
+  List<Factor> _verifiedTotpFactors() {
+    final user = _client.auth.currentUser;
+    if (user == null) return const <Factor>[];
+    final factors = user.factors ?? const <Factor>[];
+    return factors
+        .where(
+          (f) =>
+              f.factorType == FactorType.totp &&
+              f.status == FactorStatus.verified,
+        )
+        .toList();
+  }
+
+  /// Disable 2FA: unenroll all verified totp factors.
   Future<void> disable2fa() async {
     if (!hasSession) throw const MfaSessionRequiredException();
-    final factors = await _client.auth.mfa.listFactors();
-    for (final factor in factors.totp) {
+    for (final factor in _verifiedTotpFactors()) {
       await _client.auth.mfa.unenroll(factor.id);
     }
   }
@@ -114,8 +135,7 @@ class TwoFactorService {
     // Deliberately NOT `false` when signed out: a false here makes the setup
     // screen try to enroll, which can only ever 403 with the anon key.
     if (!hasSession) throw const MfaSessionRequiredException();
-    final factors = await _client.auth.mfa.listFactors();
-    return factors.totp.isNotEmpty;
+    return _verifiedTotpFactors().isNotEmpty;
   }
 }
 
@@ -123,6 +143,11 @@ final twoFactorServiceProvider = Provider((ref) {
   return TwoFactorService(Supabase.instance.client);
 });
 
+/// Keyed to the signed-in user id only: watching the whole auth state re-ran
+/// this on every token emission (and the old implementation force-refreshed
+/// the session on each run).
 final is2faEnabledProvider = FutureProvider<bool>((ref) {
+  final userId = ref.watch(authProvider.select((s) => s.user?.id));
+  if (userId == null) return Future.value(false);
   return ref.watch(twoFactorServiceProvider).is2faEnabled();
 });

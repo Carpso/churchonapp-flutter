@@ -34,6 +34,7 @@ void main() {
     test('returns list of sermons on success', () async {
       when(() => mockClient.from('sermons')).thenAnswer((_) => mockQuery);
       when(() => mockQuery.select()).thenAnswer((_) => mockFilter);
+      when(() => mockFilter.eq('tenant_id', 't1')).thenAnswer((_) => mockFilter);
       when(() => mockFilter.order('created_at', ascending: false)).thenAnswer((_) => mockFilter);
       when(() => mockFilter.range(any(), any())).thenAnswer((_) => mockFilter);
       mockFilter.mockResult = [
@@ -49,18 +50,24 @@ void main() {
         },
       ];
 
-      final sermons = await service.fetchLatestSermons();
+      final sermons = await service.fetchLatestSermons(tenantId: 't1');
       expect(sermons.length, 1);
       expect(sermons.first.title, 'Faith in Action');
+    });
+
+    test('returns no sermons when no tenant is selected (strict tenant scoping)', () async {
+      final sermons = await service.fetchLatestSermons();
+      expect(sermons, isEmpty);
     });
 
     test('returns empty list when query fails', () async {
       when(() => mockClient.from('sermons')).thenAnswer((_) => mockQuery);
       when(() => mockQuery.select()).thenAnswer((_) => mockFilter);
+      when(() => mockFilter.eq('tenant_id', 't1')).thenAnswer((_) => mockFilter);
       when(() => mockFilter.order('created_at', ascending: false)).thenAnswer((_) => mockFilter);
       when(() => mockFilter.range(any(), any())).thenThrow(Exception('db error'));
 
-      final sermons = await service.fetchLatestSermons();
+      final sermons = await service.fetchLatestSermons(tenantId: 't1');
       expect(sermons, isEmpty);
     });
   });
