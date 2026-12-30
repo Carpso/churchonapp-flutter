@@ -1875,9 +1875,11 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
       } else {
         router.go(target);
       }
-      // Refresh profile after navigation. `container` stays safe after this
-      // screen unmounts; `ref` would not.
-      container.invalidate(profileProvider);
+      // Refresh profile after navigation. Defer it to a microtask so the
+      // navigation transition is not blocked by the profile fetch (which can
+      // take several seconds and is what made the switch look frozen). `container`
+      // stays safe after this screen unmounts; `ref` would not.
+      Future.microtask(() => container.invalidate(profileProvider));
       return;
     } catch (e, stack) {
       debugPrint('TENANT SELECTION ERROR: $e');
