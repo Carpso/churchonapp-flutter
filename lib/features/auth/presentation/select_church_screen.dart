@@ -1828,7 +1828,6 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
     // screen unmounts, unlike `ref`/`context`.
     final router = GoRouter.of(context);
     final navigator = Navigator.of(context);
-    final container = ProviderScope.containerOf(context, listen: false);
     final redirectParam = GoRouterState.of(context).uri.queryParameters['redirect'];
     try {
       final rawId = tenant['id']?.toString() ?? '';
@@ -1875,11 +1874,9 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
       } else {
         router.go(target);
       }
-      // Refresh profile after navigation. Defer it to a microtask so the
-      // navigation transition is not blocked by the profile fetch (which can
-      // take several seconds and is what made the switch look frozen). `container`
-      // stays safe after this screen unmounts; `ref` would not.
-      Future.microtask(() => container.invalidate(profileProvider));
+      // Profile refresh is triggered automatically by the tenant-id change
+      // (ProfileNotifier.build watches currentTenantProvider). Do NOT
+      // invalidate here: an extra rebuild mid-navigation froze the browser tab.
       return;
     } catch (e, stack) {
       debugPrint('TENANT SELECTION ERROR: $e');
