@@ -1893,16 +1893,30 @@ class _SelectTenantScreenState extends ConsumerState<SelectTenantScreen> {
         if (redirect != null && redirect.isNotEmpty) {
           router.go(Uri.decodeComponent(redirect));
         } else if (navigator.canPop()) {
-          // The select-church screen was pushed on top of the current route
-          // (Navigator.push). Capture the underlying route first.
-          final underlying = router.routerDelegate.currentConfiguration.uri.path;
+          // The select-church screen was pushed on top of an existing route
+          // (Navigator.push / context.push). Pop back to that underlying
+          // screen first; it rebuilds with the new tenant on its own because
+          // it watches currentTenantProvider. Do NOT also call router.go()
+          // here: popping a raw route and then driving GoRouter to a new
+          // path in the same synchronous block left the navigator in an
+          // inconsistent state and froze the browser tab (pop + go race).
           navigator.pop();
-          // Only navigate if the underlying route is not already the target:
-          // a redundant router.go() on top of a just-popped raw route was
-          // freezing the browser tab.
-          if (underlying != target) {
-            router.go(target);
-          }
+          // Defer any follow-up navigation to the next frame: driving GoRouter
+          // synchronously right after an imperative pop is what froze the
+          // browser tab. The revealed screen rebuilds with the new tenant on
+          // its own (it watches currentTenantProvider).
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            try {
+              final revealed =
+                  router.routerDelegate.currentConfiguration.uri.path;
+              final needsTypeSwitch =
+                  (tenantObj.isBookshop && revealed == '/') ||
+                      (tenantObj.isChurch && revealed == '/bookshop');
+              if (needsTypeSwitch) router.go(target);
+            } catch (e) {
+              debugPrint('TENANT NAV ERROR: $e');
+            }
+          });
         } else {
           router.go(target);
         }
