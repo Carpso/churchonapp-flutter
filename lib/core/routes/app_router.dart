@@ -304,7 +304,16 @@ class _RouterRefresh extends ChangeNotifier {
       profileProvider.select(
         (a) => (a.isLoading, a.value?.id, a.value?.role, a.value?.tenantId),
       ),
-      (_, __) => notifyListeners(),
+      (_, __) {
+        // During an explicit tenant switch the profile is re-derived and its
+        // role/tenantId change as a SIDE EFFECT of the switch. Notifying here
+        // would re-run the global redirect (and rebuild the route) a second
+        // time inside the same switch, which is what froze the tab. The
+        // tenant-change refresh already re-evaluated the redirect.
+        final fresh = ref.read(currentTenantProvider.notifier).isExplicitSwitchFresh;
+        if (fresh) return;
+        notifyListeners();
+      },
     );
     ref.listen(
       currentTenantProvider.select((t) => (t?.id, t?.type)),
